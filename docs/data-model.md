@@ -481,6 +481,16 @@ a port answering neither ifName nor ifDescr: the stored ifIndex is read as befor
 `sensors.state.if_name_miss` (`"<ifIndex>|<name there>"`), so the walk repeats only when the answer at that
 ifIndex changes. SNMP v1: matched by ifDescr; an ifIndex the v1 agent no longer answers fails as before.
 The interface pickers mark a port as monitored by the same rule (api.md `existing_sensor_id`).
+**[1.11]** A sensor of a template link (`link_id` set, `item_key` `["snmp_interface",N]`) takes the item key of
+the new ifIndex in the same transaction as its new `config.if_index`. When another sensor of the link already
+holds that item key (e.g. two ports swapped), the re-point is refused: `if_index` and `item_key` stay, nothing
+of that poll is stored, the counter baseline is kept, the status is `unknown` with the message "Interface
+{if_name} is now ifIndex {n} on the device, but another sensor of the template link holds that ifIndex: this
+sensor stays on ifIndex {m} (...)" and `sensors.state.if_repoint_blocked` = n; every poll tries again (no
+`if_name_miss`). Interface discovery's `moved` (§ discovered objects, kind `snmp_interfaces`) uses the same
+rule (`services.if_identity`); it moves a swap in one sync, and a sensor the poller already re-pointed only
+has its object take the new key (not `moved`, counters kept). keep_days removal of a gone interface object
+never deletes a sensor no longer at that object's ifIndex.
 
 ### `http`
 Config:

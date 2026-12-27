@@ -19,14 +19,18 @@ sensors:
 - **gone**: a linked interface sensor whose ifIndex the walk no longer answers -> paused with
   "No longer present on the device" (`template_sync_missing`), never deleted; resumed when the
   interface is back (only a sensor this sync paused).
-- **renumbered** (`moved`): a recorded interface whose name (ifName, else ifDescr) the device
-  now answers at another ifIndex is the same interface: its object takes the new key and its
-  linked sensor is re-pointed (our `config.if_index` and `item_key`; the counters start a new
-  baseline), stays enabled (resumed if this sync's rule had paused it), and is neither gone
-  nor new. Only when unambiguous: the name is answered by exactly one interface of the device
-  and carried by exactly one of the rule's objects, and the new ifIndex is free (no other
-  object or sensor of the device keeps it). Anything else stays ifIndex identity (a name
-  changed at the same ifIndex is the same interface).
+- **renumbered** (`moved`): a recorded interface whose name the port at its ifIndex no longer
+  answers, and that the device now answers at another ifIndex, is the same interface: its
+  object takes the new key and its linked sensor is re-pointed (our `config.if_index` and
+  `item_key`; the counters start a new baseline), stays enabled (resumed if this sync's rule had
+  paused it), and is neither gone nor new. The rule is the poller's
+  (`services.if_identity.target_index`: the port at the ifIndex keeps the interface when its
+  ifName or ifDescr is the name; else the one interface answering it by ifName, else by
+  ifDescr), and only when the name is carried by exactly one of the rule's objects and the new
+  ifIndex is free (no other object or sensor of the device keeps it). Anything else stays
+  ifIndex identity (a name changed at the same ifIndex is the same interface). A sensor the
+  poller already re-pointed (it found its port by name first) is not moved again: only its
+  object takes the new key (not listed as `moved`, the counters are not reset).
 - Flood protection: a walk that fails, times out or answers no interface is a failed sync
   (`last_result.error = "no_answer"`): nothing is added, paused or resumed.
 - One `infra_sync` event per sync with at least `template_sync_event_min` changes; every
@@ -120,12 +124,6 @@ def _name(item: Mapping[str, Any]) -> str:
     return str(item.get("name") or item.get("descr") or f"Interface {item['if_index']}")[:128]
 
 
-def _match_name(item: Mapping[str, Any]) -> str | None:
-    """The name an interface is recognised by across a renumbering (ifName, else ifDescr, as
-    the object's label stores it); None without either."""
-    return _name(item) if (item.get("name") or item.get("descr")) else None
-
-
 def _index_of(key_text_: str) -> int | None:
     from netmon.links.discovery.store import key_tuple
 
@@ -153,12 +151,14 @@ def renumbered(
 ) -> list[dict[str, Any]]:
     """Pure. The recorded interfaces the device now answers at another ifIndex (see the module
     docstring): every move is unambiguous, and its new ifIndex is free once the moves are made
-    (a swap of two ports is two moves)."""
-    by_name: dict[str, list[dict[str, Any]]] = {}
-    for it in items:
-        n = _match_name(it)
-        if n is not None:
-            by_name.setdefault(n, []).append(it)
+    (a swap of two ports is two moves). `sensor`: the link's sensor to re-point (None: none,
+    or the poller already did, `followed`)."""
+    from netmon.services import if_identity
+
+    names = {
+        int(it["if_index"]): (str(it.get("name") or ""), str(it.get("descr") or "")) for it in items
+    }
+    by_index = {int(it["if_index"]): it for it in items}
     objs: dict[str, list[tuple[str, int]]] = {}
     for t, o in stored.items():
         idx = _index_of(t)
@@ -166,19 +166,29 @@ def renumbered(
         if n is not None:
             objs.setdefault(n, []).append((t, idx))
     sensors = list(sensors)
-    mine = {}
+    mine: dict[int, Any] = {}
     for s in sensors:
         if s.link_id == link_id and s.type == "snmp_interface":
             i = _sensor_index(s)
             if i is not None:
                 mine.setdefault(i, s)
     cand: dict[int, dict[str, Any]] = {}  # by old ifIndex
-    for n, its in by_name.items():
-        if len(its) != 1 or len(objs.get(n) or []) != 1:
+    for n, found in objs.items():
+        if len(found) != 1:
             continue  # ambiguous: ifIndex identity
-        (t, old), new = objs[n][0], int(its[0]["if_index"])
-        if old != new:
-            cand[old] = {"from": old, "to": new, "key": t, "sensor": mine.get(old), "item": its[0]}
+        (t, old) = found[0]
+        new = if_identity.target_index({"if_index": old, "if_name": n}, names)
+        if new is None or new == old:
+            continue
+        s = mine.get(old)
+        followed = None
+        if s is None:
+            # the poller re-pointed the sensor already (same rule): only the object moves
+            f = mine.get(new)
+            if f is not None and if_identity.stored_name(f.config) == n.strip():
+                followed = f.id
+        cand[old] = {"from": old, "to": new, "key": t, "sensor": s, "followed": followed,
+                     "item": by_index[new]}  # fmt: skip
     stored_idx = {i for i in (_index_of(t) for t in stored) if i is not None}
     sensor_idx: dict[int, set[int]] = {}
     for s in sensors:
@@ -188,7 +198,9 @@ def renumbered(
                 sensor_idx.setdefault(i, set()).add(s.id)
     while True:
         leaving = set(cand)
-        moving_ids = {m["sensor"].id for m in cand.values() if m["sensor"] is not None}
+        moving_ids = {m["sensor"].id for m in cand.values() if m["sensor"] is not None} | {
+            m["followed"] for m in cand.values() if m["followed"] is not None
+        }
         bad = [
             old
             for old, m in cand.items()
@@ -485,6 +497,9 @@ async def _write(
             if stored[t].sensor_id in by_id
             and by_id[stored[t].sensor_id].link_id == int(link.id)
             and by_id[stored[t].sensor_id].type == "snmp_interface"
+            # [1.11 x 1.10] only a sensor still at the object's ifIndex: one that followed its
+            # port by name (poller re-point) is not the gone interface's
+            and _sensor_index(by_id[stored[t].sensor_id]) == _index_of(t)
         ]
         gone_ids = {s.id for s in deleted}
         await retention.lock_sensors(session, gone_ids)
@@ -547,9 +562,13 @@ async def _write(
             o.present, o.missing_since, o.last_seen = True, None, now
             s = by_if.get(k)
             o.sensor_id = s.id if s is not None else o.sensor_id
+        claimed = {o.sensor_id for t, o in stored.items() if store.key_tuple(t) in d.seen}
         for t, o in stored.items():
             if store.key_tuple(t) not in d.seen and o.present:
                 o.present, o.missing_since = False, now
+            if store.key_tuple(t) not in d.seen and o.sensor_id is not None:
+                if o.sensor_id in claimed:  # [1.11 x 1.10] its sensor follows a present port
+                    o.sensor_id = None
         for t in removed:  # [D3/H3] the object, and our sensor of it (history kept)
             await session.delete(stored.pop(t))
         await retention.delete_sensors(session, rt, deleted)

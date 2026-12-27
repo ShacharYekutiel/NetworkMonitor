@@ -90,6 +90,21 @@ IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 # [1.10 fix] poller state: "<ifIndex>|<name answered there>" when the stored name was not found
 # uniquely, so the name columns are walked again only when the device changes
 MISS_KEY = "if_name_miss"
+# [1.11] poller state: the ifIndex the stored name moved to when the re-point was refused
+# (another sensor of the template link holds that interface's item key; poller.processor).
+# Informational: the names are walked again at every poll until the re-point is possible.
+BLOCKED_KEY = "if_repoint_blocked"
+
+
+def blocked_message(name: object, new_index: object, old_index: object) -> str:
+    """[1.11] The status message of a sensor whose re-point was refused (see BLOCKED_KEY)."""
+    return (
+        f"Interface {name} is now ifIndex {new_index} on the device, but another sensor of the "
+        f"template link holds that ifIndex: this sensor stays on ifIndex {old_index} (no "
+        f"value until the other sensor moves or interface discovery re-points them)"
+    )
+
+
 log = logging.getLogger("netmon.poller.snmp_interface")
 
 
@@ -158,7 +173,7 @@ async def run(ctx: CheckContext) -> CheckResult:
         known = not present or any(here)
         moved = bool(wanted) and known and not (present and matches(wanted, *here))
         if not moved:
-            state = {k: v for k, v in state.items() if k != MISS_KEY}
+            state = {k: v for k, v in state.items() if k not in (MISS_KEY, BLOCKED_KEY)}
         else:
             seen = f"{idx}|{here[0] or here[1]}" if present else f"{idx}|"
             if state.get(MISS_KEY) != seen:
@@ -175,6 +190,7 @@ async def run(ctx: CheckContext) -> CheckResult:
                     state = {}  # another counter: a new baseline (no bogus rate)
                     vals, hc_vals, hc_error = await _read(ctx, idx)
                 else:
+                    state = {k: v for k, v in state.items() if k != BLOCKED_KEY}
                     state = {**state, MISS_KEY: seen}
         if vals.get(f"{IF_OPER}.{idx}") is None:
             return CheckResult(False, f"Interface {idx} not found")

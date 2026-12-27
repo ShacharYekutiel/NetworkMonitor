@@ -8,8 +8,8 @@ import time
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import insert, select
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import insert, select, update
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from netmon.models import Device, Event, Sensor
 from netmon.poller import guard
@@ -124,6 +124,8 @@ async def _persist(
         if effective_paused(sensor, device):
             # paused while the check was running: discard
             return ev
+        if (ev.config_update or {}).get("if_index") is not None:
+            ev = await _interface_repoint(session, sensor, ev)
         if ev.status == "down":
             # [2b-1] a failing child of a down parent is unreachable, not down. A parent that
             # recovered at or after this check started counts as down for this check (the
@@ -215,6 +217,56 @@ async def _persist(
             rt.scheduler.run_soon(recheck_parent, jitter_s=0)
         if recheck_self:
             rt.scheduler.run_soon([sensor_id], jitter_s=dependencies.RECHECK_JITTER_S)
+    return ev
+
+
+async def _interface_repoint(session, sensor: Sensor, ev: EvaluatedResult) -> EvaluatedResult:  # type: ignore[no-untyped-def]
+    """[1.11 x 1.10 fix] An `snmp_interface` sensor that follows its renumbered port by name
+    (`services.if_identity`) takes the new ifIndex. A sensor of a template link takes the item
+    key of the new ifIndex too (unique per link, `links.keys.schema1_item_key`), in this check's
+    transaction. When another sensor of the link already holds that key (the port is that
+    sensor's item, e.g. two ports swapped), the re-point is refused: the sensor keeps its
+    ifIndex and item key, nothing of this poll is stored (no value of a port that is not its
+    own), the old counter baseline is kept, the status is `unknown` and the message says why
+    (state `if_repoint_blocked`). The next poll tries again (the holder may have moved on;
+    interface discovery moves a swap in one sync). The rule is the one interface discovery
+    uses for its `moved` interfaces (`links.discovery.interfaces.renumbered`): whichever
+    re-points first, the other then finds the sensor at its port and changes nothing."""
+    from netmon.links import keys
+    from netmon.poller.checks.snmp_interface import BLOCKED_KEY, MISS_KEY, blocked_message
+
+    if sensor.type != "snmp_interface" or sensor.link_id is None:
+        return ev
+    if not str(sensor.item_key or "").startswith('["snmp_interface",'):
+        return ev  # not a schema-1 interface item (a service template's, or mid-move): as it is
+    new_index = int(ev.config_update["if_index"])  # type: ignore[index]
+    new_key = keys.schema1_item_key(sensor.type, {**(sensor.config or {}), "if_index": new_index})
+    if new_key is None or new_key == sensor.item_key:
+        return ev
+    try:
+        async with session.begin_nested():  # the unique (link_id, item_key) decides
+            await session.execute(
+                update(Sensor.__table__)  # type: ignore[arg-type]
+                .where(Sensor.__table__.c.id == sensor.id)
+                .values(item_key=new_key)
+            )
+    except IntegrityError:
+        old_index = (sensor.config or {}).get("if_index")
+        log.info(
+            "sensor %s: interface renumbered to ifIndex %s, held by another sensor of link %s: "
+            "re-point refused",
+            sensor.id,
+            new_index,
+            sensor.link_id,
+        )
+        state = {k: v for k, v in (sensor.state or {}).items() if k != MISS_KEY}
+        ev.config_update = None
+        ev.new_state = {**state, BLOCKED_KEY: new_index}
+        ev.channels = []
+        ev.status = "unknown"
+        ev.message = blocked_message((sensor.config or {}).get("if_name"), new_index, old_index)
+        return ev
+    sensor.item_key = new_key
     return ev
 
 
