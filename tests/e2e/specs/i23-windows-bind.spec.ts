@@ -15,7 +15,7 @@
 // servers API, S3-09 bind block); every step is written against the contract.
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, openServiceBind } from '../lib/helpers';
-import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
+import { restoreAccount, saveAccount, setLook, tr, useInfra, type AccountState } from '../lib/dash';
 import {
   clearSimLog,
   expectReadOnly,
@@ -42,6 +42,12 @@ test.beforeAll(async () => {
   // [1.11 stage D] no area toggle any more (api.md § [1.11 stage D] "What is removed"): nothing to turn on
   const missing = await windowsBackendMissing(admin, ['credential']);
   test.skip(!!missing, `S3 backend not complete: ${missing}`);
+  // the device editor's WinRM credential section is shown once infrastructure is in use (1.10: with infra_servers
+  // ON); the first test edits the credential before this spec links anything, so a scratch link makes the install
+  // "in use" the stage D way (removed in afterAll). Until 3a2b345e this spec got that from i17's vCenter link, which
+  // i17 left behind and the network-only specs of the shard tripped over.
+  const inUse = await useInfra(admin, 'qa-i23-inuse');
+  cleanup.push(() => inUse.cleanup());
   sim = await startWinrmSim({ version: '2022' });
   root = await defaultGroupId(admin);
 });

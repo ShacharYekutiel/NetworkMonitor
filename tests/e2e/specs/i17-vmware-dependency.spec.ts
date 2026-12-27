@@ -14,13 +14,15 @@
 //   are computed from); deleting the window asks with the "will not be opened again" text and it is not
 //   re-opened while the host stays in maintenance;
 // [1.11 stage D] no area toggle any more (the 1.10 "feature OFF" case is removed with it).
-// Restores every setting it changes; leaves the vCenter and its devices to the throw-away E2E database.
+// Restores every setting it changes. [1.11 stage D] It also removes the vCenter link, its devices and groups: with
+// no area toggle to turn OFF any more, a link left behind keeps the install "in use" for the network-only specs
+// that follow in the same shard (i18 / i22 / i26 / i29 check `infraInUse` false as their precondition).
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { ADMIN, Api, BASE_URL, apiAs, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
-import { restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
+import { infraInUse, restoreAccount, saveAccount, setLook, tr, type AccountState } from '../lib/dash';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -147,6 +149,17 @@ test.afterAll(async ({ browser }) => {
   }
   if (admin) {
     await admin.put('/api/settings', { infra_sessions_per_target: was.infra_sessions_per_target ?? 1 }).catch(() => undefined);
+    // the link with the devices it created (hosts, promoted VMs), then the vCenter, whatever is left in the groups, the groups
+    if (lab.binding) await admin.call('DELETE', `/api/bindings/${lab.binding}?sensors=delete&devices=delete`, undefined, [204, 404]).catch(() => undefined);
+    if (lab.vc) await admin.call('DELETE', `/api/devices/${lab.vc}`, undefined, [204, 404]).catch(() => undefined);
+    for (const gid of [lab.vmGroup, lab.hostGroup]) {
+      if (!gid) continue;
+      const ds = await admin.get(`/api/devices?group_id=${gid}&page_size=200`).catch(() => ({ items: [] }));
+      for (const d of ds.items ?? []) await admin.call('DELETE', `/api/devices/${d.id}`, undefined, [204, 404]).catch(() => undefined);
+      await admin.call('DELETE', `/api/groups/${gid}`, undefined, [204, 404]).catch(() => undefined);
+    }
+    const others = ((await admin.get('/api/bindings').catch(() => ({ items: [] }))).items ?? []) as unknown[];
+    if (!others.length) await expect.poll(() => infraInUse(admin), { timeout: 30_000, message: 'network-only again after i17' }).toBe(false);
   }
   if (state) {
     const ctx = await browser.newContext({ baseURL: BASE_URL });
