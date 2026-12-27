@@ -113,7 +113,9 @@ async def get_timeline(ctx: ToolCtx, a: TimelineArgs) -> ToolOutput:
             data["infra"] = {
                 **infra,
                 "note": "Templates (changed_since: changed in this range) and collection state "
-                "now; get_infra_status gives the same for another range.",
+                "now; get_infra_status gives the same for another range. State the collection "
+                "status in the answer (collection_status.line: collecting / stale since / "
+                "failing with its reason / not collected), not only the sensor states.",
             }
     return ToolOutput(data, len(items), truncated=bool(res.get("next_cursor")))
 
@@ -305,7 +307,8 @@ register(
     ToolDef(
         "get_timeline",
         "Timeline of one device (status changes, notifications, acknowledgements, maintenance, "
-        "traps, syslog, port and config changes) in a range up to 7 days, newest first.",
+        "traps, syslog, port and config changes) in a range up to 7 days, newest first. For an "
+        "infrastructure server also its templates and collection status (say it in the answer).",
         TimelineArgs,
         get_timeline,
         gate=feature_gate("timeline"),

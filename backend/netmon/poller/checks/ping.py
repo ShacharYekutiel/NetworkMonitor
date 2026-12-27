@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import ipaddress
 import logging
 import re
 import shutil
@@ -22,12 +23,36 @@ async def run(ctx: CheckContext) -> CheckResult:
     timeout_ms = int(ctx.config.get("timeout_ms", 1000))
     size = int(ctx.config.get("packet_size", 56))
     try:
-        rtts, sent = await _ping(ctx.host, count, timeout_ms, size)
+        rtts, sent, address = await _ping_addr(ctx.host, count, timeout_ms, size)
     except _ResolveError as exc:
         return CheckResult(False, f"Cannot resolve host: {exc}")
     except Exception as exc:  # noqa: BLE001
         return CheckResult(False, f"Ping failed: {exc}")
-    return result_from_rtts(rtts, sent)
+    res = result_from_rtts(rtts, sent)
+    res.new_state = resolved_state(ctx.host, address)
+    return res
+
+
+def literal_ip(host: str) -> str | None:
+    """`host` as a normalized IP address when it is one (brackets and a zone kept out)."""
+    try:
+        return str(ipaddress.ip_address(host.strip().strip("[]")))
+    except ValueError:
+        return None
+
+
+def resolved_state(host: str, address: str | None) -> dict[str, str] | None:
+    """[1.10 NET-251] The ping sensor's `state` for a device monitored by NAME: the address the
+    check itself resolved the name to (`resolved_address`, normalized) and the name it came from
+    (`resolved_from`: a later host change makes it stale). No lookup of its own: icmplib's (or
+    the system ping's) resolution of this check. None (state kept as it is) for an IP host or
+    when no address is known (e.g. the name did not resolve: the last one stays)."""
+    if literal_ip(host) is not None or not address:
+        return None
+    ip = literal_ip(address)
+    if ip is None:
+        return None
+    return {"resolved_address": ip, "resolved_from": host}
 
 
 def result_from_rtts(rtts: list[float], sent: int) -> CheckResult:
@@ -51,6 +76,14 @@ class _ResolveError(Exception):
 
 
 async def _ping(host: str, count: int, timeout_ms: int, size: int) -> tuple[list[float], int]:
+    rtts, sent, _ = await _ping_addr(host, count, timeout_ms, size)
+    return rtts, sent
+
+
+async def _ping_addr(
+    host: str, count: int, timeout_ms: int, size: int
+) -> tuple[list[float], int, str | None]:
+    """(RTTs, packets sent, the address pinged: the resolved one for a name, or None)."""
     global _mode
     import icmplib
 
@@ -60,7 +93,7 @@ async def _ping(host: str, count: int, timeout_ms: int, size: int) -> tuple[list
     for mode in modes:
         try:
             if mode == "binary":
-                result = await _ping_binary(host, count, timeout_ms, size)
+                result = await _ping_binary_addr(host, count, timeout_ms, size)
             else:
                 h = await icmplib.async_ping(
                     host,
@@ -70,7 +103,7 @@ async def _ping(host: str, count: int, timeout_ms: int, size: int) -> tuple[list
                     payload_size=size,
                     privileged=(mode == "privileged"),
                 )
-                result = (list(h.rtts), h.packets_sent)
+                result = (list(h.rtts), h.packets_sent, getattr(h, "address", None))
             if _mode != mode:
                 log.info("Ping uses %s mode", mode)
                 _mode = mode
@@ -84,7 +117,7 @@ async def _ping(host: str, count: int, timeout_ms: int, size: int) -> tuple[list
             last_exc = exc
             if _mode == mode:
                 _mode = None  # re-probe next time
-                return await _ping(host, count, timeout_ms, size)
+                return await _ping_addr(host, count, timeout_ms, size)
             continue
     raise RuntimeError(str(last_exc) if last_exc else "no ping method available")
 
@@ -112,9 +145,26 @@ def parse_ping_output(output: str) -> list[float]:
     return rtts
 
 
+# the address the system ping resolved a name to: Linux / macOS "PING name (192.0.2.1) ...",
+# "PING name(2001:db8::1 (2001:db8::1)) ..."; Windows "Pinging name [192.0.2.1] with ..."
+_ADDR_RE = re.compile(r"^\s*PING\S*\s+\S+?\s*[(\[]([0-9A-Fa-f:.]+)", re.IGNORECASE | re.MULTILINE)
+
+
+def parse_ping_address(output: str) -> str | None:
+    m = _ADDR_RE.search(output)
+    return literal_ip(m.group(1)) if m else None
+
+
 async def _ping_binary(
     host: str, count: int, timeout_ms: int, size: int
 ) -> tuple[list[float], int]:
+    rtts, sent, _ = await _ping_binary_addr(host, count, timeout_ms, size)
+    return rtts, sent
+
+
+async def _ping_binary_addr(
+    host: str, count: int, timeout_ms: int, size: int
+) -> tuple[list[float], int, str | None]:
     exe = shutil.which("ping")
     if not exe:
         raise OSError("system ping binary not found")
@@ -143,7 +193,7 @@ async def _ping_binary(
     rtts = parse_ping_output(text)
     if not rtts and ("unknown host" in text.lower() or "could not find host" in text.lower()):
         raise _ResolveError(host)
-    return rtts, count
+    return rtts, count, parse_ping_address(text)
 
 
 def _run_blocking(args: list[str], timeout: float) -> bytes:
