@@ -156,18 +156,16 @@ async def interface_choices(
     async with rt.sessionmaker() as session:
         device = await session.get(Device, device_id)
         assert device is not None
-        existing: dict[int, int] = {}
-        for s in (
-            await session.execute(
-                select(Sensor)
-                .where(Sensor.device_id == device_id, Sensor.type == "snmp_interface")
-                .order_by(Sensor.id)
-            )
-        ).scalars():
-            try:
-                existing.setdefault(int(s.config.get("if_index")), s.id)
-            except (TypeError, ValueError):
-                continue
+        sensors = [
+            (s.id, dict(s.config or {}))
+            for s in (
+                await session.execute(
+                    select(Sensor)
+                    .where(Sensor.device_id == device_id, Sensor.type == "snmp_interface")
+                    .order_by(Sensor.id)
+                )
+            ).scalars()
+        ]
         rows: list[dict[str, Any]] = []
         if sel.importance is not None:
             from sqlalchemy import text
@@ -226,6 +224,13 @@ async def interface_choices(
             }
             for it in items
         ]
+    # [1.10 fix] a port "has a sensor" only when a sensor really follows it (by its stored name
+    # when the device renumbered its interfaces; services.if_identity)
+    from netmon.services.if_identity import sensors_by_port
+
+    existing = sensors_by_port(
+        sensors, {int(r["if_index"]): (r["name"] or "", r["descr"] or "") for r in rows}
+    )
     out = []
     for r in rows:
         if entries and not any(entry_passes(e, r) for e in entries):

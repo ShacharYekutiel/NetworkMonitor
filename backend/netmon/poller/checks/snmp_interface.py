@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from typing import Any
 
-from netmon.poller.snmp_client import SnmpError, snmp_get
+from netmon.poller.snmp_client import SnmpError, as_text, snmp_get, snmp_walk, walk_to_index
 from netmon.poller.types import CheckContext, CheckResult
+from netmon.services.if_identity import matches, resolve, stored_name
 
 IF_SPEED = "1.3.6.1.2.1.2.2.1.5"
 IF_OPER = "1.3.6.1.2.1.2.2.1.8"
@@ -70,30 +72,102 @@ def compute_rates(
     return values, new_state
 
 
+IF_DESCR = "1.3.6.1.2.1.2.2.1.2"
+IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
+# [1.10 fix] poller state: "<ifIndex>|<name answered there>" when the stored name was not found
+# uniquely, so the name columns are walked again only when the device changes
+MISS_KEY = "if_name_miss"
+log = logging.getLogger("netmon.poller.snmp_interface")
+
+
+async def _read(ctx: CheckContext, idx: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(ifTable values incl. ifDescr, ifXTable values incl. ifName; {} on v1 / no ifXTable)."""
+    vals = await snmp_get(
+        ctx.host,
+        ctx.snmp,
+        [
+            f"{IF_OPER}.{idx}",
+            f"{IF_IN_ERRORS}.{idx}",
+            f"{IF_OUT_ERRORS}.{idx}",
+            f"{IF_SPEED}.{idx}",
+            f"{IF_DESCR}.{idx}",
+        ],
+    )
+    hc_vals: dict[str, Any] = {}
+    if vals.get(f"{IF_OPER}.{idx}") is not None and ctx.snmp.get("version") != "v1":
+        try:
+            hc_vals = await snmp_get(
+                ctx.host,
+                ctx.snmp,
+                [
+                    f"{IF_HC_IN}.{idx}",
+                    f"{IF_HC_OUT}.{idx}",
+                    f"{IF_HIGH_SPEED}.{idx}",
+                    f"{IF_NAME}.{idx}",
+                ],
+            )
+        except SnmpError:
+            hc_vals = {}
+    return vals, hc_vals
+
+
+async def _names(ctx: CheckContext) -> dict[int, tuple[str, str]]:
+    """ifIndex -> (ifName, ifDescr) of every interface (two walks; only on a name mismatch)."""
+
+    async def col(oid: str) -> dict[str, Any]:
+        return walk_to_index(await snmp_walk(ctx.host, ctx.snmp, oid), oid)
+
+    descr = await col(IF_DESCR)
+    names: dict[str, Any] = {}
+    if ctx.snmp.get("version") != "v1":
+        try:
+            names = await col(IF_NAME)
+        except SnmpError:
+            names = {}
+    out: dict[int, tuple[str, str]] = {}
+    for k in set(descr) | set(names):
+        if k.isdigit():
+            out[int(k)] = (as_text(names.get(k)), as_text(descr.get(k)))
+    return out
+
+
 async def run(ctx: CheckContext) -> CheckResult:
     idx = int(ctx.config["if_index"])
-    base = [
-        f"{IF_OPER}.{idx}",
-        f"{IF_IN_ERRORS}.{idx}",
-        f"{IF_OUT_ERRORS}.{idx}",
-        f"{IF_SPEED}.{idx}",
-    ]
-    hc = False
-    hc_vals: dict[str, Any] = {}
+    wanted = stored_name(ctx.config)
+    state = ctx.state or {}
+    new_index: int | None = None
     try:
-        vals = await snmp_get(ctx.host, ctx.snmp, base)
+        vals, hc_vals = await _read(ctx, idx)
+        present = vals.get(f"{IF_OPER}.{idx}") is not None
+        here = (as_text(hc_vals.get(f"{IF_NAME}.{idx}")), as_text(vals.get(f"{IF_DESCR}.{idx}")))
+        # [1.10 fix] the port at the stored ifIndex is not the sensor's port any more (renumbered
+        # by the device): find the stored name; one interface answers it -> re-point
+        # (a port answering neither ifName nor ifDescr cannot be told apart: kept as it is)
+        known = not present or any(here)
+        moved = bool(wanted) and known and not (present and matches(wanted, *here))
+        if not moved:
+            state = {k: v for k, v in state.items() if k != MISS_KEY}
+        else:
+            seen = f"{idx}|{here[0] or here[1]}" if present else f"{idx}|"
+            if state.get(MISS_KEY) != seen:
+                found = resolve(wanted, await _names(ctx))
+                if found is not None and found != idx:
+                    log.info(
+                        "sensor %s: interface %r renumbered by the device, ifIndex %s -> %s",
+                        ctx.sensor_id,
+                        wanted,
+                        idx,
+                        found,
+                    )
+                    new_index, idx = found, found
+                    state = {}  # another counter: a new baseline (no bogus rate)
+                    vals, hc_vals = await _read(ctx, idx)
+                else:
+                    state = {**state, MISS_KEY: seen}
         if vals.get(f"{IF_OPER}.{idx}") is None:
             return CheckResult(False, f"Interface {idx} not found")
-        if ctx.snmp.get("version") != "v1":
-            try:
-                hc_vals = await snmp_get(
-                    ctx.host,
-                    ctx.snmp,
-                    [f"{IF_HC_IN}.{idx}", f"{IF_HC_OUT}.{idx}", f"{IF_HIGH_SPEED}.{idx}"],
-                )
-            except SnmpError:
-                hc_vals = {}
         hc_in, hc_out = hc_vals.get(f"{IF_HC_IN}.{idx}"), hc_vals.get(f"{IF_HC_OUT}.{idx}")
+        hc = False
         if isinstance(hc_in, int) and isinstance(hc_out, int):
             hc = True
             in_oct, out_oct = hc_in, hc_out
@@ -126,7 +200,17 @@ async def run(ctx: CheckContext) -> CheckResult:
     ):
         if isinstance(v, int):
             counters[key] = v
-    values, new_state = compute_rates(ctx.state or {}, now, counters, hc, speed)
+    values, new_state = compute_rates(state, now, counters, hc, speed)
+    if MISS_KEY in state:
+        new_state[MISS_KEY] = state[MISS_KEY]
     if isinstance(oper, int):
         values["oper_status"] = float(oper)
+    if new_index is not None:
+        return CheckResult(
+            True,
+            f"Interface {wanted} renumbered by the device: now ifIndex {new_index}",
+            values,
+            new_state=new_state,
+            config_update={"if_index": new_index},
+        )
     return CheckResult(True, "", values, new_state=new_state)

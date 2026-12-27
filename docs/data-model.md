@@ -424,7 +424,7 @@ Config:
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `if_index` | int | **required** | |
-| `if_name` | str | "" | Informational |
+| `if_name` | str | "" | The interface's name (ifName, else ifDescr) when it was added; **[1.10 fix]** the sensor follows its port by it (below) |
 | `speed_bps_override` | int \| null | null | When null, uses ifHighSpeed × 10⁶, else ifSpeed |
 
 Channels (primary: `in_bps`):
@@ -449,6 +449,20 @@ Counter handling:
   counters is treated as a counter reset: skip that rate and store the new baseline.
 - If the device has no ifHC* (SNMP v1 or an old agent), the check falls back to ifInOctets/ifOutOctets
   (`hc: false`).
+
+**[1.10 fix] The sensor follows its port by name** (a device renumbers its interfaces when a stack member or
+module is added, after a reboot or a stack re-election). Each poll also reads ifName and ifDescr at
+`if_index` (in the GETs it already sends). When `if_name` is set and the interface there carries neither as
+its name (or the ifIndex is no longer answered), the check walks ifName and ifDescr once: when exactly one
+interface answers `if_name` (by ifName; when no ifName matches, by ifDescr), the sensor is **re-pointed**:
+`config.if_index` becomes that ifIndex (our database only; the device is only read), the poll reads that
+interface, the counters start a new baseline (no rate that poll, no spike), the status message says
+"Interface {if_name} renumbered by the device: now ifIndex {n}", no port-flap input is taken from that poll,
+and the sensor id, history and events stay. No `if_name`, a name no interface answers or several answer, or
+a port answering neither ifName nor ifDescr: the stored ifIndex is read as before; the miss is remembered in
+`sensors.state.if_name_miss` (`"<ifIndex>|<name there>"`), so the walk repeats only when the answer at that
+ifIndex changes. SNMP v1: matched by ifDescr; an ifIndex the v1 agent no longer answers fails as before.
+The interface pickers mark a port as monitored by the same rule (api.md `existing_sensor_id`).
 
 ### `http`
 Config:

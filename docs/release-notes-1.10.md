@@ -410,6 +410,15 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   own block, and every physical port is drawn exactly once; an ordinary switch looks as before. The port list,
   the interface list of *Add sensor* and the port list of *Apply template* are now sorted by port name
   (member / module / port: 1/1/2 before 1/1/10, 1/1/48 before 1/2/1), not by SNMP index.
+- **An interface sensor stays with its port when the switch renumbers its interfaces:** a stacked switch
+  can give its ports new SNMP indexes when a member or module is added or after a reboot. An interface sensor
+  read only its stored index, so it then showed another port's traffic under its own name, and the port that
+  took over an old sensor's index was shown as "already monitored" in *Add sensor* and *Apply template* and
+  could not be added. The sensor now also checks the port's name at every poll; when the name moved to another
+  index (and only one port has it) the sensor follows it — same sensor and history, our database only, the
+  counters start again so there is no false spike — and the pickers mark only the port a sensor really
+  follows. A sensor without a stored name, or whose name is missing or shared by several ports, reads its
+  index as before. (Found and tested with a simulated stack.)
 
 ## Upgrade notes — what moves, no action needed
 <a id="upgrade-notes"></a>
@@ -860,6 +869,13 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   וכל פורט פיזי מצויר פעם אחת בדיוק; מתג רגיל נראה כמו קודם. רשימת הפורטים, רשימת הממשקים ב*הוספת חיישן* ורשימת
   הפורטים ב*החלת תבנית* ממוינות עכשיו לפי שם הפורט (חבר / מודול / פורט: 1/1/2 לפני 1/1/10, ו-1/1/48 לפני 1/2/1)
   ולא לפי האינדקס ב-SNMP.
+- **חיישן ממשק נשאר עם הפורט שלו כשהמתג ממספר מחדש את הממשקים:** מתג בערימה יכול לתת לפורטים אינדקס SNMP חדש
+  כשמוסיפים חבר או מודול, או אחרי אתחול. חיישן ממשק קרא רק את האינדקס ששמור אצלו, ולכן הציג אז תעבורה של פורט אחר
+  תחת השם שלו, והפורט שקיבל את האינדקס של חיישן ישן הוצג ב*הוספת חיישן* וב*החלת תבנית* כ"כבר מנוטר" ואי אפשר היה
+  להוסיף אותו. עכשיו החיישן בודק בכל דגימה גם את שם הפורט; כשהשם עבר לאינדקס אחר (ורק לפורט אחד יש אותו) החיישן
+  עובר אחריו — אותו חיישן ואותה היסטוריה, השינוי רק במסד הנתונים שלנו, והמונים מתחילים מחדש כך שאין קפיצה שגויה —
+  ורשימות הבחירה מסמנות רק את הפורט שחיישן באמת עוקב אחריו. חיישן בלי שם שמור, או ששמו חסר או משותף לכמה פורטים,
+  קורא את האינדקס שלו כמו קודם. (נמצא ונבדק עם ערימה מדומה.)
 
 ## הערות שדרוג
 
