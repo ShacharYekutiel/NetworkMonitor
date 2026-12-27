@@ -3973,6 +3973,16 @@
     "tokens": "{{n}} טוקנים",
     "stepDone": "{{rows}} שורות · {{ms}} ms",
     "stepFailed": "נכשל: {{error}}",
+    "stepFailedGeneric": "נכשל",
+    "stepError": {
+      "feature_disabled": "היכולת כבויה",
+      "not_found": "לא נמצא",
+      "invalid_arguments": "בקשה לא תקינה",
+      "timeout": "תם הזמן",
+      "range_too_large": "הטווח גדול מדי",
+      "unknown_tool": "לא זמין",
+      "internal": "שגיאה פנימית"
+    },
     "truncated": "קוצר",
     "cancelled": "נעצר. התשובה החלקית נשמרה.",
     "showRunning": "הצג את התשובה שבתהליך",
@@ -4037,7 +4047,7 @@
     },
     "tool": {
       "export_table": "מכין את הקובץ…",
-      "generic": "מריץ {{tool}}…",
+      "generic": "עובד…",
       "search_devices": "מחפש התקנים…",
       "get_device": "קורא את פרטי ההתקן…",
       "list_problems": "מאתר התראות…",
@@ -4065,7 +4075,12 @@
       "search_knowledge": "מחפש במאגר הידע…",
       "flow_search": "מחפש בתעבורה…",
       "flow_requests_replies": "משווה בקשות ותשובות…",
-      "flow_filter_check": "בודק את סינון התעבורה…"
+      "flow_filter_check": "בודק את סינון התעבורה…",
+      "list_aws_connections": "קורא את חיבורי AWS…",
+      "list_cloud_resources": "מחפש במלאי AWS…",
+      "list_cloud_changes": "קורא שינויים במלאי AWS…",
+      "list_infra_objects": "מחפש מכונות וירטואליות ומארחים…",
+      "get_infra_status": "קורא את מצב ניטור התשתית…"
     },
     "settings": {
       "section": {

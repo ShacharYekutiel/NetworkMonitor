@@ -5,7 +5,9 @@
   `flows_device_search_enabled`), the rr tool the AWS scope only; with the features OFF the offered
   tools are exactly the earlier ones; the device switch is read again at call time;
 - the cloud 3343 walkthrough through the rr tool (the fixtures of test_flowlogs_rr): "received 900,
-  replied 560 (62%)", the NODATA / SKIPDATA minutes as missing windows, SYN without SYN-ACK;
+  answered 560 (62%)" (the text names the ANSWERED packets, the numerator of the percentage),
+  the NODATA / SKIPDATA minutes as missing windows, SYN without SYN-ACK; both servers of a
+  3343 <-> 3343 heartbeat in the log: the tool's numbers are the page's;
 - the search in both scopes (records / conversations / summaries basis), the row cap, the guard
   (statement timeout, no free slot), the filter check (error position, ambiguous names with their
   candidates), on-prem rr said plainly;
@@ -27,9 +29,9 @@ from netmon.aws.flowlogs import settings as fls
 from netmon.runtime import Runtime
 from netmon.services import settings as settings_svc
 from tests.conftest import requires_db
-from tests.flowlogs_helpers import AKID, BUCKET, FL, LOG_GROUP, SECRET, feats, poll
+from tests.flowlogs_helpers import AKID, BUCKET, FL, LOG_GROUP, SECRET, execute, feats, poll
 from tests.test_3b_tools import ALL_ON, call
-from tests.test_flowlogs_rr import INST, _caught_up, _iso, _scenario, _source
+from tests.test_flowlogs_rr import INST, _caught_up, _iso, _rr, _scenario, _source, put_both_sides
 
 MINE = {"flow_search", "flow_requests_replies", "flow_filter_check"}
 DEV = "flows_device_search_enabled"
@@ -104,13 +106,122 @@ def test_gates_and_the_unchanged_tool_list() -> None:
         tools_flowsearch.FlowSearchArgs.model_validate({"scope": "cloud", "limit": 1001})
 
 
+def _scopes(gi: tools.GateInfo) -> dict[str, list[str]]:
+    return {
+        t.name: t.spec(gi)["toolSpec"]["inputSchema"]["json"]["properties"]["scope"]["enum"]
+        for t in tools.available(gi)
+        if t.name in MINE
+    }
+
+
+def test_only_the_scopes_that_are_on_are_offered() -> None:
+    """[1.10.0 real-AWS fix] With the on-prem search OFF the model was offered `scope = device`
+    and its step failed with feature_disabled; now a scope that is OFF is not offered."""
+    assert _scopes(g(**CLOUD)) == {n: ["cloud"] for n in MINE}
+    assert _scopes(g(device=True, **ALL_ON)) == {
+        "flow_search": ["device"],
+        "flow_filter_check": ["device"],
+    }
+    both = g(device=True, **CLOUD)
+    assert _scopes(both) == {n: ["cloud", "device"] for n in MINE}
+    for name in MINE:  # both ON: the schema as before (byte for byte)
+        t = tools.REGISTRY[name]
+        assert t.spec(both)["toolSpec"]["inputSchema"]["json"] == t.schema()
+    # every other tool's schema is unchanged by the gate
+    for t in tools.available(both):
+        if t.name not in MINE and not t.feature_args:
+            assert t.schema(both) == t.schema()
+
+
 def test_pointer() -> None:
     want = "port = 3343 AND\n" + " " * 15 + "^"
     assert tools_flowsearch._pointer("port = 3343 AND", 15, 15) == want
     assert tools_flowsearch._pointer("prt = 1", 0, 3) == "prt = 1\n^^^"
 
 
+@requires_db
+async def test_search_tools_say_how_far_back_the_records_go(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """[1.10.0 real-AWS fix] A range that starts before the record retention (or before the
+    first stored records): the answer carries a note telling the model to say how far back the
+    records go; a range inside them carries none."""
+    t0 = put_both_sides(rt, fl_env["mock"])
+    sid = await _source(rt, admin)
+    assert (await poll(rt, sid))["ok"]
+    await _caught_up(rt, sid)
+    now = rt.clock.now()
+    until = now.isoformat()
+    async with rt.sessionmaker() as session:
+        ret = fls.num(await fls.load(session), "aws_flowlogs_raw_retention_hours")
+    wide = (now - timedelta(hours=ret + 2)).isoformat()
+    s_args = {"scope": "cloud", "filter": "port = 3343", "view": "talkers", "since": wide,
+              "until": until}  # fmt: skip
+    res = await call(rt, "flow_search", s_args, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    cov = res.envelope["data"]["coverage"]
+    assert cov["clipped"] is True and cov["retention_h"] == ret
+    note = res.envelope["note"]
+    assert f"reach back only to {cov['records_since']}" in note and f"{ret} h" in note
+    assert "Say in the answer how far back the records go." in note
+    rr_args = {"filter": "port = 3343", "since": wide, "until": until}
+    res = await call(rt, "flow_requests_replies", rr_args, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    assert res.envelope["data"]["coverage"]["clipped"] is True
+    assert "how far back the records go" in res.envelope["note"]
+    # a range inside the stored records: no such note
+    inside = {**s_args, "since": t0.isoformat(), "until": (t0 + timedelta(minutes=5)).isoformat()}
+    await execute(  # the source stored its first records before t0
+        rt,
+        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
+        "CAST(:t AS jsonb)) WHERE id = :i",
+        t=json.dumps(_iso(t0 - timedelta(hours=1))),
+        i=sid,
+    )
+    res = await call(rt, "flow_search", inside, g=g(**CLOUD))
+    assert res.envelope["data"]["coverage"]["clipped"] is False
+    assert res.envelope["note"] is None
+    # a range before the first stored records: "may be missing"
+    early = {**inside, "since": (t0 - timedelta(hours=2)).isoformat()}
+    res = await call(rt, "flow_search", early, g=g(**CLOUD))
+    assert "earlier traffic may be missing" in res.envelope["note"]
+    # the description tells the model to say it
+    desc = tools.REGISTRY["flow_search"].description
+    assert "say in the answer how far back the records go" in desc
+    assert "how far back" in tools.REGISTRY["flow_requests_replies"].description
+
+
 # ================================================================ cloud: the 3343 walkthrough
+@requires_db
+async def test_rr_tool_both_sides_logged_equals_the_page(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """[1.10.0 real-AWS fix] Both cluster servers in the log, 3343 <-> 3343: the tool's numbers
+    are the page's, each packet counted once, the text names the answered packets."""
+    t0 = put_both_sides(rt, fl_env["mock"], a_to_b=20, b_to_a=40)
+    sid = await _source(rt, admin)
+    assert (await poll(rt, sid))["ok"]
+    await _caught_up(rt, sid)
+    until = t0 + timedelta(minutes=5)
+    args = {"filter": "port = 3343", "since": t0.isoformat(), "until": until.isoformat()}
+    res = await call(rt, "flow_requests_replies", args, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    d = res.envelope["data"]
+    page = (await _rr(admin, "port = 3343", t0, until)).json()
+    req = sum(p["req_packets"] for p in page["points"])
+    rep = sum(p["rep_packets"] for p in page["points"])
+    ans = sum(p["answered_packets"] for p in page["points"])
+    assert d["totals"] == {"received": req, "replied": rep, "answered": ans, "pct": 50}
+    assert (req, rep, ans) == (200, 100, 100)
+    (red,) = d["red_windows"]
+    (span,) = page["spans"]
+    assert (red["received"], red["replied"], red["answered"], red["pct"]) == (
+        span["req_packets"], span["rep_packets"], span["answered_packets"], span["pct"],
+    )  # fmt: skip
+    assert red["text_en"] == "received 200, answered 100 (50%)"
+    assert red["text_he"] == "התקבלו 200, נענו 100 (50%)"
+
+
 @requires_db
 async def test_cloud_3343_through_the_rr_tool(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
@@ -137,7 +248,7 @@ async def test_cloud_3343_through_the_rr_tool(
         "replied": 560,
         "answered": 560,
         "pct": 62,
-        "text_en": "received 900, replied 560 (62%)",
+        "text_en": "received 900, answered 560 (62%)",
         "text_he": "התקבלו 900, נענו 560 (62%)",
     }
     assert d["red_windows_total"] == 1 and res.rows == 1

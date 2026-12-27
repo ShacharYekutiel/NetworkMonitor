@@ -17,7 +17,7 @@ argument's own bound is the settings' highest allowed value."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from pydantic import Field
@@ -299,18 +299,17 @@ class InfraStatusArgs(Args):
     since: str | None = Field(default=None, max_length=40)
 
 
-async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
-    from netmon.assistant.tools import parse_time
-
-    dev = await require_device(ctx.session, a.device_id)
-    since = parse_time(a.since, "since") or (ctx.now - timedelta(days=1))
+async def infra_summary(ctx: ToolCtx, device_id: int, since: datetime) -> dict[str, Any]:
+    """The templates applied to a device (changed since `since`?), its collection state per
+    source and, for a Windows server, its OS and privilege check (`get_infra_status`, and
+    [1.10.0] `get_timeline` of an infra device)."""
     bindings = (
         await ctx.session.execute(
             text(
                 "SELECT id, template_id, template_version, state, created_at, updated_at "
                 "FROM template_bindings WHERE device_id = :d AND schema = 2 ORDER BY id"
             ),
-            {"d": dev.id},
+            {"d": device_id},
         )
     ).all()
     states = (
@@ -320,7 +319,7 @@ async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
                 "auth_failures, backoff_until FROM infra_collection_state WHERE device_id = :d "
                 "ORDER BY source"
             ),
-            {"d": dev.id},
+            {"d": device_id},
         )
     ).all()
     win = (
@@ -329,12 +328,10 @@ async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
                 "SELECT os_caption, os_version, privilege_state FROM infra_winrm_hosts "
                 "WHERE device_id = :d"
             ),
-            {"d": dev.id},
+            {"d": device_id},
         )
     ).first()
-    data = {
-        "device": {"id": dev.id, "name": cap(dev.name)},
-        "since": iso(since),
+    return {
         "bindings": [
             {
                 "template": b.template_id,
@@ -368,9 +365,22 @@ async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
             if win is not None
             else None
         ),  # fmt: skip
+    }
+
+
+async def get_infra_status(ctx: ToolCtx, a: InfraStatusArgs) -> ToolOutput:
+    from netmon.assistant.tools import parse_time
+
+    dev = await require_device(ctx.session, a.device_id)
+    since = parse_time(a.since, "since") or (ctx.now - timedelta(days=1))
+    summary = await infra_summary(ctx, dev.id, since)
+    data = {
+        "device": {"id": dev.id, "name": cap(dev.name)},
+        "since": iso(since),
+        **summary,
         "note": "Status changes and alerts in the period: get_timeline / list_events.",
     }
-    return ToolOutput(data, len(bindings) + len(states))
+    return ToolOutput(data, len(summary["bindings"]) + len(summary["collection"]))
 
 
 register(

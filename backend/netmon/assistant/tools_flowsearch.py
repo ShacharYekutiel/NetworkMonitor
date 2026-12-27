@@ -86,6 +86,13 @@ def _gate_rr(g: GateInfo) -> str | None:
     return None if cloud_on(g) else "feature_off:aws_flow_logs"
 
 
+def _scope_choices(g: GateInfo) -> dict[str, list[str]]:
+    """[1.10.0 real-AWS fix] Only the scopes whose switch is ON are offered: with the on-prem
+    search OFF the model no longer calls `scope = device` into a `feature_disabled` step. The
+    call-time check (`_require_scope`) stays."""
+    return {"scope": [x for x, on in (("cloud", cloud_on(g)), ("device", device_on(g))) if on]}
+
+
 async def _require_scope(ctx: ToolCtx, scope: str) -> None:
     """The scope's own switch, at call time as well (a tool may be offered for the other one)."""
     if scope == "cloud":
@@ -268,6 +275,44 @@ def _sources(raw: Any) -> list[dict[str, Any]]:
                 }
             )
     return out
+
+
+def _ts(v: Any) -> datetime | None:
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00")) if v else None
+    except ValueError:
+        return None
+
+
+def _coverage(out: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """`coverage` (the page's records boundary) and, when the range asked for is not fully
+    covered, a note telling the model to say how far back the records go ([1.10.0] real-AWS
+    test: "who talked with port 3343" did not say it). Covered less: the range starts before
+    the retention boundary (`clipped`), or before the first records a source stored (its
+    `records_from`; older records of a first catch-up may exist, so this one says "may")."""
+    cov: dict[str, Any] = {
+        "records_since": out.get("records_since"),
+        "clipped": bool(out.get("clipped")),
+        "retention_h": out.get("retention_h"),
+    }
+    if cov["clipped"]:
+        return cov, (
+            f"The records reach back only to {cov['records_since']} (record retention "
+            f"{cov['retention_h']} h); the range asked for starts at {out.get('since')}. Say in "
+            "the answer how far back the records go."
+        )
+    since = _ts(out.get("since"))
+    firsts = [
+        t
+        for x in out.get("sources") or []
+        if isinstance(x, dict) and (t := _ts(x.get("records_from"))) is not None
+    ]
+    if since is not None and firsts and min(firsts) > since:
+        return cov, (
+            f"Records have been stored only since {iso(min(firsts))}; the range asked for starts "
+            f"at {out.get('since')}, so earlier traffic may be missing. Say so in the answer."
+        )
+    return cov, None
 
 
 def _degraded(raw: Any) -> list[dict[str, Any]]:
@@ -471,12 +516,11 @@ async def flow_search(ctx: ToolCtx, a: FlowSearchArgs) -> ToolOutput:
         "filter": _filter_brief(out.get("filter")),
         "items": items,
     }
+    notes = []
     if "records_since" in out:
-        data["coverage"] = {
-            "records_since": out.get("records_since"),
-            "clipped": bool(out.get("clipped")),
-            "retention_h": out.get("retention_h"),
-        }
+        data["coverage"], cov_note = _coverage(out)
+        if cov_note:
+            notes.append(cov_note)
         if "unsearched_bytes" in out:  # device scope: the "other" rows no filter can reach
             data["coverage"]["unsearched_bytes"] = _num(out.get("unsearched_bytes"))
             data["coverage"]["top_conversations"] = out.get("top_conversations")
@@ -486,7 +530,6 @@ async def flow_search(ctx: ToolCtx, a: FlowSearchArgs) -> ToolOutput:
         cut |= _cut(data, "sources", _sources(out.get("sources")), mx)
         data["names"] = out.get("names")
         cut |= _cut(data, "degraded", _degraded(out.get("degraded")), mx)
-    notes = []
     if capped:
         data["limit"] = {"asked": asked, "used": a.limit, "setting": ROWS_KEY}
         notes.append(f"At most {a.limit} rows (setting {ROWS_KEY}); {asked} were asked.")
@@ -505,10 +548,12 @@ class FlowRrArgs(Args):
     orientation: Literal["auto", "in", "out"] = "auto"
 
 
-def _text(orientation: str, req: int, rep: int, pct: int) -> tuple[str, str]:
+def _text(orientation: str, req: int, ans: int, pct: int) -> tuple[str, str]:
+    """`ans` = the ANSWERED packets (Σ min(req_K, rep_K)), the numerator of `pct`: a reply
+    surplus of one conversation never reads as answers to another's requests."""
     if orientation == "out":
-        return f"sent {req}, answered {rep} ({pct}%)", f"נשלחו {req}, נענו {rep} ({pct}%)"
-    return f"received {req}, replied {rep} ({pct}%)", f"התקבלו {req}, נענו {rep} ({pct}%)"
+        return f"sent {req}, answered {ans} ({pct}%)", f"נשלחו {req}, נענו {ans} ({pct}%)"
+    return f"received {req}, answered {ans} ({pct}%)", f"התקבלו {req}, נענו {ans} ({pct}%)"
 
 
 def _runs(points: list[dict[str, Any]], bucket_s: int, key: Any) -> list[list[dict[str, Any]]]:
@@ -579,7 +624,7 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
     reds = []
     for s in out.get("spans") or []:
         sr, sp, sa = _num(s.get("req_packets")), _num(s.get("rep_packets")), _num(s.get("pct"))
-        en, he = _text(orient, sr, sp, sa)
+        en, he = _text(orient, sr, _num(s.get("answered_packets")), sa)
         reds.append(
             {
                 "start": s.get("start"),
@@ -620,14 +665,11 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
         states[st] = states.get(st, 0) + 1
     finfo = out.get("filter") or {}
     rr_info = finfo.get("rr") or {}
+    coverage, cov_note = _coverage(out)
     data: dict[str, Any] = {
         "since": out.get("since"),
         "until": out.get("until"),
-        "coverage": {
-            "records_since": out.get("records_since"),
-            "clipped": bool(out.get("clipped")),
-            "retention_h": out.get("retention_h"),
-        },
+        "coverage": coverage,
         "filter": {"normalized": finfo.get("normalized"), "kind": rr_info.get("kind")},
         "bucket_s": bs,
         "window_s": out.get("window_s"),
@@ -654,6 +696,8 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
         "Missing windows (NODATA / SKIPDATA) are missing data, not zero traffic and never red; "
         "pending buckets wait for AWS to deliver both directions."
     )
+    if cov_note:
+        note = f"{note} {cov_note}"
     return ToolOutput(data, len(reds), truncated=truncated, note=note)
 
 
@@ -844,7 +888,9 @@ register(
         "raw records): top talkers, applications or conversations plus totals for `filter` in a "
         "scope — `cloud` (AWS VPC Flow Logs) or `device` (on-prem NetFlow / IPFIX / sFlow). "
         "Default range the last hour (conversations ≤ 24 h, else ≤ 31 days); records exist only "
-        "inside the retention (`coverage`). Filter examples: `port = 3343 AND instance = web-1`, "
+        "inside the retention (`coverage`): when `coverage.clipped` is true or the result's note "
+        "says the records reach back less far, say in the answer how far back the records go. "
+        "Filter examples: `port = 3343 AND instance = web-1`, "
         "`dst_port IN (22, 3389) AND action = reject`, `exporter = core-sw AND out_if = Gi0/3`. "
         "On an invalid filter use flow_filter_check.",
         FlowSearchArgs,
@@ -852,21 +898,24 @@ register(
         gate=_gate_search,
         untrusted=UNTRUSTED + ("src_hostname", "dst_hostname"),
         source_key="flows",
+        arg_choices=_scope_choices,
     )
 )
 register(
     ToolDef(
         "flow_requests_replies",
         "Requests vs replies of ONE port or ONE conversation in AWS VPC Flow Logs (the 3343 "
-        'case; read-only): the red windows ("received N, replied M (x%)" in packets), the '
+        'case; read-only): the red windows ("received N, answered A (x%)" in packets), the '
         "missing-data windows (NODATA / SKIPDATA: missing, never zero traffic) and SYN without "
         "SYN-ACK when the records carry TCP flags. Cloud scope only; on-prem flows have none. "
-        "Default range the last hour.",
+        "Default range the last hour; when `coverage.clipped` is true or the result's note says "
+        "the records reach back less far, say in the answer how far back the records go.",
         FlowRrArgs,
         budgeted(flow_requests_replies),
         gate=_gate_rr,
         untrusted=UNTRUSTED,
         source_key="flows",
+        arg_choices=_scope_choices,
     )
 )
 register(
@@ -881,5 +930,6 @@ register(
         gate=_gate_search,
         untrusted=UNTRUSTED,
         source_key="flows",
+        arg_choices=_scope_choices,
     )
 )

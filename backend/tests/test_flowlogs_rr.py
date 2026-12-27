@@ -20,7 +20,7 @@ import pytest
 from netmon.aws.flowlogs import rawstore, rr
 from netmon.runtime import Runtime
 from tests.conftest import requires_db
-from tests.flowlogs_helpers import ACCT, FL, REGION, A, build, feats, insert_source, poll, put
+from tests.flowlogs_helpers import ACCT, FL, REGION, A, B, build, feats, insert_source, poll, put
 
 VPC = "vpc-0a1b2c3d4e5f67890"
 SUB = "subnet-0123456789abcdef0"
@@ -371,6 +371,92 @@ async def test_answered_is_a_sum_of_minimums_and_syn(
     ).json()
     (p,) = s["points"]
     assert (p["syn"], p["syn_ack"], p["syn_unanswered"], p["state"]) == (3, 1, 2, "idle")
+
+
+HB_A, HB_B = "10.77.1.232", "10.77.1.233"  # the two cluster servers, ENIs A and B
+
+
+def put_both_sides(rt: Runtime, mock: Any, *, a_to_b: int = 20, b_to_a: int = 40) -> datetime:
+    """[1.10.0 real-AWS fix] Cluster heartbeat 3343 <-> 3343 with BOTH servers in the log: every
+    packet is recorded twice (egress where it leaves, ingress where it arrives). Five minutes;
+    A sends `a_to_b`, B sends `b_to_a` packets a minute."""
+    t = int(rt.clock.now().timestamp()) // 60 * 60 - 1800
+    lines = []
+    for m in range(5):
+        st = t + 60 * m
+        for eni, src, dst, n, way in (
+            (A, HB_A, HB_B, a_to_b, "egress"),
+            (B, HB_A, HB_B, a_to_b, "ingress"),
+            (B, HB_B, HB_A, b_to_a, "egress"),
+            (A, HB_B, HB_A, b_to_a, "ingress"),
+        ):
+            lines.append(build.v5x(VPC, SUB, eni, src, dst, 3343, 3343, start=st, end=st + 59,
+                                   direction=way, packets=n))  # fmt: skip
+    put(mock, build.key("central/", ACCT, REGION, FL, rt.clock.now()),
+        build.obj(lines, build.CUSTOM_V5))  # fmt: skip
+    return datetime.fromtimestamp(t, UTC)
+
+
+def _sums(s: dict[str, Any]) -> tuple[int, int, int]:
+    pts = s["points"]
+    return (
+        sum(p["req_packets"] for p in pts),
+        sum(p["rep_packets"] for p in pts),
+        sum(p["answered_packets"] for p in pts),
+    )
+
+
+@requires_db
+async def test_both_sides_logged_are_counted_once(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """The real-AWS 3343 case: both servers' ENIs in the log, 3343 as source AND destination. The
+    whole log used to count each packet as a request where it arrived AND as a reply where it
+    left (req 60 + rep 60, answered 40: "66%"); now one observer per conversation, the side that
+    received more than it answered: the same numbers as that ENI's own view."""
+    t0 = put_both_sides(rt, fl_env["mock"])
+    sid = await _source(rt, admin)
+    assert (await poll(rt, sid))["ok"]
+    await _caught_up(rt, sid)
+    until = t0 + timedelta(minutes=5)
+    whole = (await _rr(admin, "port = 3343", t0, until)).json()
+    on_a = (await _rr(admin, f"port = 3343 AND eni = {A}", t0, until)).json()
+    assert _sums(whole) == _sums(on_a) == (200, 100, 100)
+    assert [p["ratio"] for p in whole["points"]] == [0.5] * 5
+    assert [p["conversations"] for p in whole["points"]] == [1] * 5
+    assert [p["state"] for p in whole["points"]] == ["red"] * 5
+    (span,) = whole["spans"]
+    assert (span["req_packets"], span["rep_packets"], span["answered_packets"], span["pct"]) == (
+        200, 100, 100, 50,
+    )  # fmt: skip
+    assert whole["spans"][0]["pct"] == on_a["spans"][0]["pct"]
+    # B's own view (one side only) is unchanged: it received 20 a minute and sent 40
+    on_b = (await _rr(admin, f"port = 3343 AND eni = {B}", t0, until)).json()
+    assert _sums(on_b) == (100, 200, 100) and on_b["spans"] == []
+
+
+@requires_db
+async def test_one_side_logged_is_unchanged(
+    rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
+) -> None:
+    """Only server A in the log (its ENI's records): the numbers are A's view, as before."""
+    t = int(rt.clock.now().timestamp()) // 60 * 60 - 1800
+    lines = []
+    for m in range(5):
+        st = t + 60 * m
+        lines.append(build.v5x(VPC, SUB, A, HB_B, HB_A, 3343, 3343, start=st, end=st + 59,
+                               direction="ingress", packets=40))  # fmt: skip
+        lines.append(build.v5x(VPC, SUB, A, HB_A, HB_B, 3343, 3343, start=st, end=st + 59,
+                               direction="egress", packets=20))  # fmt: skip
+    put(fl_env["mock"], build.key("central/", ACCT, REGION, FL, rt.clock.now()),
+        build.obj(lines, build.CUSTOM_V5))  # fmt: skip
+    sid = await _source(rt, admin)
+    assert (await poll(rt, sid))["ok"]
+    await _caught_up(rt, sid)
+    t0 = datetime.fromtimestamp(t, UTC)
+    s = (await _rr(admin, "port = 3343", t0, t0 + timedelta(minutes=5))).json()
+    assert _sums(s) == (200, 100, 100)
+    assert [p["ratio"] for p in s["points"]] == [0.5] * 5
 
 
 @requires_db

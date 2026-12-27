@@ -6664,6 +6664,12 @@ packets, `rep_K` = reply-direction packets, ACCEPT only; REJECT packets are summ
 `req = Σ req_K`, `rep = Σ rep_K`, `answered = Σ min(req_K, rep_K)` (one conversation's surplus never hides another's
 deficit), `ratio = answered / req` (null when `req = 0`), `conversations = |{K}|`. Computed in one SQL statement
 (GROUP BY bucket, K; then GROUP BY bucket), no per-conversation state in Python.
+**Both ends logged** [1.10.0 real-AWS fix]: a conversation (protocol + its two endpoints, unordered) recorded at two
+ENIs of the log (e.g. the two cluster servers of a 3343 ↔ 3343 heartbeat) is counted from ONE observing ENI, else
+every packet counts twice — as a request at the ENI where it arrives and as a reply at the ENI it leaves. The observer,
+per conversation over the range: the ENI where its requests are inbound (the service side), then the one with more
+request packets (symmetric ports: the side that received more than it answered), then the lower ENI. The whole log
+then reads as that ENI's own view (`eni = …`); a conversation logged at one end only is unchanged.
 
 **Bucket**: `bucket_s` = the request's value rounded up to a multiple of 60, at least `window_s`, else auto:
 `max(60, window_s, ⌈range / aws_flowlogs_rr_max_points / 60⌉ × 60)`. `window_s` = 600 when any matched record spans
@@ -7057,7 +7063,7 @@ the order of every earlier tool is unchanged). They call the Flows page's own fu
 | Tool | Gate (all also need `assistant`) | Calls | Answer |
 |---|---|---|---|
 | `flow_search` | `aws_flow_logs` (scope `cloud`) or `flows` + `flows_device_search_enabled` (scope `device`) | the basis rule of `/api/flows/top/*?filter=`: `api_flows._basis` → `search.talkers / applications / conversations` (records) or `api_flows.*` (summaries); device: `flows.search.check` + `coarse` → `flows.search.*` (conversations) or `flows.query.top_*` | `basis` (`records` / `conversations` / `summaries`), totals (`total_bytes`, `shown_bytes`, `other_bytes`), ≤ 25 projected items, `coverage` (`records_since`, `clipped`, `retention_h`; device: `unsearched_bytes`, `top_conversations`), cloud: `sources [{id, name, records_from}]`, `names`, `degraded [{source_name, code, count, since}]` |
-| `flow_requests_replies` | `aws_flow_logs` | `rr.series` (`/api/flows/cloud/rr`) | not the chart: `totals {received, replied, answered, pct}` (pending buckets excluded), `buckets` (count per state), `red_windows` (the spans: `received, replied, answered, pct, text_en "received N, replied M (x%)", text_he`), `missing_windows` (consecutive NODATA / SKIPDATA buckets: `start, end, kind`), `syn` totals and `syn_unanswered_windows` when the records carry TCP flags, `pending_from`, orientation, service, threshold, min requests; each list ≤ 25 with its `*_total` |
+| `flow_requests_replies` | `aws_flow_logs` | `rr.series` (`/api/flows/cloud/rr`) | not the chart: `totals {received, replied, answered, pct}` (pending buckets excluded), `buckets` (count per state), `red_windows` (the spans: `received, replied, answered, pct, text_en "received N, answered A (x%)" — A = the answered packets, the percentage numerator (1.10.0 fix) —, text_he`), `missing_windows` (consecutive NODATA / SKIPDATA buckets: `start, end, kind`), `syn` totals and `syn_unanswered_windows` when the records carry TCP flags, `pending_from`, orientation, service, threshold, min requests; each list ≤ 25 with its `*_total` |
 | `flow_filter_check` | as `flow_search` | `search.check` / `flows.search.check` (`/api/flows/{cloud,device}/filter`) | valid: `normalized`, `basis`, `coarse`, `terms`, `resolved`, `warnings`, `requests_replies {eligible, kind, port, protocol, reason, explain}`; invalid: `errors [{code, message, start, end, at, field, expected, suggestion, candidates ≤ 10, hint, setting}]` (≤ 10) and `pointer` (the expression with a caret line under the first error) |
 
 - **Gates.** A tool is offered while `assistant` is ON and at least one scope is ON; a call for a scope that is OFF

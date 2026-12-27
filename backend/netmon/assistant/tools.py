@@ -153,17 +153,29 @@ class ToolDef:
     source_key: str | None = None  # data-source key for the prompt's "Available data" line
     # [severity] argument -> feature: offered to the model only while the feature is ON
     feature_args: dict[str, str] = field(default_factory=dict)
+    # [1.10.0] argument -> the enum values offered now (e.g. a flow scope whose switch is OFF
+    # is not offered); None or a missing argument: the schema's own enum
+    arg_choices: Callable[[GateInfo], dict[str, list[str]]] | None = None
     _schema: dict[str, Any] | None = None
 
     def schema(self, gate: GateInfo | None = None) -> dict[str, Any]:
         if self._schema is None:
             self._schema = clean_schema(self.args.model_json_schema())
         hidden = [a for a, f in self.feature_args.items() if gate is None or not gate.on(f)]
-        if not hidden:
+        choices = self.arg_choices(gate) if self.arg_choices and gate is not None else {}
+        props = self._schema.get("properties") or {}
+        narrowed = {
+            k: [v for v in props[k]["enum"] if v in allowed]
+            for k, allowed in choices.items()
+            if k in props and "enum" in props[k] and set(props[k]["enum"]) - set(allowed)
+        }
+        if not hidden and not narrowed:
             return self._schema
         out = dict(self._schema)
         out["properties"] = {
-            k: v for k, v in (out.get("properties") or {}).items() if k not in hidden
+            k: ({**v, "enum": narrowed[k]} if k in narrowed else v)
+            for k, v in props.items()
+            if k not in hidden
         }
         if "required" in out:
             out["required"] = [k for k in out["required"] if k not in hidden]

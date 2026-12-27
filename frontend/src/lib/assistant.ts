@@ -1,4 +1,5 @@
 // [3b] Pure helpers of the assistant UI (architecture.md § 14.3, § 14.10).
+import type { TFunction } from 'i18next';
 import { isApiError } from '../api/client';
 import type {
   AssistantConnectionInput,
@@ -732,4 +733,39 @@ export function parseStatusLine(line: string): StatusLineParts | null {
   m = /^Last note skipped: (.+)$/.exec(s);
   if (m) return { kind: 'noteSkipped', reason: m[1] };
   return null;
+}
+
+// --- tool steps ---------------------------------------------------------------
+
+/** Keys a step may name: assistant.tool.<snake_case id> only (never a raw id on screen). */
+const STEP_ID = /^[a-z][a-z0-9_]*$/;
+const NO_TEXT = '\u0000';
+
+function text(t: TFunction, key: string): string | null {
+  const v = t(key, { defaultValue: NO_TEXT });
+  return typeof v === 'string' && v && v !== NO_TEXT && v !== key ? v : null;
+}
+
+/**
+ * [1.10] The human label of a tool step, in the UI language. A tool with no label of its own
+ * reads as the generic "Working…" (never the raw tool id).
+ */
+export function stepLabel(t: TFunction, s: Pick<AssistantStep, 'tool' | 'label_key'>): string {
+  const generic = t('assistant.tool.generic');
+  for (const key of [s.label_key, STEP_ID.test(s.tool ?? '') ? `assistant.tool.${s.tool}` : '']) {
+    if (key && key.startsWith('assistant.tool.') && key !== 'assistant.tool.generic') {
+      const v = text(t, key);
+      if (v) return v;
+    }
+  }
+  return generic;
+}
+
+/** [1.10] A failed step's note: the error code in words; an unknown code reads as "failed". */
+export function stepFailure(t: TFunction, code: string | null | undefined): string {
+  if (code && STEP_ID.test(code)) {
+    const reason = text(t, `assistant.stepError.${code}`);
+    if (reason) return t('assistant.stepFailed', { error: reason });
+  }
+  return t('assistant.stepFailedGeneric');
 }
