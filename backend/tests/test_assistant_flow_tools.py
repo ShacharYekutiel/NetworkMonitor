@@ -22,8 +22,10 @@ from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import text
 
 from netmon.assistant import flowlimits, tools, tools_flowsearch
+from netmon.assistant.tools import iso
 from netmon.aws.flowlogs import rr, search
 from netmon.aws.flowlogs import settings as fls
 from netmon.runtime import Runtime
@@ -185,6 +187,33 @@ async def test_search_tools_say_how_far_back_the_records_go(
     early = {**inside, "since": (t0 - timedelta(hours=2)).isoformat()}
     res = await call(rt, "flow_search", early, g=g(**CLOUD))
     assert "earlier traffic may be missing" in res.envelope["note"]
+    # [1.10 NET-250] the note names the start of the earliest STORED record, not when the
+    # first batch was stored (owner's AWS retest: "from 01:27" while the records start 01:07)
+    await execute(  # a new source: its first batch stored 20 minutes after its first record
+        rt,
+        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
+        "CAST(:t AS jsonb)) WHERE id = :i",
+        t=json.dumps(_iso(t0 + timedelta(minutes=20))),
+        i=sid,
+    )
+    async with rt.sessionmaker() as session:
+        first = (
+            await session.execute(text("SELECT min(start_ts) FROM aws_flow_records"))
+        ).scalar_one()
+    assert first == t0
+    res = await call(rt, "flow_search", early, g=g(**CLOUD))
+    assert res.ok, res.envelope
+    src = res.envelope["data"]["sources"][0]["records_from"]
+    assert src == _iso(t0 + timedelta(minutes=20))  # the API's own field is unchanged
+    note = res.envelope["note"]
+    assert f"stored only since {iso(t0)};" in note, note
+    assert src not in note
+    rr_early = {"filter": "port = 3343", "since": early["since"], "until": early["until"]}
+    res = await call(rt, "flow_requests_replies", rr_early, g=g(**CLOUD))
+    assert f"stored only since {iso(t0)};" in res.envelope["note"]
+    # a range that starts at the first record: covered, no note (records_from is later)
+    res = await call(rt, "flow_search", inside, g=g(**CLOUD))
+    assert res.envelope["note"] is None
     # the description tells the model to say it
     desc = tools.REGISTRY["flow_search"].description
     assert "say in the answer how far back the records go" in desc

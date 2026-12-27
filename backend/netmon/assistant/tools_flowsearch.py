@@ -284,12 +284,35 @@ def _ts(v: Any) -> datetime | None:
         return None
 
 
-def _coverage(out: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+async def _first_record(session: Any) -> datetime | None:
+    """[1.10 NET-250] The start of the earliest record actually stored (any source, status rows
+    included: a NODATA window is covered time too). One probe of the time index
+    (`ix_aws_flow_records_time`); None when there is none, or when the read fails (the caller
+    then keeps the sources' `records_from`)."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from netmon.aws.flowlogs import rawstore
+
+    try:
+        async with session.begin_nested():
+            v = (
+                await session.execute(text(f"SELECT min(start_ts) FROM {rawstore.TABLE}"))  # noqa: S608
+            ).scalar()
+    except SQLAlchemyError:
+        return None
+    return v if isinstance(v, datetime) else None
+
+
+async def _coverage(session: Any, out: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
     """`coverage` (the page's records boundary) and, when the range asked for is not fully
     covered, a note telling the model to say how far back the records go ([1.10.0] real-AWS
     test: "who talked with port 3343" did not say it). Covered less: the range starts before
     the retention boundary (`clipped`), or before the first records a source stored (its
-    `records_from`; older records of a first catch-up may exist, so this one says "may")."""
+    `records_from`). [1.10 NET-250] `records_from` is when the first batch was STORED (ingest
+    time); the records of a first catch-up start earlier (AWS delivers minutes late: stored at
+    01:27, records from 01:07), so the time said is the start of the earliest record actually
+    stored, and there is no note when one starts at the range's start or before."""
     cov: dict[str, Any] = {
         "records_since": out.get("records_since"),
         "clipped": bool(out.get("clipped")),
@@ -307,12 +330,18 @@ def _coverage(out: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
         for x in out.get("sources") or []
         if isinstance(x, dict) and (t := _ts(x.get("records_from"))) is not None
     ]
-    if since is not None and firsts and min(firsts) > since:
-        return cov, (
-            f"Records have been stored only since {iso(min(firsts))}; the range asked for starts "
-            f"at {out.get('since')}, so earlier traffic may be missing. Say so in the answer."
-        )
-    return cov, None
+    if since is None or not firsts or min(firsts) <= since:
+        return cov, None
+    first = min(firsts)
+    stored = await _first_record(session)
+    if stored is not None:
+        if stored <= since:
+            return cov, None
+        first = stored
+    return cov, (
+        f"Records have been stored only since {iso(first)}; the range asked for starts "
+        f"at {out.get('since')}, so earlier traffic may be missing. Say so in the answer."
+    )
 
 
 def _degraded(raw: Any) -> list[dict[str, Any]]:
@@ -518,7 +547,7 @@ async def flow_search(ctx: ToolCtx, a: FlowSearchArgs) -> ToolOutput:
     }
     notes = []
     if "records_since" in out:
-        data["coverage"], cov_note = _coverage(out)
+        data["coverage"], cov_note = await _coverage(ctx.session, out)
         if cov_note:
             notes.append(cov_note)
         if "unsearched_bytes" in out:  # device scope: the "other" rows no filter can reach
@@ -665,7 +694,7 @@ async def flow_requests_replies(ctx: ToolCtx, a: FlowRrArgs) -> ToolOutput:
         states[st] = states.get(st, 0) + 1
     finfo = out.get("filter") or {}
     rr_info = finfo.get("rr") or {}
-    coverage, cov_note = _coverage(out)
+    coverage, cov_note = await _coverage(ctx.session, out)
     data: dict[str, Any] = {
         "since": out.get("since"),
         "until": out.get("until"),
