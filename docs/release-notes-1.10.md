@@ -412,6 +412,22 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   template*: the older sensor (with the history) is kept and re-pointed, and the newer duplicate is removed if
   nobody changed it; if someone did, it is kept and the result says so. Until then, a sync that cannot move a
   sensor to its row says so on the device page instead of "0 added, 0 gone". Tested with a simulator.
+- **Apply template again after an SSID was deleted:** when a network was removed on the access point (for example
+  Guest, with IoT moving up into its place) and *Apply template* was pressed again with keep-in-sync off, the deleted
+  network's sensors kept their place and showed the next network's numbers, while that network's own sensors stayed
+  behind with no data and the result said they could not be moved. Turning keep-in-sync on afterwards did not see
+  the deletion either, and the device page suggested applying the template again, which did not help. Now the apply,
+  and a sync turned on after the deletion, recognize a network that is gone by the name its sensors were created
+  with: its sensors are paused as "No longer present on the device" (not deleted, their history stays), and the
+  other sensors move to their networks. The same when a network is replaced by another one, or renamed, at the
+  same place in the table: before, its sensors showed the new network's numbers, the new network got no sensor,
+  and a sync turned on afterwards said "0 added, 0 gone"; now the old sensors are paused and the new network gets
+  its own sensors (a renamed network therefore starts new sensors; the paused ones keep the old history and can be
+  deleted). If the network comes back, its sensors follow it and resume. A sensor you
+  paused yourself stays paused. When the device does not answer, or the table could not be read in full, nothing is
+  paused or moved. A row without a name, or with a name several rows share, keeps the old behaviour. The device page
+  now says what to do when a sensor still cannot follow its row (apply the template again, which removes a duplicate
+  nobody changed; otherwise delete the other sensor). Tested with a simulator.
 - **Switch ports of a stacked switch with extra modules:** the front panel drew ports of different modules that
   share a port number in one place, so some ports were missing (e.g. two members with 48 × 1G and two 4 × 10G
   modules each: 104 of 112 ports drawn, 1/2/1–4 and 2/2/1–4 missing). Uplink ports of each module now get their
@@ -898,6 +914,19 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   החיישן הוותיק (עם ההיסטוריה) נשאר ומופנה לשורה שלו, והכפול החדש נמחק אם אף אחד לא שינה אותו; אם מישהו שינה אותו,
   הוא נשאר והתוצאה מציינת זאת. עד אז, סנכרון שלא מצליח להעביר חיישן לשורה שלו אומר זאת בדף ההתקן, ולא רק "0 נוספו,
   0 נעלמו". נבדק עם סימולטור.
+- **החלת תבנית שוב אחרי שנמחק SSID:** כשרשת נמחקה בנקודת הגישה (למשל Guest, ו-IoT עלתה למקומה) ומישהו לחץ שוב על
+  *החלת תבנית* כשהסנכרון כבוי, החיישנים של הרשת שנמחקה נשארו במקומם והציגו את המספרים של הרשת הבאה, והחיישנים של
+  הרשת הזו עצמה נשארו מאחור בלי נתונים, והתוצאה אמרה שאי אפשר להעביר אותם. גם הפעלת הסנכרון אחר כך לא זיהתה את
+  המחיקה, ודף ההתקן הציע להחיל שוב את התבנית, מה שלא עזר. עכשיו ההחלה, וגם סנכרון שמופעל אחרי המחיקה, מזהים רשת
+  שנעלמה לפי השם שאיתו נוצרו החיישנים שלה: החיישנים שלה מושהים ומסומנים "כבר לא קיים" (הם לא נמחקים,
+  וההיסטוריה שלהם נשמרת), ושאר החיישנים עוברים לרשתות שלהם. כך גם כשרשת מוחלפת ברשת אחרת, או משנה את שמה, באותו
+  מקום בטבלה: קודם החיישנים שלה הציגו את המספרים של הרשת החדשה, הרשת החדשה לא קיבלה חיישן, וסנכרון שהופעל אחר כך
+  דיווח "0 נוספו, 0 נעלמו"; עכשיו החיישנים הישנים מושהים והרשת החדשה מקבלת חיישנים משלה (לכן רשת ששמה שונה מתחילה
+  חיישנים חדשים; המושהים שומרים את ההיסטוריה הישנה, ואפשר למחוק אותם). אם הרשת חוזרת, החיישנים שלה עוברים איתה וחוזרים לפעול.
+  חיישן שהשהית בעצמך נשאר מושהה. כשהמכשיר לא עונה, או שאי אפשר היה לקרוא את הטבלה במלואה, שום דבר לא מושהה ולא
+  מועבר. שורה בלי שם, או ששמה משותף לכמה שורות, מתנהגת כמו קודם. דף ההתקן אומר עכשיו מה לעשות כשחיישן עדיין לא
+  יכול לעבור עם השורה שלו (להחיל שוב את התבנית, וכך נמחק חיישן כפול שאף אחד לא שינה; אחרת למחוק את החיישן האחר).
+  נבדק עם סימולטור.
 - **פורטים של מתג בערימה (stack) עם מודולים נוספים:** הפאנל הקדמי צייר באותו מקום פורטים של מודולים שונים שיש להם
   אותו מספר פורט, ולכן חלק מהפורטים לא הופיעו (למשל שני חברים בערימה, בכל אחד 48 פורטים של 1G ושני מודולים של
   4 × 10G: צוירו 104 מתוך 112 פורטים, ו-1/2/1–4 ו-2/2/1–4 חסרו). עכשיו לפורטי ה-uplink של כל מודול יש בלוק משלהם,

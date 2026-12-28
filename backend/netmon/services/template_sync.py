@@ -29,6 +29,10 @@ is compared with the device's sensors:
   label really appears / disappears. A re-point onto an index another sensor keeps is not done
   (old behaviour). `known` / `ignored` keys of an earlier version (index keys) are mapped once to
   the rows' label keys at the first sync after the upgrade (`KEYS_MARK` in `known`).
+- [1.10 fix] A row is also gone when a template sensor's own unique stored label is no row's label
+  in a walk read in full (deleted, replaced or renamed on the device), not only when `known` had it:
+  a sync turned on after the change, and an apply of the template (`templates.apply`), pause it
+  too. A paused sensor of a gone row shows no number (its channels' last value is cleared).
 - One `infra_sync` event per sync when it changed at least `template_sync_event_min` sensors,
   never one event per sensor (the pause / resume write no status-change event of their own);
   every automatic change is audited with actor `system`.
@@ -169,7 +173,9 @@ class Follow:
     """[1.10.0] The template's table sensors resolved by their stored label (`follow_rows`)."""
 
     named: set[int] = field(default_factory=set)  # its label is the unique label of a row now
-    gone: set[int] = field(default_factory=set)  # its label was a known row's, no row has it now
+    # no row has its label now: it was a known row's, or [1.10 fix] its own unique stored label is
+    # no row's label in a column read in full (`follow_rows`)
+    gone: set[int] = field(default_factory=set)
     # sensor id -> (oid, percent_of_oid | None) of its row now: the device renumbered the row
     moves: dict[int, tuple[str, str | None]] = field(default_factory=dict)
     # [1.10 fix] its label is another index's now, but that index is kept by another sensor (or
@@ -194,14 +200,23 @@ def follow_rows(
     (`templates.apply`): which of `ours` (the template's `snmp_custom` sensors) follow a renumbered
     row by their stored label. `plan` needs `present`, `names` and `texts` (`TablePlan`);
     `sensors` are every sensor of the device (a re-point onto an index one of them keeps, or of two
-    sensors onto one index, is not done: old behaviour); `known` (the sync's known row keys) makes
-    a sensor whose label is gone "gone" (the apply passes none: no sensor is gone for it)."""
+    sensors onto one index, is not done: old behaviour). A sensor whose label is gone is "gone"
+    when `known` (the sync's known row keys) has its row, or [1.10 fix] when its stored label is
+    unique among `ours` and is no row's label in either language (`plan.labels_any`: only for a
+    column whose walk and label walks were read in full): the sensor's own label tells, so an
+    apply, and a sync turned on after the row vanished, find it too (`gone_by_label`)."""
     from collections import Counter
 
     names: dict[str, dict[str, str | None]] = getattr(plan, "names", None) or {}
     texts: dict[str, dict[str, str]] = getattr(plan, "texts", None) or {}
+    labels_any: dict[str, frozenset[str]] = getattr(plan, "labels_any", None) or {}
     known = set(known)
     out = Follow()
+    stored: Counter[tuple[str, str | None, str]] = Counter()  # how many of ours store a label
+    for s in ours:
+        at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
+        if at is not None and (lab := _label_of(s, *at)) is not None:
+            stored[(at[0], lab[1], lab[0])] += 1
     for s in ours:
         at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
         if at is None or not names.get(at[0]):
@@ -218,7 +233,12 @@ def follow_rows(
             out.named.add(s.id)
             if target != suffix:
                 out.moves[s.id] = (f"{column}.{target}", f"{pct_col}.{target}" if pct_col else None)
-        elif (ROW_KEY, column, pct_col, label) in known:
+        elif (ROW_KEY, column, pct_col, label) in known or (
+            column in labels_any
+            and stored[(column, pct_col, label)] == 1
+            and gone_by_label(label, labels_any[column])
+            and not _same_row(label, (texts.get(column) or {}).get(suffix, ""))
+        ):
             here = (texts.get(column) or {}).get(suffix, "")
             # gone by its label only when its index is gone too or another row's label is there
             # (a row whose label is empty now stays "by index": never a flood of missing)
@@ -239,6 +259,35 @@ def follow_rows(
             out.moves.pop(i, None)
             out.stuck.add(i)
     return out
+
+
+def gone_by_label(label: str, labels: Iterable[str]) -> bool:
+    """[1.10 fix] A stored row label that no row has now: not a row's plain label in either
+    language, nor one made unique from it (" #n", " · unit", `templates.apply._unique_labels`)."""
+    for t in labels:
+        if t and (label == t or label.startswith((f"{t[:58]} #", f"{t[:44]} · "))):
+            return False
+    return True
+
+
+def _same_row(label: str, here: str) -> bool:
+    """[1.10 fix] The label at the sensor's index is a longer or shorter form of its stored label
+    (e.g. a label column added to or dropped from the template since, "Guest" / "Guest (ng)"):
+    its row, by index as before, never gone by its own label."""
+    return bool(here) and (here.startswith(label) or label.startswith(here))
+
+
+def pause_gone(s: Any, at: str) -> None:
+    """Pause a template sensor whose row is gone (the sync's own pause, `MISSING_FLAG`; never
+    deleted, its history stays). [1.10 fix] Shared with the apply of the template; its channels'
+    last value is cleared: a paused sensor of a gone row shows no number (its last reading may be
+    of the row that took its index), the measurements are kept."""
+    s.enabled = False
+    s.status = "paused"
+    s.status_message = MISSING_MESSAGE
+    s.state = {**(s.state or {}), MISSING_FLAG: at}
+    for c in s.channels or []:
+        c.last_value = None
 
 
 def repoint(s: Any, oid: str, pct: str | None) -> str:
@@ -303,7 +352,8 @@ def diff(
                 out.missing.append(s)
             continue
         if s.id in named:
-            if flagged:
+            # [1.10 fix] never resumed on another row's index (its re-point could not be done)
+            if flagged and s.id not in f.stuck:
                 out.back.append(s)
             continue
         at = row_of(str((s.config or {}).get("oid") or ""), plan.present)
@@ -478,10 +528,7 @@ async def _write(
             moved.append({"sensor_id": s.id, "name": s.name, "from_oid": old_oids[s.id],
                           "to_oid": oid})  # fmt: skip
         for s in d.missing:
-            s.enabled = False
-            s.status = "paused"
-            s.status_message = MISSING_MESSAGE
-            s.state = {**(s.state or {}), MISSING_FLAG: now.isoformat()}
+            pause_gone(s, now.isoformat())
             paused.append(s.id)
         for s in d.back:
             state = dict(s.state or {})

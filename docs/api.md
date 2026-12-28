@@ -895,8 +895,20 @@ Apply semantics ([data-model.md § Device templates](data-model.md#device-templa
   `Followed its row`; audited as `repointed` in `device.apply_template`). A newer duplicate of a row that an earlier
   apply created is removed (in `removed`) when nobody changed it, else reported (`exists`, message `Duplicate of
   sensor #<id>, changed by a user: not removed`); a sensor that cannot follow its row: `exists`, message `Its row is
-  at another index now, which another sensor keeps: not moved`. A sensor changed during the apply -> `409 conflict`
-  (nothing written). Response shape unchanged. Rules in data-model § "Idempotency".
+  at another index now, which another sensor keeps: not moved`. **[1.10 fix] A row deleted on the device** (its
+  sensor's own unique label is no row's label in a walk read in full): the sensor is paused exactly as the
+  keep-in-sync pauses a gone row (`enabled = false`, status message `No longer present on the device`,
+  `state.template_sync_missing`; never deleted, history kept; [1.10 fix] the channels' last value is cleared, by the
+  sync's pause too, so it shows no number that may be another row's), reported as `exists` with message `No longer present
+  on the device: paused` (at every apply while the row stays gone) and audited as `paused`; the other sensors then
+  follow their rows (also onto the gone sensor's index), and a row added at that index gets its own sensor. The same
+  when the index now holds a row with another label (an SSID replaced by another one, or renamed, at the same index):
+  the old sensor is paused, the new label gets its own sensor. When
+  the row comes back, the paused sensor follows it and is resumed (`exists`, message `Present on the device again:
+  resumed`, audited as `resumed`; only a pause of the sync or of an apply, never a user's). A table that was not
+  read in full (no answer, timeout, no rows, cut at the row ceiling) pauses and moves nothing. A sensor changed
+  during the apply -> `409 conflict` (nothing written). Response shape unchanged. Rules in data-model §
+  "Idempotency".
 - One `config.changed {"entity":"device","id":<id>,"action":"updated"}` is broadcast (no per-sensor messages).
 - Example response:
 
@@ -4016,20 +4028,27 @@ Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
   the unique label of another index is **re-pointed** to it: its `oid` (and `percent_of_oid`) in our database
   only, the device is only read; it keeps its id, name, history and channels (the counter baseline is reset, as a
   PATCH of the oid). A row is new, and a sensor gone, only when the label really appears / disappears (gone by
-  label: the label was a known row's, no row has it now, and its old index is gone or holds another labelled
-  row). A shared or missing label keeps the index behaviour; a re-point onto an index another sensor keeps is
+  label: the label was a known row's, or **[1.10 fix]** the sensor's own stored label, unique among the template's
+  sensors of the table, is no row's label in either language (nor one made unique from it, `"Home #2"`) in a walk
+  whose value and label columns were read in full; no row has it now, and its old index is gone or holds another
+  labelled row, not a longer / shorter form of the label). So a sync turned on after a row was deleted pauses that
+  row's sensors and moves the others, as one that was on before. A shared or missing label keeps the index
+  behaviour; a re-point onto an index another sensor keeps is
   not done; a label column that answers empty pauses nothing. Re-points are listed in `repointed`, counted in
   the sync's one event ("N followed their renumbered row (names)") and audited. Upgrade: index keys stored by
   an earlier version are mapped once, at the first sync, to the label key of the row at that index (nothing
   added, paused or re-pointed by the mapping itself). Without sync the sensors keep polling their index as
   before (the poller does not resolve labels). **[1.10 fix]** A re-apply of the template uses the same rule
   (data-model § "Idempotency"): a template sensor whose label is now another index's is re-pointed by the apply,
-  and a duplicate an earlier apply created for a shifted row is removed when nobody changed it.
+  a duplicate an earlier apply created for a shifted row is removed when nobody changed it, and [1.10 fix] a
+  sensor whose row is gone is paused (as above) and resumed when the row is back.
 - [1.10 fix] **Stuck sensors.** A sensor whose label is now the unique label of another index that it could not follow
   (another sensor keeps that index, e.g. such a duplicate, or two would move onto it) is listed in `stuck: [{sensor_id,
   name, oid}]` of the preview and of `run` and counted in `last_result.stuck`; the device page says so ("N sensors
-  could not follow their row ... apply the template again"), never only "0 added, 0 gone". The sync itself never
-  deletes a sensor.
+  could not follow their row ... Apply the template again: it removes the other sensor if it is a duplicate nobody
+  changed. If this stays, delete the other sensor."), never only "0 added, 0 gone". The sync itself never deletes a
+  sensor. [1.10 fix] A sensor paused by the sync whose row is back but cannot be followed (stuck) is not resumed on
+  its old index (another row's numbers).
 - [1.10.0] **A sync with no table read** (the device does not answer SNMP: every table of the template failed or
   timed out) is a **failed sync**: nothing is added, paused or resumed and the known rows are kept;
   `last_result = {at, error: "no_answer", failed_entries}` (no `added` / `missing` counts), the same for "Sync now"

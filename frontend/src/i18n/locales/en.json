@@ -1121,6 +1121,8 @@
     "followedRow": "follows its row by name (the device renumbered the table rows)",
     "duplicateKept": "a second sensor for the same row as sensor #{{id}}; it was changed by a user, so it was not removed: delete one of them",
     "notFollowed": "its row is at another place in the table now, kept by another sensor: not moved",
+    "rowGone": "its row is no longer on the device: paused (not deleted, history kept)",
+    "rowBack": "its row is on the device again: resumed",
     "unverifiedHint": "Not yet tested on real equipment; OIDs may need corrections.",
     "verifiedOn": "Verified on",
     "source": {
