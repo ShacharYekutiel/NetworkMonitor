@@ -890,6 +890,13 @@ Apply semantics ([data-model.md § Device templates](data-model.md#device-templa
 - Works on disabled devices too (sensors are created, and stay `paused`); probes are still attempted.
 - **Serialized per device:** apply-template and discovery import take a per-device lock, so two concurrent
   applies on one device never create duplicates (the later one reports `exists` for what the first created).
+- **[1.10 fix] Table rows by label:** a re-apply matches the sensors of an `snmp_table` entry to the rows by their
+  label, as the keep-in-sync does, and re-points a sensor whose row the device renumbered (`exists` with message
+  `Followed its row`; audited as `repointed` in `device.apply_template`). A newer duplicate of a row that an earlier
+  apply created is removed (in `removed`) when nobody changed it, else reported (`exists`, message `Duplicate of
+  sensor #<id>, changed by a user: not removed`); a sensor that cannot follow its row: `exists`, message `Its row is
+  at another index now, which another sensor keeps: not moved`. A sensor changed during the apply -> `409 conflict`
+  (nothing written). Response shape unchanged. Rules in data-model § "Idempotency".
 - One `config.changed {"entity":"device","id":<id>,"action":"updated"}` is broadcast (no per-sensor messages).
 - Example response:
 
@@ -3982,9 +3989,9 @@ gone stops being a sensor stuck in `down`.
 | Method | Path | Body / answer |
 |---|---|---|
 | GET | `/api/devices/{id}/template-sync` | `{items: [{template_id, name, syncable, enabled, last_sync_at, last_result, ignored, new: [{sensor_id, name}], missing: [{sensor_id, name}]}]}`: the templates the device's sensors came from (`origin = template:<id>`) and those kept in sync |
-| POST | `/api/devices/{id}/template-sync/{template_id}/preview` | what a sync would do now: `{present, new: [{name, key}], capped: [{name, key}], missing: [{sensor_id, name}], back: [...], failed_entries, partial_entries, truncated_tables, repointed: [{sensor_id, name, from_oid, to_oid}]}` ([1.10.0] `repointed` added); read-only (SNMP gets / walks only, nothing written). Unknown template `404`; no `snmp_table` entry `422 nothing_to_sync` |
+| POST | `/api/devices/{id}/template-sync/{template_id}/preview` | what a sync would do now: `{present, new: [{name, key}], capped: [{name, key}], missing: [{sensor_id, name}], back: [...], failed_entries, partial_entries, truncated_tables, repointed: [{sensor_id, name, from_oid, to_oid}], stuck: [{sensor_id, name, oid}]}` ([1.10.0] `repointed` added; [1.10 fix] `stuck` added); read-only (SNMP gets / walks only, nothing written). Unknown template `404`; no `snmp_table` entry `422 nothing_to_sync` |
 | PUT | `/api/devices/{id}/template-sync/{template_id}` | `{enabled: bool, ignored?: [key, ...]}` → `{template_id, enabled, result}`: ON runs the first sync at once (the preview's changes, no event); OFF stops syncing (nothing deleted or resumed). `ignored`: rows (preview keys) never added |
-| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries, repointed: [{sensor_id, name, from_oid, to_oid}]}` ([1.10.0] `repointed` added; `last_result` gains the count `repointed`); [1.10.0] plus `error: "no_answer"` when no table was read (a failed sync, nothing changed) |
+| POST | `/api/devices/{id}/template-sync/{template_id}/run` | sync now (`409 sync_off` while OFF) → `{added, missing, back, capped, failed_entries, repointed: [{sensor_id, name, from_oid, to_oid}], stuck: [{sensor_id, name, oid}]}` ([1.10.0] `repointed` added; `last_result` gains the count `repointed`; [1.10 fix] `stuck` added, `last_result.stuck` its count); [1.10.0] plus `error: "no_answer"` when no table was read (a failed sync, nothing changed) |
 | POST | `/api/devices/{id}/template-sync/{template_id}/acknowledge` | clears the "new" marks → `{acknowledged: n}` |
 
 Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
@@ -4015,7 +4022,14 @@ Rules of a sync (also periodic: every `template_sync_interval_min`, default 60):
   the sync's one event ("N followed their renumbered row (names)") and audited. Upgrade: index keys stored by
   an earlier version are mapped once, at the first sync, to the label key of the row at that index (nothing
   added, paused or re-pointed by the mapping itself). Without sync the sensors keep polling their index as
-  before (the poller does not resolve labels); a re-apply after a renumbering still matches by index.
+  before (the poller does not resolve labels). **[1.10 fix]** A re-apply of the template uses the same rule
+  (data-model § "Idempotency"): a template sensor whose label is now another index's is re-pointed by the apply,
+  and a duplicate an earlier apply created for a shifted row is removed when nobody changed it.
+- [1.10 fix] **Stuck sensors.** A sensor whose label is now the unique label of another index that it could not follow
+  (another sensor keeps that index, e.g. such a duplicate, or two would move onto it) is listed in `stuck: [{sensor_id,
+  name, oid}]` of the preview and of `run` and counted in `last_result.stuck`; the device page says so ("N sensors
+  could not follow their row ... apply the template again"), never only "0 added, 0 gone". The sync itself never
+  deletes a sensor.
 - [1.10.0] **A sync with no table read** (the device does not answer SNMP: every table of the template failed or
   timed out) is a **failed sync**: nothing is added, paused or resumed and the known rows are kept;
   `last_result = {at, error: "no_answer", failed_entries}` (no `added` / `missing` counts), the same for "Sync now"

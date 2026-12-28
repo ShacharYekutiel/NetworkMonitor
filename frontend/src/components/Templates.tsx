@@ -145,6 +145,20 @@ export function TemplateSelect({
   );
 }
 
+/** [1.10 fix] the messages of a skipped entry the API gives in a fixed form, translated */
+const DUPLICATE_KEPT = /^Duplicate of sensor #(\d+), changed by a user: not removed$/;
+function SkipMessage({ message }: { message: string }) {
+  const { t } = useTranslation();
+  if (message === 'Renamed') return <>{t('templates.renamed')}</>;
+  if (message === 'Followed its row') return <>{t('templates.followedRow')}</>;
+  if (message.startsWith('Its row is at another index now')) {
+    return <>{t('templates.notFollowed')}</>;
+  }
+  const dup = DUPLICATE_KEPT.exec(message);
+  if (dup) return <>{t('templates.duplicateKept', { id: dup[1] })}</>;
+  return <bdi dir="ltr">{message}</bdi>;
+}
+
 /** Skipped template entries, grouped by translated reason. */
 export function SkippedList({ skipped, compact }: { skipped: SkippedSensor[]; compact?: boolean }) {
   const { t } = useTranslation();
@@ -171,12 +185,7 @@ export function SkippedList({ skipped, compact }: { skipped: SkippedSensor[]; co
                 {s.message && (
                   <span className="text-ink-muted">
                     {' '}
-                    —{' '}
-                    {s.message === 'Renamed' ? (
-                      t('templates.renamed')
-                    ) : (
-                      <bdi dir="ltr">{s.message}</bdi>
-                    )}
+                    — <SkipMessage message={s.message} />
                   </span>
                 )}
               </li>
