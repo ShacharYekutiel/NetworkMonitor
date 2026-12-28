@@ -5,7 +5,13 @@ re-apply before any sync re-points each template sensor to its row by its label 
 history kept, counter baseline reset), adds the new row once and never creates a duplicate. A
 duplicate an earlier version created this way is repaired by the next apply (the older sensor
 keeps its history and is re-pointed, the newer one is removed when nobody changed it, else it is
-reported). A sync that cannot re-point a sensor says so instead of "0 added, 0 gone"."""
+reported). A sync that cannot re-point a sensor says so instead of "0 added, 0 gone".
+
+[1.10 fix] A row deleted on the device (an SSID removed): the sensor whose own unique label no row
+has now is paused as the keep-in-sync pauses it ("No longer present on the device", history kept)
+by a re-apply and by a sync turned on afterwards, and the other sensors follow their rows; when
+the row comes back its sensor follows it and is resumed. A table that was not read in full pauses
+nothing; a missing or shared label keeps the index behaviour."""
 
 from __future__ import annotations
 
@@ -133,26 +139,11 @@ async def test_reapply_after_row_inserted_in_the_middle_follows_labels(
 
 
 @requires_db
-async def test_reapply_label_gone_or_shared_keeps_index_behaviour(
+async def test_reapply_shared_label_keeps_index_behaviour(
     rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
 ) -> None:
-    """A row removed from the middle (its label is gone): the re-apply keeps the index behaviour
-    (nothing re-pointed onto an index a sensor keeps, nothing created, nothing deleted); a
-    shared label (two rows "Home", no band) is matched by index as before."""
-    await ap.serve(FOUR)
-    dev = await _device(admin, ap, "qa-ap-reapply-rm")
-    before = await _by_name(rt, dev["id"])
-    await ap.serve([FOUR[0], *FOUR[2:]])
-    res = await _apply(admin, dev["id"])
-    assert res["created"] == [] and res["removed"] == []
-    assert not [s for s in res["skipped"] if s["message"] == "Followed its row"]
-    now = await _by_name(rt, dev["id"])
-    assert {n: s.config["oid"] for n, s in now.items()} == {
-        n: s.config["oid"] for n, s in before.items()
-    }
-    # the sync (which knows the rows) is what pauses the gone row and re-points the others
-    r = await admin.put(f"{URL.format(d=dev['id'])}/{TID}", json={"enabled": True})
-    assert r.status_code == 200, r.text
+    """A shared label (two rows "Home", no band) is matched by index as before ([1.10 fix] a row
+    whose label is gone: test_reapply_after_middle_row_deleted_pauses_it_and_moves_the_rest)."""
     rows: Rows = [("Home", "", 1), ("Home", "", 2), ("Guest", "na", 3)]
     await ap.serve(rows)
     dev2 = await _device(admin, ap, "qa-ap-reapply-shared")
@@ -377,3 +368,403 @@ def test_repoint_onto_a_key_another_sensor_keeps_is_stuck_pure() -> None:
     unlinked = [sensor(1, "1", "A", None), sensor(2, "2", "B", None), sensor(3, "3", "C", None)]
     f = ts.follow_rows(plan, [*unlinked, other], unlinked)
     assert sorted(f.moves) == [2, 3] and f.stuck == set()
+
+
+# ---- [1.10 fix] a row deleted on the device ------------------------------------------------------
+SIX: Rows = [("Family", "ng", 4), ("Family", "na", 6), ("Guest", "ng", 1), ("Guest", "na", 2),
+             ("IoT", "ng", 3), ("IoT", "na", 5)]  # fmt: skip
+NO_GUEST: Rows = [*SIX[:2], *SIX[4:]]  # the reported case: Guest deleted, IoT 5,6 -> 3,4
+GONE = "No longer present on the device: paused"
+BACK = "Present on the device again: resumed"
+FOLLOWED = "Followed its row"
+GUEST = ("Clients Guest (ng)", "Clients Guest (na)")
+
+
+def _live(sensors: dict[str, Sensor]) -> dict[str, str]:
+    """name -> index of the sensors that poll (paused ones show no numbers)."""
+    return {n: _index(s) for n, s in sensors.items() if s.enabled}
+
+
+def _msgs(res: dict[str, Any]) -> dict[str, str]:
+    return {s["name"]: s["message"] for s in res["skipped"] if s["message"]}
+
+
+def _paused_gone(s: Sensor) -> bool:
+    """Paused as the keep-in-sync pauses a sensor whose row is gone (its own mark)."""
+    return (
+        not s.enabled
+        and s.status == "paused"
+        and s.status_message == "No longer present on the device"
+        and bool((s.state or {}).get("template_sync_missing"))
+        and all(c.last_value is None for c in s.channels)  # no number (maybe another row's)
+    )
+
+
+async def _sync_on(admin: httpx.AsyncClient, device_id: int) -> dict[str, Any]:
+    r = await admin.put(f"{URL.format(d=device_id)}/{TID}", json={"enabled": True})
+    assert r.status_code == 200, r.text
+    return dict(r.json()["result"])
+
+
+def _quiet(out: dict[str, Any]) -> tuple[Any, ...]:
+    return out["added"], out["missing"], out["back"], out["repointed"], out["stuck"]
+
+
+@requires_db
+async def test_reapply_after_middle_row_deleted_pauses_it_and_moves_the_rest(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """The reported case (sync OFF): Family, Guest, IoT on two bands; Guest is deleted on the AP
+    and IoT moves from indexes 5, 6 to 3, 4; then "Apply template". Before the fix Guest's sensors
+    kept 3, 4 and showed IoT's numbers, IoT's stayed on 5, 6 with no data ("not moved"). Now
+    Guest's sensors are paused ("no longer present", history kept, nothing deleted), IoT's follow
+    their rows, every sensor that polls reads its own network; a second apply and a sync turned on
+    afterwards find nothing to fix."""
+    await rt.features.apply({"audit": True})
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-gone-mid")
+    before = await _by_name(rt, dev["id"])
+    assert _live(before) == _at(SIX)
+    async with rt.sessionmaker() as s:  # a reading taken after the deletion: IoT's number
+        await s.execute(text("UPDATE sensor_channels SET last_value = 3"))
+        await s.commit()
+    await ap.serve(NO_GUEST)
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == [] and res["removed"] == []
+    assert _msgs(res) == {
+        "Clients Guest (ng)": GONE, "Clients Guest (na)": GONE,
+        "Clients IoT (ng)": FOLLOWED, "Clients IoT (na)": FOLLOWED,
+    }  # fmt: skip
+    now = await _by_name(rt, dev["id"])
+    assert {n: s.id for n, s in now.items()} == {n: s.id for n, s in before.items()}
+    assert _live(now) == _at(NO_GUEST)  # every sensor that polls: its own network
+    for name in GUEST:  # paused where it was (its history), never deleted
+        assert _paused_gone(now[name]), name
+        assert now[name].config["oid"] == before[name].config["oid"]
+    async with rt.sessionmaker() as s:
+        changes = (
+            await s.execute(
+                text(
+                    "SELECT changes FROM audit_log WHERE action = 'device.apply_template' "
+                    "AND entity_id = :d ORDER BY id DESC LIMIT 1"
+                ),
+                {"d": dev["id"]},
+            )
+        ).scalar_one()
+    assert sorted(changes["paused"][1]) == sorted(now[n].id for n in GUEST), changes
+    assert len(changes["repointed"][1]) == 2, changes
+    # a second apply changes nothing (Guest is still gone: said again, nothing re-paused)
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == [] and _msgs(res) == dict.fromkeys(GUEST, GONE)
+    again = await _by_name(rt, dev["id"])
+    assert {n: (s.config["oid"], s.enabled) for n, s in again.items()} == {
+        n: (s.config["oid"], s.enabled) for n, s in now.items()
+    }
+    # a sync turned on now is quiet
+    assert _quiet(await _sync_on(admin, dev["id"])) == ([], [], [], [], [])
+
+
+@requires_db
+async def test_sync_turned_on_after_middle_row_deleted(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """The same deletion, then keep-in-sync turned ON (no apply): before the fix the first sync
+    reported IoT's sensors as stuck and did not recognise Guest as gone (its `known` rows were
+    empty). Now the preview and the first sync pause Guest's sensors and move IoT's."""
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-gone-sync")
+    before = await _by_name(rt, dev["id"])
+    await ap.serve(NO_GUEST)
+    pv = (await admin.post(f"{URL.format(d=dev['id'])}/{TID}/preview")).json()
+    assert sorted(m["name"] for m in pv["missing"]) == sorted(GUEST)
+    assert sorted(m["name"] for m in pv["repointed"]) == ["Clients IoT (na)", "Clients IoT (ng)"]
+    assert (pv["new"], pv["stuck"], pv["back"]) == ([], [], [])
+    out = await _sync_on(admin, dev["id"])
+    assert sorted(m["sensor_id"] for m in out["missing"]) == sorted(before[n].id for n in GUEST)
+    assert out["stuck"] == [] and out["added"] == []
+    now = await _by_name(rt, dev["id"])
+    assert _live(now) == _at(NO_GUEST)
+    assert all(_paused_gone(now[n]) for n in GUEST)
+    items = (await admin.get(URL.format(d=dev["id"]))).json()["items"]
+    assert (items[0]["last_result"]["missing"], items[0]["last_result"]["stuck"]) == (2, 0)
+    assert _quiet((await admin.post(f"{URL.format(d=dev['id'])}/{TID}/run")).json()) == (
+        [], [], [], [], []
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("rows", "gone", "created"),
+    [
+        pytest.param(SIX[2:], ("Clients Family (ng)", "Clients Family (na)"), [], id="first"),
+        pytest.param(SIX[:4], ("Clients IoT (ng)", "Clients IoT (na)"), [], id="last"),
+        pytest.param(  # Guest deleted and "Office" added in its place: no sensor moves
+            [*SIX[:2], ("Office", "ng", 8), ("Office", "na", 9), *SIX[4:]], GUEST,
+            ["Clients Office (ng)", "Clients Office (na)"], id="insert-in-place",
+        ),
+        pytest.param(  # Guest deleted, IoT moves up, "Office" added at the end
+            [*NO_GUEST, ("Office", "ng", 8), ("Office", "na", 9)], GUEST,
+            ["Clients Office (ng)", "Clients Office (na)"], id="insert-at-end",
+        ),
+    ],
+)  # fmt: skip
+@requires_db
+async def test_reapply_after_row_deleted(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap,
+    rows: Rows, gone: tuple[str, ...], created: list[str],
+) -> None:  # fmt: skip
+    """First / last row deleted, or a row deleted and another added at once: the gone row's
+    sensors are paused, the others follow their rows, a new row gets its own sensor; every sensor
+    that polls reads its own network. The sync turned on afterwards agrees (nothing to do)."""
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-gone")
+    before = await _by_name(rt, dev["id"])
+    await ap.serve(rows)
+    res = await _apply(admin, dev["id"])
+    assert sorted(c["name"] for c in res["created"]) == sorted(created)
+    assert res["removed"] == []
+    assert {n for n, m in _msgs(res).items() if m == GONE} == set(gone)
+    now = await _by_name(rt, dev["id"])
+    assert _live(now) == _at(rows)
+    for name in gone:
+        assert _paused_gone(now[name]) and now[name].id == before[name].id, name
+    assert _quiet(await _sync_on(admin, dev["id"])) == ([], [], [], [], [])
+
+
+@requires_db
+async def test_deleted_row_comes_back(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """The row comes back later (at another index): by a re-apply, and by the sync, its paused
+    sensor follows it and is resumed (the pause of the sync / an apply only); a sensor a user had
+    paused follows its row but stays paused."""
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-back")
+    before = await _by_name(rt, dev["id"])
+    mine = before["Clients Family (na)"].id  # paused by a user before anything happened
+    r = await admin.patch(f"/api/sensors/{mine}", json={"enabled": False})
+    assert r.status_code == 200, r.text
+    no_family: Rows = SIX[2:]
+    await ap.serve(no_family)
+    res = await _apply(admin, dev["id"])
+    assert {n for n, m in _msgs(res).items() if m == GONE} == {"Clients Family (ng)"}
+    now = await _by_name(rt, dev["id"])
+    assert _paused_gone(now["Clients Family (ng)"])
+    user = now["Clients Family (na)"]  # the user's pause is left as it is: no mark, no message
+    assert not user.enabled and "template_sync_missing" not in (user.state or {})
+    assert user.status_message != "No longer present on the device"
+    # Family is back at the end: both follow their row; only the apply's pause is undone
+    back: Rows = [*no_family, *SIX[:2]]
+    await ap.serve(back)
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == []
+    assert _msgs(res)["Clients Family (ng)"] == BACK
+    now = await _by_name(rt, dev["id"])
+    assert {n: _index(s) for n, s in now.items()} == _at(back)
+    fam = now["Clients Family (ng)"]
+    assert fam.enabled and fam.status_message == "Present on the device again"
+    assert "template_sync_missing" not in (fam.state or {})
+    assert not now["Clients Family (na)"].enabled  # still the user's pause
+    assert _quiet(await _sync_on(admin, dev["id"])) == ([], [], [], [], [])
+    # the same by the sync: paused by the apply, resumed by the next sync when the row is back
+    await ap.serve(SIX)
+    dev2 = await _device(admin, ap, "qa-ap-back-sync")
+    await ap.serve(NO_GUEST)
+    await _apply(admin, dev2["id"])
+    await _sync_on(admin, dev2["id"])
+    back = [*NO_GUEST, *SIX[2:4]]
+    await ap.serve(back)
+    out = (await admin.post(f"{URL.format(d=dev2['id'])}/{TID}/run")).json()
+    now = await _by_name(rt, dev2["id"])
+    assert sorted(b["sensor_id"] for b in out["back"]) == sorted(now[n].id for n in GUEST)
+    assert sorted(m["name"] for m in out["repointed"]) == sorted(GUEST)
+    assert _live(now) == _at(back) and len(_live(now)) == 6
+
+
+@requires_db
+async def test_table_not_read_in_full_pauses_nothing(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """No answer (timeout), an empty walk, or a walk cut at the row ceiling: nothing is paused,
+    moved, created or deleted, by the apply or by the sync (the rows' labels prove nothing)."""
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-noread")
+    before = {n: (s.config["oid"], s.enabled) for n, s in (await _by_name(rt, dev["id"])).items()}
+
+    async def unchanged() -> None:
+        now = await _by_name(rt, dev["id"])
+        assert {n: (s.config["oid"], s.enabled) for n, s in now.items()} == before
+
+    async def nothing(res: dict[str, Any]) -> None:
+        assert res["created"] == [] and res["removed"] == []
+        assert not [m for m in _msgs(res).values() if m in (GONE, FOLLOWED)]
+        await unchanged()
+        pv = (await admin.post(f"{URL.format(d=dev['id'])}/{TID}/preview")).json()
+        assert (pv["missing"], pv["repointed"], pv["new"]) == ([], [], [])
+
+    await ap.serve([])  # the agent answers, the table has no rows
+    await nothing(await _apply(admin, dev["id"]))
+    ap.stop()  # no answer at all
+    ap.agent = None
+    await nothing(await _apply(admin, dev["id"]))
+    # the walk is cut at the row ceiling (3 of 4 rows read): IoT 3, 4 would be read, Guest not
+    r = await admin.put("/api/settings", json={"snmp_template_table_max_rows": 3})
+    assert r.status_code == 200, r.text
+    await ap.serve(NO_GUEST)
+    res = await _apply(admin, dev["id"])
+    assert res["truncated_tables"] != []
+    await nothing(res)
+    await _sync_on(admin, dev["id"])
+    out = (await admin.post(f"{URL.format(d=dev['id'])}/{TID}/run")).json()
+    assert (out["missing"], out["repointed"], out["added"]) == ([], [], [])
+    await unchanged()
+
+
+@requires_db
+async def test_missing_or_shared_label_of_a_deleted_row_keeps_index_behaviour(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """Rows whose labels are empty now, and a row deleted from a shared label ("Home #1",
+    "Home #2"): nothing is paused or moved by a label, the sensors keep their index as before."""
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-nolab")
+    before = {n: s.config["oid"] for n, s in (await _by_name(rt, dev["id"])).items()}
+    await ap.serve([("", "", n) for _e, _r, n in NO_GUEST])  # labels gone with the row
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == [] and _msgs(res) == {}
+    now = await _by_name(rt, dev["id"])
+    assert {n: s.config["oid"] for n, s in now.items()} == before
+    assert all(s.enabled for s in now.values())
+    # shared label: "Home #2" deleted; "Home #1" and "Home #2" keep their index (by index, as
+    # before), "Guest (na)" cannot move onto index 2, which "Home #2" keeps
+    rows: Rows = [("Home", "", 1), ("Home", "", 2), ("Guest", "na", 3)]
+    await ap.serve(rows)
+    dev2 = await _device(admin, ap, "qa-ap-shared-rm")
+    before = {n: s.config["oid"] for n, s in (await _by_name(rt, dev2["id"])).items()}
+    await ap.serve([rows[0], rows[2]])
+    res = await _apply(admin, dev2["id"])
+    assert res["created"] == [] and res["removed"] == []
+    assert _msgs(res) == {
+        "Clients Guest (na)": "Its row is at another index now, which another sensor keeps: "
+        "not moved"
+    }
+    now = await _by_name(rt, dev2["id"])
+    assert {n: s.config["oid"] for n, s in now.items()} == before
+    assert all(s.enabled for s in now.values())
+
+
+@pytest.mark.parametrize(
+    "new",
+    [
+        pytest.param("Office", id="replaced"),  # Guest deleted, another SSID at its indexes
+        pytest.param("Visitors", id="renamed"),  # Guest renamed on the AP: the same rows
+    ],
+)
+@pytest.mark.parametrize("how", ["reapply", "sync-on"])
+@requires_db
+async def test_row_replaced_or_renamed_at_the_same_index(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap, new: str, how: str
+) -> None:
+    """Another label at the same index (an SSID replaced by another, or renamed): before the fix
+    Guest's sensors kept the index and showed the new network's numbers, the new network got no
+    sensor, and a sync turned on afterwards said "0 added, 0 gone" with no warning. Now Guest's
+    sensors are paused ("no longer present", history kept) and the new label gets its own
+    sensors, by a re-apply and by a sync turned on after the change alike."""
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, f"qa-ap-{new}-{how}")
+    before = await _by_name(rt, dev["id"])
+    rows: Rows = [*SIX[:2], (new, "ng", 8), (new, "na", 9), *SIX[4:]]
+    await ap.serve(rows)
+    added = sorted([f"Clients {new} (ng)", f"Clients {new} (na)"])
+    if how == "reapply":
+        res = await _apply(admin, dev["id"])
+        assert sorted(c["name"] for c in res["created"]) == added
+        assert _msgs(res) == dict.fromkeys(GUEST, GONE) and res["removed"] == []
+        out = await _sync_on(admin, dev["id"])
+        assert _quiet(out) == ([], [], [], [], [])
+    else:
+        pv = (await admin.post(f"{URL.format(d=dev['id'])}/{TID}/preview")).json()
+        assert sorted(n["name"] for n in pv["new"]) == added
+        assert sorted(m["name"] for m in pv["missing"]) == sorted(GUEST)
+        out = await _sync_on(admin, dev["id"])
+        assert sorted(a["name"] for a in out["added"]) == added
+        assert sorted(m["sensor_id"] for m in out["missing"]) == sorted(before[n].id for n in GUEST)
+        assert out["stuck"] == [] and out["repointed"] == []
+        items = (await admin.get(URL.format(d=dev["id"]))).json()["items"]
+        assert (items[0]["last_result"]["added"], items[0]["last_result"]["missing"]) == (2, 2)
+    now = await _by_name(rt, dev["id"])
+    assert _live(now) == _at(rows)  # every sensor that polls: its own network
+    for name in GUEST:  # paused on its old index, same sensor (history), never deleted
+        assert _paused_gone(now[name]) and now[name].id == before[name].id, name
+        assert now[name].config["oid"] == before[name].config["oid"]
+    # a second apply changes nothing more
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == [] and _msgs(res) == dict.fromkeys(GUEST, GONE)
+
+
+@requires_db
+async def test_linked_reapply_after_middle_row_deleted_releases_its_key(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """[1.11] A linked device (item keys) with keep-in-sync on: Guest deleted in the middle, then
+    a re-apply. Guest's sensors are paused and give up their item keys (`["snmp_custom_gone",
+    id]`), IoT's follow their rows onto Guest's indexes and take those keys; every key is unique
+    and the sync rule's objects of Guest are gone. Guest comes back: the re-apply resumes Guest's
+    sensors with their keys back, IoT's move back, the objects are present; a sync is quiet."""
+    from netmon.links.keys import schema1_item_key
+
+    def keys_unique(rows: list[Sensor]) -> None:
+        assert len({s.item_key for s in rows}) == len(rows)
+        for s in rows:
+            want = f'["snmp_custom_gone",{s.id}]' if not s.enabled else None
+            assert s.item_key == (want or schema1_item_key(s.type, s.config)), s.name
+
+    async def objects(device_id: int) -> dict[int, bool]:
+        async with rt.sessionmaker() as s:
+            rows = await s.execute(
+                text(
+                    "SELECT o.sensor_id, o.present FROM discovered_objects o "
+                    "JOIN discovery_rules r ON r.id = o.rule_id "
+                    "JOIN template_bindings b ON b.id = r.link_id "
+                    "WHERE b.device_id = :d AND r.kind = 'snmp_table' AND o.sensor_id IS NOT NULL"
+                ),
+                {"d": device_id},
+            )
+            return {int(i): bool(p) for i, p in rows}
+
+    await ap.serve(SIX)
+    dev = await _device(admin, ap, "qa-ap-gone-linked")
+    assert _quiet(await _sync_on(admin, dev["id"])) == ([], [], [], [], [])
+    before = await _by_name(rt, dev["id"])
+    _keys_ok(list(before.values()))
+    await ap.serve(NO_GUEST)
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == [] and res["removed"] == []
+    assert _msgs(res) == {
+        "Clients Guest (ng)": GONE, "Clients Guest (na)": GONE,
+        "Clients IoT (ng)": FOLLOWED, "Clients IoT (na)": FOLLOWED,
+    }  # fmt: skip
+    now = await _by_name(rt, dev["id"])
+    assert _live(now) == _at(NO_GUEST)
+    for g, iot in (("Clients Guest (ng)", "Clients IoT (ng)"), ("Clients Guest (na)",
+                                                               "Clients IoT (na)")):  # fmt: skip
+        assert _paused_gone(now[g]), g
+        assert now[g].item_key == f'["snmp_custom_gone",{now[g].id}]'
+        assert now[iot].item_key == before[g].item_key  # the key of the index it took
+        assert now[iot].link_id == before[iot].link_id
+    keys_unique(list(now.values()))
+    objs = await objects(dev["id"])
+    assert all(not objs[now[g].id] for g in GUEST) and objs[now["Clients IoT (ng)"].id]
+    # Guest comes back at its old indexes: resumed with its keys, IoT moves back
+    await ap.serve(SIX)
+    res = await _apply(admin, dev["id"])
+    assert res["created"] == []
+    assert {n: m for n, m in _msgs(res).items() if n in GUEST} == dict.fromkeys(GUEST, BACK)
+    back = await _by_name(rt, dev["id"])
+    assert _live(back) == _at(SIX)
+    assert {n: s.id for n, s in back.items()} == {n: s.id for n, s in before.items()}
+    _keys_ok(list(back.values()))
+    assert {n: s.item_key for n, s in back.items()} == {n: s.item_key for n, s in before.items()}
+    objs = await objects(dev["id"])
+    assert all(objs[back[g].id] for g in GUEST)
+    out = (await admin.post(f"{URL.format(d=dev['id'])}/{TID}/run")).json()
+    assert _quiet(out) == ([], [], [], [], [])

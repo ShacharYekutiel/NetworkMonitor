@@ -951,15 +951,33 @@ device template in sync", one shared rule: `services.template_sync.follow_rows`)
 entry's `walk_oid`, the same percent column) whose stored `config.label` is the unique label of a row the walk
 answered now is that row's sensor: when the device renumbered the row, its `oid` / `percent_of_oid` are re-pointed
 there in the apply's transaction (`template_sync.repoint`: same id, name, history and channels; the counter state is
-reset) and the row is `exists` with message `Followed its row`. A label that is gone or shared by several rows keeps
-the index identity; a re-point onto an index another sensor keeps is not done (`exists`, message `Its row is at
-another index now, which another sensor keeps: not moved`). **Duplicates** an earlier apply created (two or more
+reset) and the row is `exists` with message `Followed its row`. A label shared by several rows, or a sensor without a
+usable label, keeps the index identity; a re-point onto an index another sensor keeps is not done (`exists`, message
+`Its row is at another index now, which another sensor keeps: not moved`). **[1.10 fix] A row that is gone:** a
+sensor of the entry whose stored label is unique among the template's sensors of that table and is no row's label
+now (`TablePlan.labels_any`: every row's plain label in either language, and a label made unique from one, `" #n"` /
+`" · unit"`, counts as present), while its own index is gone from the walk or holds another labelled row (not a
+longer / shorter form of its label: a row replaced by another, or renamed, at the same index), is gone. It is derived from the sensor's own label, not from the keep-in-sync's
+known rows, so an apply and a sync turned on afterwards find it alike. Only for a walk read in full: the value
+column answered rows, was not cut at `snmp_template_table_max_rows`, and its label columns were not cut; an SNMP
+error or timeout, an empty walk or a cut walk pauses and moves nothing; an entry with `rename_from` (its sensors'
+labels may come from another column) never calls a row gone by label. A gone sensor is paused as the keep-in-sync
+pauses one (`enabled = false`, `status = paused`, status message `No longer present on the device`,
+`state.template_sync_missing` = the time, its channels' `last_value` cleared, as the sync's pause now does too: no
+number that may be another row's; never deleted, measurements kept), unless it is already paused: a sensor the
+user paused stays as it is (no mark). Its identity no longer holds its index: another sensor may follow its row
+onto it, or a row now there gets a new sensor. Reported `exists`, message `No longer present on the device: paused`
+(while it stays gone and carries the mark), audited `paused`. When the label is a row's again, the sensor follows it
+and, if it carries the mark, is resumed as the sync resumes one (mark removed, `enabled = true`, status message
+`Present on the device again`; `exists`, message `Present on the device again: resumed`, audited `resumed`); not
+when it cannot follow the row (stuck). **Duplicates** an earlier apply created (two or more
 sensors of the entry with the same such label): the oldest (lowest id, its history) is kept and followed; a newer one
 is deleted (listed in `removed`, audited, its measurements deleted) only when it is exactly as the template creates
 it (name in either language, config, interval, channels, impact, enabled, no overrides, never acknowledged) and no
 row refers to it (a dependency, an alert rule scope, an infra binding); otherwise it is kept and reported (`exists`,
-message `Duplicate of sensor #<id>, changed by a user: not removed`). The sensors to re-point or delete are locked
-and checked again in the write transaction; changed meanwhile -> `409 conflict`, nothing written. No migration.
+message `Duplicate of sensor #<id>, changed by a user: not removed`). The sensors to re-point, pause, resume or delete
+are locked and checked again in the write transaction; moved or deleted meanwhile -> `409 conflict`, nothing written
+(one a user paused or resumed meanwhile is left as it is). No migration.
 
 Sensor names use the requesting user's language (`users.language`); scheduled contexts never apply templates.
 

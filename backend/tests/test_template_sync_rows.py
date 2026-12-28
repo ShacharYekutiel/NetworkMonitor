@@ -376,6 +376,7 @@ def _plan(rows: dict[str, str], present: set[str] | None = None) -> TablePlan:
     plan = TablePlan(trows, {COL: "ok"}, {COL: frozenset(present or set(rows))}, [], [])
     plan.names = {COL: names}
     plan.texts = {COL: dict(rows)}
+    plan.labels_any = {COL: frozenset(x for x in rows.values() if x)}
     return plan
 
 
@@ -401,9 +402,81 @@ def test_swap_and_blocked_repoint_pure() -> None:
     known = {("row", COL, None, "A")}
     d = ts.diff(plan, [_sensor(1, "1", "A")], TID, known, set(), 0)
     assert [s.id for s in d.missing] == [1] and [r.name for r in d.new] == ["Clients X"]
-    # ... never gone by its label when it was never a known row's (old behaviour: index present)
+    # [1.10 fix] ... also when it was never a known row's: its own unique label is no row's now
+    d = ts.diff(plan, [_sensor(1, "1", "A")], TID, set(), set(), 0)
+    assert [s.id for s in d.missing] == [1] and [r.name for r in d.new] == ["Clients X"]
+    # ... not when the walk did not read the labels in full (no `labels_any`): by index, as before
+    plan.labels_any = {}
     d = ts.diff(plan, [_sensor(1, "1", "A")], TID, set(), set(), 0)
     assert d.missing == [] and d.new == []
     assert ts.upgrade_keys(plan, {("snmp_custom", f"{COL}.1", None), ("x",)}) == {
         ("row", COL, None, "X"), ("x",)
     }  # fmt: skip
+
+
+def test_gone_by_its_own_label_pure() -> None:
+    """[1.10 fix] A row deleted in the middle (the reported case, sync turned on after it): the
+    sensor whose own unique label no row has now is gone (paused), so the others move onto its
+    index; not gone when its label is another language's form of a row's label, a label made
+    unique from a row's (" #n", " · unit"), a label two of the template's sensors store, or when
+    it is a row's label at all. A sensor paused by the sync whose re-point is blocked is not
+    resumed on another row's index."""
+    plan = _plan({"1": "Family", "2": "IoT"})  # Guest (2) deleted, IoT moved 3 -> 2
+    sensors = [_sensor(1, "1", "Family"), _sensor(2, "2", "Guest"), _sensor(3, "3", "IoT")]
+    d = ts.diff(plan, sensors, TID, set(), set(), 0)
+    assert [s.id for s in d.missing] == [2] and d.stuck == [] and d.new == []
+    assert [(s.id, oid) for s, oid, _ in d.moves] == [(3, f"{COL}.2")]
+    f = ts.follow_rows(plan, sensors, sensors)
+    assert (f.gone, f.named, f.stuck) == ({2}, {1, 3}, set())
+    # the same plan without labels_any (a walk not read in full): old behaviour, IoT stuck
+    plan.labels_any = {}
+    f = ts.follow_rows(plan, sensors, sensors)
+    assert (f.gone, f.stuck) == (set(), {3})
+    # its label in the other language (label_format), or made unique from a row's: not gone
+    plan = _plan({"1": "Unit 1", "2": "Unit 2"})
+    plan.labels_any = {COL: frozenset({"Unit 1", "Unit 2", "יחידה 1", "יחידה 2"})}
+    for label in ("יחידה 1", "Unit 1 #2", "Unit 1 · Unit 2"):
+        f = ts.follow_rows(plan, [_sensor(1, "1", label)], [_sensor(1, "1", label)])
+        assert f.gone == set(), label
+    assert ts.gone_by_label("Unit 3", plan.labels_any[COL])
+    # the label at its own index is a longer / shorter form of its label (a label column added
+    # to the template since): its row, by index
+    plan = _plan({"1": "Guest (ng)", "2": "Home (ng)"})
+    for label in ("Guest", "Guest (ng) 5 GHz"):
+        f = ts.follow_rows(plan, [_sensor(1, "1", label)], [_sensor(1, "1", label)])
+        assert f.gone == set(), label
+    # two of the template's sensors store the label: not unique, by index
+    two = [_sensor(1, "1", "Old"), _sensor(2, "2", "Old")]
+    assert ts.follow_rows(plan, two, two).gone == set()
+    # paused by the sync, its row back at an index another sensor keeps: not resumed there
+    plan = _plan({"1": "X", "2": "A"})
+    paused = _sensor(1, "1", "A")
+    paused.state = {ts.MISSING_FLAG: "t"}
+    paused.enabled = False
+    manual = _sensor(9, "2", "A", origin="manual")
+    d = ts.diff(plan, [paused, manual], TID, set(), set(), 0)
+    assert [s.id for s in d.stuck] == [1] and d.back == [] and d.moves == []
+
+
+@requires_db
+async def test_plan_labels_any_only_when_labels_tell(
+    rt: Any, admin: httpx.AsyncClient, template: Any, ap: Ap
+) -> None:
+    """[1.10 fix] `TablePlan.labels_any`: every row's plain label (both languages) of a table read
+    in full; none for an entry with `rename_from` (its sensors' labels may come from another
+    column) or a table cut at the row ceiling."""
+    from netmon.templates.apply import plan_table_rows
+
+    await ap.serve(FOUR)
+    dev = await _device(admin, ap, "qa-ap-plan")
+    plan = await plan_table_rows(rt, dev["id"], template)
+    assert plan.labels_any == {COL: frozenset(f"{e} ({r})" for e, r, _n in FOUR)}
+    renamed = json.loads(json.dumps(TEMPLATE))
+    renamed["entries"][1]["rename_from"] = {"name": {"en": "VAP {label}", "he": "VAP {label}"},
+                                            "label_oid": RADIO}  # fmt: skip
+    plan = await plan_table_rows(rt, dev["id"], validate_template(renamed, TID))
+    assert plan.labels_any == {} and plan.names[COL]
+    r = await admin.put("/api/settings", json={"snmp_template_table_max_rows": 2})
+    assert r.status_code == 200, r.text
+    plan = await plan_table_rows(rt, dev["id"], template)
+    assert plan.labels_any == {} and plan.present == {}

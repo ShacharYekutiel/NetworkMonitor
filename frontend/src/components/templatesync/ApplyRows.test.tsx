@@ -30,6 +30,19 @@ const SKIPPED: SkippedSensor[] = [
     message: 'Its row is at another index now, which another sensor keeps: not moved',
   },
   { name: 'Ping', type: 'ping', reason: 'exists', message: 'something else' },
+  // [1.10 fix] a row deleted on the device / back again
+  {
+    name: 'Clients Guest (ng)',
+    type: 'snmp_custom',
+    reason: 'exists',
+    message: 'No longer present on the device: paused',
+  },
+  {
+    name: 'Clients IoT (ng)',
+    type: 'snmp_custom',
+    reason: 'exists',
+    message: 'Present on the device again: resumed',
+  },
 ];
 
 const ITEM: TemplateSyncItem = {
@@ -75,6 +88,9 @@ describe('[1.10 fix] table rows by label on re-apply', () => {
     expect(text).toContain('kept by another sensor: not moved');
     expect(text).toContain('something else'); // any other message as before
     expect(text).not.toContain('Followed its row');
+    expect(text).toContain('its row is no longer on the device: paused (not deleted');
+    expect(text).toContain('its row is on the device again: resumed');
+    expect(text).not.toContain('No longer present on the device: paused');
   });
 
   it('translates the row messages of the apply result (he)', async () => {
@@ -84,6 +100,8 @@ describe('[1.10 fix] table rows by label on re-apply', () => {
     expect(text).toContain('עובר עם השורה שלו לפי השם');
     expect(text).toContain('כמו חיישן #41');
     expect(text).toContain('שחיישן אחר תופס');
+    expect(text).toContain('השורה שלו כבר לא קיימת במכשיר');
+    expect(text).toContain('השורה שלו חזרה למכשיר');
   });
 
   it.each([
@@ -97,6 +115,23 @@ describe('[1.10 fix] table rows by label on re-apply', () => {
     card();
     expect((await screen.findByTestId('tsync-stuck')).textContent).toContain(want);
   });
+
+  it.each([
+    ['en', 'If this stays, delete the other sensor.'],
+    ['he', 'אם ההודעה נשארת, יש למחוק את החיישן האחר.'],
+  ])(
+    '[1.10 fix] the stuck line says what to do when a re-apply does not help (%s)',
+    async (lang, want) => {
+      await i18n.changeLanguage(lang);
+      mockFetch((_m, url) =>
+        url === '/api/devices/7/template-sync'
+          ? { status: 200, body: { items: [ITEM] } }
+          : undefined,
+      );
+      card();
+      expect((await screen.findByTestId('tsync-stuck')).textContent).toContain(want);
+    },
+  );
 
   it('no line when every sensor followed its row', async () => {
     mockFetch((_m, url) =>
