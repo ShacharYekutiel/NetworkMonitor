@@ -214,6 +214,11 @@ function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
           )}
         </div>
       )}
+      {!lr?.error && !!lr?.stuck && (
+        <div className="mt-1 text-xs text-status-warning" data-testid="tsync-stuck">
+          {ti('tsync.stuck', { count: lr.stuck })}
+        </div>
+      )}
       {item.new.length > 0 && (
         <div className="mt-2 text-sm" data-testid="tsync-new">
           <span className={cx(TAG, TAG_TONE.accent)}>{ti('tsync.newTag')}</span>{' '}

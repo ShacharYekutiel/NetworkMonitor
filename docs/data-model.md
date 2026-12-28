@@ -924,6 +924,22 @@ A template entry is skipped with reason `exists` when the device already has a s
 Skip reasons (enum `skip_reason`): `exists`, `probe_failed`, `snmp_error` (an enumeration/walk failed), `max_reached`
 (rows beyond `max`, reported once per entry with the count in `message`), `no_rows` (walk returned nothing).
 
+**[1.10 fix] Table rows on a re-apply are matched by label, as the keep-in-sync does** (api.md § "[idea-S5] Keep a
+device template in sync", one shared rule: `services.template_sync.follow_rows`). Before the identity check of an
+`snmp_table` entry's rows, a sensor of the template (`origin = template:<id>`, `snmp_custom`, its `oid` under the
+entry's `walk_oid`, the same percent column) whose stored `config.label` is the unique label of a row the walk
+answered now is that row's sensor: when the device renumbered the row, its `oid` / `percent_of_oid` are re-pointed
+there in the apply's transaction (`template_sync.repoint`: same id, name, history and channels; the counter state is
+reset) and the row is `exists` with message `Followed its row`. A label that is gone or shared by several rows keeps
+the index identity; a re-point onto an index another sensor keeps is not done (`exists`, message `Its row is at
+another index now, which another sensor keeps: not moved`). **Duplicates** an earlier apply created (two or more
+sensors of the entry with the same such label): the oldest (lowest id, its history) is kept and followed; a newer one
+is deleted (listed in `removed`, audited, its measurements deleted) only when it is exactly as the template creates
+it (name in either language, config, interval, channels, impact, enabled, no overrides, never acknowledged) and no
+row refers to it (a dependency, an alert rule scope, an infra binding); otherwise it is kept and reported (`exists`,
+message `Duplicate of sensor #<id>, changed by a user: not removed`). The sensors to re-point or delete are locked
+and checked again in the write transaction; changed meanwhile -> `409 conflict`, nothing written. No migration.
+
 Sensor names use the requesting user's language (`users.language`); scheduled contexts never apply templates.
 
 ### Built-in templates

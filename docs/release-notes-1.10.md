@@ -404,6 +404,14 @@ Detail: [architecture.md § 20](architecture.md#update-check), [api.md](api.md#u
   upgrade the first sync maps the stored rows (and the rows you excluded) to their names, without adding or pausing
   anything. Without keep-in-sync, sensors still read their index (found in a simulator; how a real U7 numbers its
   rows is not known).
+- **Apply template again after a new SSID appeared in the middle:** pressing *Apply template* again before any sync
+  ran matched the rows by index, so a duplicate sensor was created, four sensors showed another network's clients,
+  and the sync that ran afterwards still said everything was fine. The apply now uses the same rule as the sync:
+  each sensor stays with its network by name (it is re-pointed, keeping its history), the new network gets its own
+  sensor, and nothing is duplicated. A device that already has such a duplicate is repaired by the next *Apply
+  template*: the older sensor (with the history) is kept and re-pointed, and the newer duplicate is removed if
+  nobody changed it; if someone did, it is kept and the result says so. Until then, a sync that cannot move a
+  sensor to its row says so on the device page instead of "0 added, 0 gone". Tested with a simulator.
 - **Switch ports of a stacked switch with extra modules:** the front panel drew ports of different modules that
   share a port number in one place, so some ports were missing (e.g. two members with 48 × 1G and two 4 × 10G
   modules each: 104 of 112 ports drawn, 1/2/1–4 and 2/2/1–4 missing). Uplink ports of each module now get their
@@ -883,6 +891,13 @@ VPC Flow Logs › מגבלות, קבוצה „חשיפה לאינטרנט”), �
   ונוסף חיישן כפול. שורה בלי שם, או ששמה משותף לכמה שורות, נשארת לפי האינדקס כמו קודם. אחרי השדרוג הסנכרון הראשון ממפה
   את השורות השמורות (ואת השורות שהוחרגו) לשמות שלהן, בלי להוסיף או להשהות דבר. בלי סנכרון, החיישנים עדיין קוראים את
   האינדקס שלהם (נמצא בסימולטור; לא ידוע איך U7 אמיתי ממספר את השורות).
+- **החלת תבנית שוב אחרי ש-SSID חדש הופיע באמצע הטבלה:** מי שלחץ שוב על *החלת תבנית* לפני שרץ סנכרון קיבל התאמה של
+  השורות לפי האינדקס: נוצר חיישן כפול, ארבעה חיישנים הציגו לקוחות של רשת אחרת, והסנכרון שרץ אחר כך עוד דיווח שהכול
+  תקין. עכשיו ההחלה פועלת לפי אותו כלל כמו הסנכרון: כל חיישן נשאר עם הרשת שלו לפי השם (הוא מופנה מחדש, וההיסטוריה שלו
+  נשמרת), הרשת החדשה מקבלת חיישן משלה, ושום דבר לא משוכפל. התקן שכבר יש בו חיישן כפול כזה מתוקן ב*החלת תבנית* הבאה:
+  החיישן הוותיק (עם ההיסטוריה) נשאר ומופנה לשורה שלו, והכפול החדש נמחק אם אף אחד לא שינה אותו; אם מישהו שינה אותו,
+  הוא נשאר והתוצאה מציינת זאת. עד אז, סנכרון שלא מצליח להעביר חיישן לשורה שלו אומר זאת בדף ההתקן, ולא רק "0 נוספו,
+  0 נעלמו". נבדק עם סימולטור.
 - **פורטים של מתג בערימה (stack) עם מודולים נוספים:** הפאנל הקדמי צייר באותו מקום פורטים של מודולים שונים שיש להם
   אותו מספר פורט, ולכן חלק מהפורטים לא הופיעו (למשל שני חברים בערימה, בכל אחד 48 פורטים של 1G ושני מודולים של
   4 × 10G: צוירו 104 מתוך 112 פורטים, ו-1/2/1–4 ו-2/2/1–4 חסרו). עכשיו לפורטי ה-uplink של כל מודול יש בלוק משלהם,
