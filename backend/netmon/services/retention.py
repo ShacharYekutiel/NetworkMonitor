@@ -108,6 +108,22 @@ async def run_once(rt: Runtime) -> dict[str, int]:
     from netmon.flows import storage as flow_storage
 
     out.update(await flow_storage.run_retention(rt, flow_settings.values_of(cfg)))
+    # [1.10.0 search] the flow-log record store: partitions ahead while `aws_flow_logs` is ON,
+    # old records removed whatever the features (records never outlive their retention)
+    try:
+        from netmon.aws.flowlogs import rawstore
+        from netmon.aws.flowlogs import settings as flowlog_settings
+
+        flowlogs = getattr(rt, "flowlogs", None)
+        out.update(
+            await rawstore.run_retention(
+                rt,
+                {**flowlog_settings.values_of(cfg), **flow_settings.values_of(cfg)},
+                feature_on=bool(getattr(flowlogs, "on", False)),
+            )
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("Flow-log record store retention failed")
     # [3b] assistant conversations (`assistant_retention_days`), whether or not it is ON
     try:
         from netmon.assistant import agent as assistant_agent

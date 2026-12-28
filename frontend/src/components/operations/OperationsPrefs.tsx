@@ -10,6 +10,7 @@ import {
 } from '../../hooks/operations';
 import { EXPORTS_MODES, TOAST_PREFS } from '../../lib/operations';
 import { Card, SegmentedControl, Switch } from '../ui';
+import { LabelWithHelp, useHelpFieldId } from '../HelpTip';
 
 export function OperationsPrefsCard() {
   const { t } = useTranslation();
@@ -17,13 +18,18 @@ export function OperationsPrefsCard() {
   const [own, setOwn] = useOperationsToastOwnScreenPref();
   const [mode, setMode] = useExportsModePref();
   const [scheduled, setScheduled] = useOperationsScheduledPref();
+  const toastId = useHelpFieldId();
+  const exportsId = useHelpFieldId();
   return (
     <Card title={t('operations.prefs.title')}>
       <div className="grid gap-5" data-testid="account-operations">
         <p className="m-0 text-[14px] text-ink-muted">{t('operations.prefs.intro')}</p>
         <div className="grid gap-1.5">
-          <span className="text-[13.5px] text-ink-muted">{t('operations.prefs.toast')}</span>
+          <LabelWithHelp helpKey="help.account.opsToast" fieldId={toastId}>
+            <span className="text-[13.5px] text-ink-muted">{t('operations.prefs.toast')}</span>
+          </LabelWithHelp>
           <SegmentedControl
+            id={toastId}
             label={t('operations.prefs.toast')}
             value={toast}
             onChange={setToast}
@@ -44,11 +50,15 @@ export function OperationsPrefsCard() {
             onChange={setOwn}
             label={t('operations.prefs.ownScreen')}
             disabled={toast === 'off'}
+            help="help.account.opsOwnScreen"
           />
         </div>
         <div className="grid gap-1.5">
-          <span className="text-[13.5px] text-ink-muted">{t('operations.prefs.exports')}</span>
+          <LabelWithHelp helpKey="help.account.opsExports" fieldId={exportsId}>
+            <span className="text-[13.5px] text-ink-muted">{t('operations.prefs.exports')}</span>
+          </LabelWithHelp>
           <SegmentedControl
+            id={exportsId}
             label={t('operations.prefs.exports')}
             value={mode}
             onChange={setMode}
@@ -73,6 +83,7 @@ export function OperationsPrefsCard() {
             checked={scheduled}
             onChange={setScheduled}
             label={t('operations.prefs.scheduled')}
+            help="help.account.opsScheduled"
           />
         </div>
       </div>

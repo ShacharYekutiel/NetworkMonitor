@@ -24,6 +24,7 @@ import {
   toggleColumn,
   type PortColumn,
 } from '../../lib/ports';
+import { sortByPortName } from '../../lib/portOrder';
 import { AlertIcon, PortIcon, SearchIcon } from '../icons';
 import { EmptyState, FilterChips } from '../kit';
 import {
@@ -254,8 +255,10 @@ export function PortList({
     (c) => c.id === 'port' || columns.includes(c.id as PortColumn),
   );
 
+  // [1.10 fix] natural port-name order (the API answers in ifIndex order)
   const base = useMemo(
-    () => (physicalOnly ? ports.filter((p) => PHYSICAL_KINDS.includes(p.kind)) : ports),
+    () =>
+      sortByPortName(physicalOnly ? ports.filter((p) => PHYSICAL_KINDS.includes(p.kind)) : ports),
     [ports, physicalOnly],
   );
   const rows = useMemo(

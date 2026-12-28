@@ -93,6 +93,9 @@ class Runtime:
         self.ingest: Any = None  # netmon.ingest.pipeline.Ingest
         self.flows: Any = None  # [3] netmon.flows.service.FlowCollector
         self.flows_rollup: str | None = None  # [3] "cagg" | "table" | None
+        # [1.10.0 search] the flow-log record store: "hypertable" | "partitioned" | "table" | None
+        self.flow_records_mode: str | None = None
+        self.flow_records: Any = None  # netmon.aws.flowlogs.rawstore.StoreState
         self.flows_policies_ok = False
         self.configbackup: Any = None  # [3] netmon.configbackup.runner.ConfigBackupRunner
         self.newdev: Any = None  # [3] netmon.newdev.service.NewDeviceDetector
@@ -104,9 +107,19 @@ class Runtime:
         self.telegram_pollers: Any = None
         self.kiosk: Any = None
         self.assistant: Any = None  # [3b] netmon.assistant.service.AssistantService
+        # [4] shared AWS credential chains + configure-first test ids (netmon.aws.credcache)
+        from netmon.aws.credcache import AwsRuntime
+
+        self.aws: Any = AwsRuntime(self)
+        self.flowlogs: Any = None  # [1.10.0] part 2 (netmon.aws.flowlogs.service)
+        self.cloud: Any = None  # [1.10] AWS inventory (netmon.cloud.inventory)
+        self.template_sync: Any = None  # [idea-S5] netmon.services.template_sync
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
+        # [1.10.0] owner item 8: new-version check (netmon.services.update_check); its task
+        # exists only while `update_check_enabled` is ON
+        self.update_check: Any = None
         self.event_sensors: Any = None  # netmon.ingest.event_sensors.EventSensors
         self.flapping: Any = None  # netmon.ingest.flapping.FlapManager
         self.event_noise: Any = None  # [if-noise] netmon.services.event_noise.EventNoise
@@ -191,6 +204,16 @@ class Runtime:
         async with self.sessionmaker() as session:  # [ws-burst] WebSocket outbox settings
             self.hub.configure(
                 {k: await settings_svc.get(session, k) for k in settings_svc.REALTIME_KEYS}
+            )
+            # [1.10.0] ש7 poll robustness settings (cached: no settings read per check)
+            from netmon.poller import guard as poll_guard
+
+            poll_guard.configure(
+                {k: await settings_svc.get(session, k) for k in settings_svc.POLL_KEYS}
+            )
+            # [1.10.0] former constants kept in the process (cert days, AWS timeouts)
+            settings_svc.apply_limits_110(
+                {k: await settings_svc.get(session, k) for k in settings_svc.LIMIT_110_KEYS}
             )
         await self._start_operations()  # [ops] before any subsystem can start work
         from netmon.services import sessions as sessions_svc
@@ -283,6 +306,26 @@ class Runtime:
         self.flows = FlowCollector(self)
         await self.flows.bootstrap()
         self.features.register(self.flows)
+        # [1.10.0 search] the flow-log record store (right after the flows storage bootstrap,
+        # whatever the features): converts the migration's empty table, applies the policies
+        from netmon.aws.flowlogs import rawstore
+
+        await rawstore.run_bootstrap(self)
+        # [1.10.0] part 2: VPC Flow Logs collector (runs while `aws_flow_logs` is ON)
+        from netmon.aws.flowlogs.service import FlowLogCollector
+
+        self.flowlogs = FlowLogCollector(self)
+        self.features.register(self.flowlogs)
+        # [1.10] AWS inventory collector (runs while `aws_inventory` is ON)
+        from netmon.cloud.inventory import InventoryCollector
+
+        self.cloud = InventoryCollector(self)
+        self.features.register(self.cloud)
+        # [idea-S5] device templates kept in sync (no feature: a pair syncs once a user enables it)
+        from netmon.services.template_sync import TemplateSyncRunner
+
+        self.template_sync = TemplateSyncRunner(self)
+        self.features.register(self.template_sync)
         # [3] config backup runner, new-device detector
         from netmon.configbackup.runner import ConfigBackupRunner
         from netmon.newdev.service import NewDeviceDetector
@@ -347,6 +390,13 @@ class Runtime:
             self._tasks.append(
                 asyncio.create_task(self._stale_watch(poller_since), name="netmon-stale")
             )
+        from netmon.services.update_check import UpdateChecker
+
+        self.update_check = UpdateChecker(self)  # [1.10.0] owner item 8: nothing runs while OFF
+        try:
+            await self.update_check.start()
+        except Exception:  # noqa: BLE001 - the server always starts
+            log.exception("Starting the update check failed")
         await events_svc.write_system_event(self, "NetworkMonitor started")
         # [1.4.1] existing targets the egress filter now refuses: one WARNING (off the start path)
         self.spawn(self._report_blocked_targets())
@@ -473,6 +523,11 @@ class Runtime:
                 await asyncio.wait_for(self.operations.stop(), OPERATIONS_STOP_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 - the next start's sweep marks the rest
                 log.warning("Stopping the operations service failed: %s", type(exc).__name__)
+        if self.update_check is not None:  # [1.10.0] owner item 8
+            with contextlib.suppress(Exception):
+                await self.update_check.stop()
+        with contextlib.suppress(Exception):
+            await self.aws.aclose()  # [4] credential chains and their HTTP clients
         for t in self._tasks:
             t.cancel()
         for t in self._tasks:

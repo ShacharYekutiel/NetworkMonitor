@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from netmon.auth.ldap_config import LdapSettingsIn
+from netmon.aws.flowlogs.settings import FlowLogSettingsMixin
 from netmon.flows.settings import FlowSettingsMixin
 from netmon.schemas.assistant import Phase3bSettingsMixin
 from netmon.schemas.grouping import AlertGroupingIn, GroupingSettingsMixin  # noqa: F401
@@ -30,6 +31,7 @@ from netmon.schemas.phase3 import (
 from netmon.schemas.phase3c import Phase3CSettingsMixin
 from netmon.schemas.realtime import RealtimeSettingsMixin
 from netmon.schemas.security import SecuritySettingsMixin
+from netmon.services.update_check import UpdateCheckSettingsMixin  # [1.10.0] owner item 8
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{3,64}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -742,6 +744,7 @@ class SettingsPut(
     ConfigBackupSettingsMixin,
     NewdevSettingsMixin,
     FlowSettingsMixin,
+    FlowLogSettingsMixin,  # [1.10.0] part 2: VPC Flow Logs toggle and limits
     Phase3CSettingsMixin,  # [3] reports / chat ack
     Phase3bSettingsMixin,  # [3b] assistant toggles and scalar keys
     SecuritySettingsMixin,  # [1.4.1] egress filter, session lifetime, login cap, framing
@@ -750,6 +753,7 @@ class SettingsPut(
     RealtimeSettingsMixin,  # [ws-burst] WebSocket outbox bound and stuck-sender timeout
     OperationsSettingsMixin,  # [ops] operations, large-action ceilings, exports
     InfraSettingsPut,  # [dash-D1] / [teams-T] toggles and dashboard limits (D1-B9)
+    UpdateCheckSettingsMixin,  # [1.10.0] owner item 8: new-version check
 ):
     smtp: SmtpIn | None = None
     retention_days: int | None = Field(default=None, ge=1, le=3650)
@@ -775,6 +779,32 @@ class SettingsPut(
     snmp_template_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_topology_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
     snmp_port_table_max_rows: int | None = Field(default=None, ge=1, le=10_000_000)
+    # [1.10.0] [idea-S6] assistant tool ceilings (ceilings.DEFAULTS)
+    assistant_infra_cloud_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_changes_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_changes_days: int | None = Field(default=None, ge=1, le=10_000_000)
+    assistant_infra_objects_max: int | None = Field(default=None, ge=1, le=10_000_000)
+    # [1.10.0] ש7 poll robustness (netmon.poller.guard: LIMITS, REASONS)
+    poll_write_timeouts_enabled: bool | None = None
+    poll_write_lock_timeout_ms: int | None = Field(default=None, ge=100, le=600_000)
+    poll_write_statement_timeout_s: int | None = Field(default=None, ge=1, le=3600)
+    poll_stuck_watch_enabled: bool | None = None
+    poll_stuck_margin_s: int | None = Field(default=None, ge=0, le=86_400)
+    sensor_stuck_intervals: int | None = Field(default=None, ge=0, le=1000)
+    poll_write_failure_event_every_s: int | None = Field(default=None, ge=60, le=86_400)
+    # [1.10.0] former constants (ranges: netmon.assistant.flowlimits.LIMITS, aws.certs.LIMITS,
+    # aws.transport.LIMITS; reasons there)
+    assistant_flow_rows_max: int | None = Field(default=None, ge=1, le=1000)
+    assistant_flow_windows_max: int | None = Field(default=None, ge=1, le=1000)
+    assistant_flow_filter_errors_max: int | None = Field(default=None, ge=1, le=100)
+    assistant_flow_candidates_max: int | None = Field(default=None, ge=1, le=100)
+    assistant_flow_resolved_items_max: int | None = Field(default=None, ge=1, le=1000)
+    aws_cert_expiring_days: int | None = Field(default=None, ge=1, le=365)
+    aws_http_connect_timeout_s: int | None = Field(default=None, ge=1, le=120)
+    aws_http_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_stream_first_event_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_stream_idle_timeout_s: int | None = Field(default=None, ge=5, le=900)
+    aws_metadata_timeout_s: int | None = Field(default=None, ge=1, le=30)
 
     _tzv = field_validator("timezone")(lambda cls, v: _tz(v))
 
@@ -783,6 +813,13 @@ class SettingsPut(
     def _trm(cls, v: int | None) -> int | None:
         if v is not None and 0 < v < 5:
             raise ValueError("must be 0 (off) or 5-1440")
+        return v
+
+    @field_validator("sensor_stuck_intervals")
+    @classmethod
+    def _ssi(cls, v: int | None) -> int | None:
+        if v is not None and 0 < v < 2:
+            raise ValueError("must be 0 (off) or 2-1000")
         return v
 
     @field_validator("public_base_url")

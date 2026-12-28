@@ -3,6 +3,7 @@
 import { useTranslation } from 'react-i18next';
 import type { ApiToken } from '../api/types';
 import { CHECKBOX } from './kit';
+import { HelpTip, useHelpFieldId } from './HelpTip';
 
 /** Active API tokens of a user in a token list (undefined while unknown). */
 export function activeTokenCount(
@@ -27,12 +28,14 @@ export function RevokeTokensCheckbox({
   disabled?: boolean;
 }) {
   const { t } = useTranslation();
-  return (
+  const helpId = useHelpFieldId();
+  const box = (
     <label
       className="flex min-w-0 cursor-pointer items-start gap-2.5 text-[14.5px]"
       data-testid="revoke-api-tokens"
     >
       <input
+        id={helpId}
         type="checkbox"
         className={`${CHECKBOX} mt-0.5 shrink-0`}
         checked={checked}
@@ -51,5 +54,16 @@ export function RevokeTokensCheckbox({
         )}
       </span>
     </label>
+  );
+  if (!helpId) return box;
+  return (
+    <span className="flex items-start gap-1">
+      {box}
+      <HelpTip
+        helpKey="help.account.revokeTokens"
+        fieldId={helpId}
+        label={t('revokeTokens.label')}
+      />
+    </span>
   );
 }

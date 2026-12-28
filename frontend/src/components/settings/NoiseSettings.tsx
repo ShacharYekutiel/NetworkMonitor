@@ -21,6 +21,7 @@ import { useSettingsForm } from '../features/common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 
 import { Button, Card, Checkbox, ErrorBox, Field, Input, Notice } from '../ui';
+import { rangeProps } from '../../lib/settingsRanges';
 
 function formFrom(s: Settings): NoiseForm {
   return {
@@ -75,17 +76,18 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
               label={t('noise.debounce')}
               checked={f.debounce}
               onChange={(v) => set({ debounce: v })}
+              help="help.settings.sensor_event_debounce_enabled"
             />
             <p className="text-xs text-ink-muted">{t('noise.debounceHint')}</p>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
                 label={t('noise.polls')}
+                help="help.settings.sensor_event_debounce_polls"
                 hint={<Err on={e.polls} text={t('noise.pollsErr')} hint={t('noise.pollsHint')} />}
               >
                 <Input
                   type="number"
-                  min={1}
-                  max={10}
+                  {...rangeProps('sensor_event_debounce_polls')}
                   value={f.polls}
                   disabled={!f.debounce}
                   onChange={(x) => set({ polls: x.target.value })}
@@ -96,12 +98,12 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
               </Field>
               <Field
                 label={t('noise.minS')}
+                help="help.settings.sensor_event_debounce_min_s"
                 hint={<Err on={e.minS} text={t('noise.minSErr')} hint={t('noise.minSHint')} />}
               >
                 <Input
                   type="number"
-                  min={0}
-                  max={3600}
+                  {...rangeProps('sensor_event_debounce_min_s')}
                   value={f.minS}
                   disabled={!f.debounce}
                   onChange={(x) => set({ minS: x.target.value })}
@@ -118,7 +120,12 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
             )}
           </div>
           <div className="space-y-2 rounded-lg border border-line px-4 py-3.5">
-            <Checkbox label={t('noise.flap')} checked={f.flap} onChange={(v) => set({ flap: v })} />
+            <Checkbox
+              label={t('noise.flap')}
+              checked={f.flap}
+              onChange={(v) => set({ flap: v })}
+              help="help.settings.sensor_event_flap_enabled"
+            />
             <p className="text-xs text-ink-muted">
               {t('noise.flapHint', {
                 n: f.threshold || '?',
@@ -129,12 +136,12 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <Field
                 label={t('flapping.threshold')}
+                help="help.settings.flap_threshold"
                 hint={<Err on={e.threshold} text={t('flapping.thresholdErr')} />}
               >
                 <Input
                   type="number"
-                  min={3}
-                  max={50}
+                  {...rangeProps('flap_threshold')}
                   value={f.threshold}
                   onChange={(x) => set({ threshold: x.target.value })}
                   dir="ltr"
@@ -143,12 +150,12 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
               </Field>
               <Field
                 label={t('flapping.window')}
+                help="help.settings.flap_window_min"
                 hint={<Err on={e.window} text={t('flapping.windowErr')} />}
               >
                 <Input
                   type="number"
-                  min={1}
-                  max={120}
+                  {...rangeProps('flap_window_min')}
                   value={f.windowMin}
                   onChange={(x) => set({ windowMin: x.target.value })}
                   dir="ltr"
@@ -156,12 +163,12 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
               </Field>
               <Field
                 label={t('flapping.quiet')}
+                help="help.settings.flap_quiet_min"
                 hint={<Err on={e.quiet} text={t('flapping.quietErr')} />}
               >
                 <Input
                   type="number"
-                  min={1}
-                  max={1440}
+                  {...rangeProps('flap_quiet_min')}
                   value={f.quietMin}
                   onChange={(x) => set({ quietMin: x.target.value })}
                   dir="ltr"
@@ -188,12 +195,15 @@ export function SensorEventNoiseCard({ settings }: { settings: Settings }) {
   );
 }
 
+/** [help] longest port description pattern (the schema's max_length) */
+export const IMPORTANT_PATTERN_MAX = 200;
+
 const RE2_UNSUPPORTED = /\\[1-9]|\(\?[=!<]/; // backreferences / lookaround (the server uses RE2)
 
 export function patternError(p: string): boolean {
   const s = p.trim();
   if (!s) return false;
-  if (s.length > 200 || RE2_UNSUPPORTED.test(s)) return true;
+  if (s.length > IMPORTANT_PATTERN_MAX || RE2_UNSUPPORTED.test(s)) return true;
   try {
     new RegExp(s, 'i');
     return false;
@@ -255,6 +265,7 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
                 label={t(`importantPorts.criterion.${c}`)}
                 checked={crit.includes(c)}
                 onChange={(v) => toggle(c, v)}
+                help={`help.settings.importantCriterion.${c}`}
               />
               <p className="ms-6 text-xs text-ink-muted">{t(`importantPorts.hint.${c}`)}</p>
             </div>
@@ -262,6 +273,7 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
         </div>
         <Field
           label={t('importantPorts.pattern')}
+          help="help.settings.important_port_description_pattern"
           hint={
             <Err
               on={bad}
@@ -275,7 +287,7 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
             onChange={(x) => setPattern(x.target.value)}
             dir="ltr"
             className="font-mono"
-            maxLength={200}
+            maxLength={IMPORTANT_PATTERN_MAX}
             placeholder="uplink|core|server"
             data-testid="important-pattern"
           />
@@ -291,6 +303,7 @@ export function ImportantPortsCard({ settings }: { settings: Settings }) {
               label={t('importantPorts.autoSensor')}
               checked={autoSensor}
               onChange={setAutoSensor}
+              help="help.settings.important_port_auto_sensor"
             />
             <p className="ms-6 text-xs text-ink-muted">{t('importantPorts.autoSensorHint')}</p>
           </div>

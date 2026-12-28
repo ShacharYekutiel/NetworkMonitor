@@ -106,9 +106,7 @@ function OpsCardForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (invalid) return;
-    send(
-      (v) => Object.fromEntries(defs.map((d) => [d.key, Number(v[d.key])])) as SettingsInput,
-    );
+    send((v) => Object.fromEntries(defs.map((d) => [d.key, Number(v[d.key])])) as SettingsInput);
   };
   return (
     <Card title={t(`opsSettings.card.${card}.title`)} anchor={ANCHORS[card]}>
@@ -121,6 +119,7 @@ function OpsCardForm({
             <Field
               key={d.key}
               label={t(`opsSettings.key.${d.key}.label`)}
+              help={`help.opsSettings.${d.key}`}
               hint={
                 <>
                   <span

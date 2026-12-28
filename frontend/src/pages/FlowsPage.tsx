@@ -3,9 +3,34 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { endpoints3, qk3 } from '../api/endpoints3';
-import type { FlowExporter, FlowSeries, FlowTop, FlowTopItem } from '../api/types3';
+import type { FlowExporter } from '../api/types3';
 import { FLOW_DROP_REASONS } from '../api/types3';
 import { EChart } from '../components/flows/EChart';
+import { BigStat, TopCard, TrafficBars } from '../components/flows/FlowParts';
+import {
+  CLOUD_TABS,
+  CLOUD_TABS_EXPOSURE,
+  CloudFlowsView,
+  CloudRangeControl,
+  FlowScopeSwitch,
+  useFlowsCloudPref,
+  type CloudTab,
+} from '../components/flows/CloudFlows';
+import { rangeOf, readFlowUrl, writeFlowUrl, type FlowUrl } from '../lib/flowFilter';
+import {
+  DeviceRecordsTable,
+  DeviceSearchBar,
+  DeviceSearchNotices,
+  deviceAppTerms,
+  deviceConversationTerms,
+  deviceTalkerTerms,
+  pickInto,
+  useDeviceFilter,
+} from '../components/flows/DeviceFlowSearch';
+import { FilterPickProvider } from '../components/flows/FilterValue';
+import { useFlowsDeviceSearch, useFlowsExposure } from '../hooks/features';
+import type { FlowsCloudPref } from '../api/types';
+import { effectiveScope } from '../lib/flowLogs';
 import { DevicePicker } from '../components/Dependency';
 import { TabBar } from '../components/TabBar';
 import { useToast } from '../components/toast';
@@ -34,26 +59,26 @@ import {
 import { useAuth } from '../hooks/auth';
 import { FeatureOffNotice, useFeatures } from '../hooks/features';
 import { useLiveMessages } from '../hooks/live';
-import { formatDateTime, formatRelative, formatShortTime } from '../lib/format';
-import { Banner, ShareBar } from '../components/kit';
+import { formatDateTime, formatRelative } from '../lib/format';
+import { Banner } from '../components/kit';
 import {
-  conversationsAllowed,
+  CONVERSATION_MAX_RANGE_MS,
   effectiveSampling,
   FLOW_PRESETS,
   flowRange,
+  presetMs,
+  type FlowPreset,
   formatBits,
   formatBytes,
   formatCount,
-  formatShare,
   mirroredSeries,
   peakRate,
   samplingError,
   totalDropped,
-  type FlowPreset,
 } from '../lib/flows';
 
 const TABS = ['top', 'interfaces', 'exporters', 'status'] as const;
-type FlowTab = (typeof TABS)[number];
+type FlowTab = (typeof TABS)[number] | 'exposure'; // [exposure] cloud only
 
 function useRange(preset: FlowPreset) {
   // re-anchored once a minute so queries stay cached between renders
@@ -61,172 +86,35 @@ function useRange(preset: FlowPreset) {
   return useMemo(() => flowRange(preset, minute * 60_000), [preset, minute]);
 }
 
-/** A big number with its unit small after it (prototype .big). */
-function BigStat({ label, text }: { label: string; text: string }) {
-  const m = /^([-+]?[\d.,]+)\s*(.*)$/.exec(text);
-  return (
-    <div className="grid gap-1">
-      <span className="text-[13px] text-ink-muted">{label}</span>
-      <bdi dir="ltr" className="num text-[44px] font-semibold leading-none tracking-[-0.03em]">
-        {m ? m[1] : text}
-        {m?.[2] && (
-          <small className="ms-1 text-[18px] font-medium tracking-normal text-ink-muted">
-            {m[2]}
-          </small>
-        )}
-      </bdi>
-    </div>
-  );
-}
-
-/**
- * Traffic over the range as flat bars (prototype "תעבורה": .bars, time left → right): the inbound
- * rate per bucket summed over every series, with five time labels under it.
- */
-function TrafficBars({ series }: { series: FlowSeries }) {
-  const { t } = useTranslation();
-  const sums = new Map<string, number>();
-  for (const x of series.series)
-    if (x.direction === 'in') for (const [tm, v] of x.points) sums.set(tm, (sums.get(tm) ?? 0) + v);
-  const pts = [...sums.entries()].sort(([a], [b]) => (a < b ? -1 : 1));
-  const max = Math.max(1, ...pts.map(([, v]) => v));
-  const since = Date.parse(series.since);
-  const until = Date.parse(series.until);
-  const ticks = [0, 1, 2, 3, 4].map((i) => since + ((until - since) * i) / 4);
-  return (
-    <div className="mt-5" data-testid="flows-bars">
-      <div
-        className="flex h-[120px] items-end gap-[3px]"
-        dir="ltr"
-        role="img"
-        aria-label={t('flows.overTime')}
-      >
-        {pts.map(([tm, v]) => (
-          <i
-            key={tm}
-            title={`${formatShortTime(tm)} — ${formatBits(v)}`}
-            className="min-h-[3px] flex-1 rounded-b-[2px] rounded-t-[4px] bg-[color-mix(in_srgb,var(--ink)_22%,transparent)]"
-            style={{ height: `${(v / max) * 100}%` }}
-          />
-        ))}
-      </div>
-      <div dir="ltr" className="num mt-2.5 flex justify-between text-xs text-ink-subtle">
-        {ticks.map((x, i) => (
-          <span key={i}>
-            {i === 4 ? t('flows.now') : formatShortTime(new Date(x).toISOString())}
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/**
- * A top list (prototype "מי מדבר הכי הרבה" / "אפליקציות" / "שיחות"): the name and its volume, a
- * share bar under the name. A table, so each value is a cell.
- */
-function TopTable({ top, kind }: { top: FlowTop; kind: 'talkers' | 'apps' | 'conversations' }) {
-  const { t } = useTranslation();
-  const max = Math.max(1, ...top.items.map((x) => x.bytes));
-  const cell = 'border-b border-line py-2.5 align-top';
-  return (
-    <table className="w-full text-[14.5px] [&_tbody>tr:last-child>td]:border-b-0">
-      <thead className="sr-only">
-        <tr>
-          <th>{t(`flows.col.${kind}`)}</th>
-          <th>{t('flows.bytes')}</th>
-        </tr>
-      </thead>
-      <tbody>
-        {top.items.map((x: FlowTopItem) => (
-          <tr key={x.key} title={`${formatCount(x.packets)} ${t('flows.packets')}`}>
-            <td className={cx(cell, 'pe-3')}>
-              <div className="grid gap-1.5">
-                <span className="flex min-w-0 items-baseline gap-2">
-                  <bdi dir="ltr" className="num min-w-0 truncate">
-                    {x.label}
-                  </bdi>
-                  {x.device_id ? (
-                    <Link
-                      to={`/devices/${x.device_id}`}
-                      className="shrink-0 text-xs text-ink-muted hover:text-ink hover:underline"
-                    >
-                      {t('flows.device')}
-                    </Link>
-                  ) : null}
-                </span>
-                <ShareBar pct={(x.bytes / max) * 100} />
-              </div>
-            </td>
-            <td className={cx(cell, 'w-0 whitespace-nowrap text-end')}>
-              <b className="num block font-medium">
-                <bdi dir="ltr">{formatBytes(x.bytes)}</bdi>
-              </b>
-              <span className="num text-xs text-ink-subtle">{formatShare(x.share)}</span>
-            </td>
-          </tr>
-        ))}
-        {top.other_bytes > 0 && (
-          <tr className="text-ink-muted">
-            <td className={cell}>{t('flows.other')}</td>
-            <td className={cx(cell, 'whitespace-nowrap text-end')}>
-              <span className="num block">
-                <bdi dir="ltr">{formatBytes(top.other_bytes)}</bdi>
-              </span>
-              <span className="num text-xs text-ink-subtle">
-                {top.total_bytes ? formatShare(top.other_bytes / top.total_bytes) : ''}
-              </span>
-            </td>
-          </tr>
-        )}
-      </tbody>
-    </table>
-  );
-}
-
-function TopCard({
-  title,
-  q,
-  kind,
-  actions,
-  children,
-  testId,
-}: {
-  title: string;
-  q: { isLoading: boolean; error: unknown; data?: FlowTop };
-  kind: 'talkers' | 'apps' | 'conversations';
-  actions?: React.ReactNode;
-  children?: React.ReactNode;
-  testId: string;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Card title={title} actions={actions} bodyClassName="px-[22px] pb-3 pt-0">
-      <div data-testid={testId}>
-        {children}
-        {q.isLoading && <Loading />}
-        <ErrorBox error={q.error} />
-        {q.data && !q.data.items.length && <Empty>{t('flows.noData')}</Empty>}
-        {q.data && q.data.items.length > 0 && <TopTable top={q.data} kind={kind} />}
-      </div>
-    </Card>
-  );
-}
-
 function TopView({
   range,
-  preset,
+  rangeMs,
   exporterId,
   multiExporter,
+  filter,
+  records,
+  searchable = false,
 }: {
   range: { since: string; until: string };
-  preset: FlowPreset;
+  /** the range's length (the conversations card needs ≤ 24 h) */
+  rangeMs: number;
   exporterId: number | null;
   multiExporter: boolean;
+  /** [1.10.0 search, on-prem] the applied expression (null: none, today's queries exactly) */
+  filter: string | null;
+  /** [1.10.0 search, on-prem] the conversation rows table (with a filter) */
+  records?: React.ReactNode;
+  /** [1.10.0 search, on-prem] values add themselves to the search (the toggle ON) */
+  searchable?: boolean;
 }) {
   const { t } = useTranslation();
   const [side, setSide] = useState<'src' | 'dst' | 'both'>('both');
-  const base = { ...range, exporter_id: exporterId ?? undefined, limit: 10 };
+  const base = {
+    ...range,
+    exporter_id: exporterId ?? undefined,
+    limit: 10,
+    ...(filter ? { filter } : {}),
+  };
   const talkers = useQuery({
     queryKey: qk3.flowTop('talkers', { ...base, side }),
     queryFn: () => endpoints3.topTalkers({ ...base, side }),
@@ -237,19 +125,33 @@ function TopView({
     queryFn: () => endpoints3.topApplications(base),
     placeholderData: keepPreviousData,
   });
-  const convOk = conversationsAllowed(preset);
+  const convOk = rangeMs <= CONVERSATION_MAX_RANGE_MS;
   const conv = useQuery({
     queryKey: qk3.flowTop('conversations', base),
     queryFn: () => endpoints3.topConversations(base),
     enabled: convOk,
     placeholderData: keepPreviousData,
   });
-  const sq = { ...range, exporter_id: exporterId ?? undefined, split: 'none' as const };
+  const sq = {
+    ...range,
+    exporter_id: exporterId ?? undefined,
+    split: 'none' as const,
+    ...(filter ? { filter } : {}),
+  };
   const series = useQuery({
     queryKey: qk3.flowSeries(sq),
     queryFn: () => endpoints3.flowSeries(sq),
     placeholderData: keepPreviousData,
   });
+  // [1.10.0 search, on-prem] a filter answered from the conversation summaries
+  const meta = filter && series.data?.source === 'conversations' ? series.data : null;
+  const boundary =
+    meta?.clipped && meta.records_since
+      ? {
+          at: meta.records_since,
+          label: t('flows.search.from', { time: formatDateTime(meta.records_since) }),
+        }
+      : null;
   return (
     <div className="space-y-6">
       {exporterId === null && multiExporter && (
@@ -267,14 +169,17 @@ function TopView({
           />
         </div>
         <ErrorBox error={series.error} />
-        {series.data && <TrafficBars series={series.data} />}
+        {series.data && <TrafficBars series={series.data} boundary={boundary} />}
       </section>
+      {filter && <DeviceSearchNotices meta={meta} />}
+      {records}
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-3">
         <TopCard
           title={t('flows.topTalkers')}
           q={talkers}
           kind="talkers"
           testId="chart-talkers"
+          pickOf={searchable ? (x) => deviceTalkerTerms(x, side) : undefined}
           actions={
             <Select
               value={side}
@@ -290,12 +195,19 @@ function TopView({
             </Select>
           }
         />
-        <TopCard title={t('flows.topApps')} q={apps} kind="apps" testId="chart-apps" />
+        <TopCard
+          title={t('flows.topApps')}
+          q={apps}
+          kind="apps"
+          testId="chart-apps"
+          pickOf={searchable ? deviceAppTerms : undefined}
+        />
         <TopCard
           title={t('flows.topConversations')}
           q={convOk ? conv : { isLoading: false, error: null }}
           kind="conversations"
           testId="top-conversations"
+          pickOf={searchable ? deviceConversationTerms : undefined}
         >
           {!convOk && (
             <p className="m-0 py-3 text-sm text-ink-muted">{t('flows.conversationsRange')}</p>
@@ -751,18 +663,44 @@ function StatusView() {
   );
 }
 
-/** [3] Flows (/flows): tops, interface traffic, exporters, receiver status. */
+/**
+ * [3] Flows (/flows): tops, interface traffic, exporters, receiver status. [1.10.0] Shown when
+ * `flows` or `aws_flow_logs` is ON (owner decision): device data (NetFlow / IPFIX / sFlow) and
+ * cloud data (VPC Flow Logs) stay separate behind a source switch that offers only the sources
+ * whose feature is ON.
+ */
 export function FlowsPage() {
   const { t } = useTranslation();
   const { features } = useFeatures();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const p = params.get('tab') as FlowTab | null;
-  const tab: FlowTab = p && TABS.includes(p) ? p : 'top';
-  const [preset, setPreset] = useState<FlowPreset>('1h');
   const [exporterId, setExporterId] = useState<number | null>(null);
-  const range = useRange(preset);
+  // the device scope's range while the on-prem search is OFF: today's local preset
+  const [preset, setPreset] = useState<FlowPreset>('1h');
+  const presetRange = useRange(preset);
+  const searchOn = useFlowsDeviceSearch();
   const on = features.flows;
+  const cloudOn = features.aws_flow_logs;
+  const [cloudPref, setCloudPrefValue] = useFlowsCloudPref();
+  const setCloudPref = (p: Partial<FlowsCloudPref>) => setCloudPrefValue((x) => ({ ...x, ...p }));
+  // [1.10.0 search] the cloud scope's state is in the URL (shareable); `scope=cloud` there wins
+  // over the stored preference without changing it
+  const url = readFlowUrl(params);
+  const scope = effectiveScope(url.scope ?? cloudPref.scope, on, cloudOn);
+  const cloud = scope === 'cloud';
+  // [1.10.0 search, exposure] the Internet exposure tab only while its setting is ON
+  const exposureOn = useFlowsExposure() && cloudOn;
+  const tabs: readonly string[] = cloud ? (exposureOn ? CLOUD_TABS_EXPOSURE : CLOUD_TABS) : TABS;
+  const p = params.get('tab');
+  const tab = (p && tabs.includes(p) ? p : 'top') as FlowTab;
+  const setUrl = (patch: Partial<FlowUrl>) =>
+    setParams((cur) => writeFlowUrl(cur, patch), { replace: true });
+  const minute = Math.floor(Date.now() / 60_000);
+  const cloudRange = useMemo(
+    () => rangeOf(url, minute * 60_000),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by value
+    [url.range, url.since, url.until, minute],
+  );
   const exporters = useQuery({
     queryKey: qk3.flowExporters,
     queryFn: () => endpoints3.flowExporters(),
@@ -774,13 +712,25 @@ export function FlowsPage() {
   );
   const accepted = (exporters.data?.items ?? []).filter((e) => e.state === 'accepted');
   const pending = (exporters.data?.items ?? []).filter((e) => e.state === 'pending').length;
+  const device = on && !cloud;
+  // [1.10.0 search, on-prem] the device scope's search (setting `flows_device_search_enabled`):
+  // ON, the URL's `q` on the Top tab and the range in the URL; OFF, exactly 1.9 (no bar, no
+  // clickable values, the local preset range, tab switches clear the URL, no search request)
+  const search = device && searchOn;
+  const dq = search && tab === 'top' ? url.q.trim() : '';
+  const dev = useDeviceFilter(dq);
+  const deviceApply = (expr: string) => setUrl({ q: expr });
+  const range = search ? { since: cloudRange.since, until: cloudRange.until } : presetRange;
+  const rangeMs = search ? cloudRange.ms : presetMs(preset);
   return (
     <div className="space-y-4">
       <PageHeader
         title={t('flows.title')}
-        subtitle={on && t('flows.subline', { count: accepted.length })}
+        subtitle={
+          cloud ? t('awsFlow.page.subline') : on && t('flows.subline', { count: accepted.length })
+        }
         actions={
-          on &&
+          device &&
           (tab === 'top' || tab === 'interfaces') && (
             <>
               <Select
@@ -800,25 +750,43 @@ export function FlowsPage() {
           )
         }
       />
-      {!on && <FeatureOffNotice feature="flows" />}
-      {on && (
+      {!on && !cloudOn && <FeatureOffNotice feature="flows" />}
+      {on && cloudOn && (
+        <FlowScopeSwitch
+          value={scope}
+          onChange={(v) => {
+            setCloudPref({ scope: v });
+            setParams({}, { replace: true });
+          }}
+        />
+      )}
+      {(on || cloudOn) && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <TabBar
-              tabs={[...TABS]}
+              tabs={[...tabs]}
               value={tab}
               label={t('flows.title')}
-              onChange={(k) => setParams(k === 'top' ? {} : { tab: k }, { replace: true })}
+              onChange={(k) =>
+                cloud || search
+                  ? setUrl({ tab: k === 'top' ? null : k })
+                  : setParams(k === 'top' ? {} : { tab: k }, { replace: true })
+              }
               render={(k) => (
                 <>
                   {t(`flows.tab.${k}`)}
-                  {k === 'exporters' && pending > 0 && (
+                  {device && k === 'exporters' && pending > 0 && (
                     <span className={cx(TAG, TAG_TONE.warning)}>{pending}</span>
                   )}
                 </>
               )}
             />
-            {(tab === 'top' || tab === 'interfaces') && (
+            {(cloud || search) &&
+              (tab === 'top' || tab === 'interfaces' || (cloud && tab === 'exposure')) && (
+                // [1.10.0 search] presets plus Custom, in the page URL
+                <CloudRangeControl url={url} setUrl={setUrl} />
+              )}
+            {!cloud && !search && (tab === 'top' || tab === 'interfaces') && (
               // the range (prototype: segmented שעה / 6 שעות / 24 שעות / 7 ימים)
               <SegmentedControl
                 label={t('flows.range')}
@@ -829,21 +797,69 @@ export function FlowsPage() {
               />
             )}
           </div>
-          {tab === 'top' && (
-            <TopView
-              range={range}
-              preset={preset}
-              exporterId={exporterId}
-              multiExporter={accepted.length > 1}
+          {cloud && (
+            <CloudFlowsView
+              tab={tab as CloudTab}
+              range={cloudRange}
+              url={url}
+              setUrl={setUrl}
+              search={params.toString()}
+              pref={cloudPref}
+              setPref={setCloudPref}
             />
           )}
-          {tab === 'interfaces' && (
+          {search && tab === 'top' && (
+            <DeviceSearchBar
+              q={dq}
+              fi={dev.fi}
+              infoError={dev.error}
+              onApply={deviceApply}
+              range={range}
+              exporterId={exporterId}
+              search={params.toString()}
+            />
+          )}
+          {device && !search && tab === 'top' && (
+            <TopView
+              range={range}
+              rangeMs={rangeMs}
+              exporterId={exporterId}
+              multiExporter={accepted.length > 1}
+              filter={null}
+            />
+          )}
+          {search && tab === 'top' && dev.ready && (
+            <FilterPickProvider
+              onPick={(terms, negated) => deviceApply(pickInto(url.q, dev.fi)(terms, negated))}
+            >
+              <TopView
+                range={range}
+                rangeMs={rangeMs}
+                exporterId={exporterId}
+                multiExporter={accepted.length > 1}
+                filter={dq || null}
+                searchable
+                records={
+                  dq ? (
+                    <DeviceRecordsTable
+                      filter={dq}
+                      since={range.since}
+                      until={range.until}
+                      exporterId={exporterId}
+                      enabled={dev.ready}
+                    />
+                  ) : null
+                }
+              />
+            </FilterPickProvider>
+          )}
+          {device && tab === 'interfaces' && (
             <InterfacesView range={range} exporters={accepted} exporterId={exporterId} />
           )}
-          {tab === 'exporters' && (
+          {device && tab === 'exporters' && (
             <ExportersView exporters={exporters.data?.items} error={exporters.error} />
           )}
-          {tab === 'status' && <StatusView />}
+          {device && tab === 'status' && <StatusView />}
         </>
       )}
     </div>

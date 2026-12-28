@@ -295,23 +295,34 @@ def flush_rows(
     out["flow_if_1m"] = _merge(out["flow_if_1m"], 4)
     out["flow_app_1m"] = _merge(out["flow_app_1m"], 4)
     out["flow_host_1m"] = _merge(out["flow_host_1m"], 5)
+    # [1.10.0] part 2: rows in key order (exporter, keys, time), so two writers of one cloud
+    # exporter (two flow-log sources of one VPC) lock rows in the same order: no deadlock
+    for table, nkeys in (("flow_if_1m", 4), ("flow_app_1m", 4), ("flow_host_1m", 5)):
+        out[table].sort(key=lambda r, n=nkeys: (r[1], *(str(x) for x in r[2:n]), r[0]))
     return out
+
+
+async def write_flushes(session: Any, batch: list[tuple[int, Flush]]) -> int:
+    """[1.10.0] part 2: the batch's rows in the CALLER's transaction (no commit), so a reader
+    commits them together with its progress marker. Returns the rows written."""
+    rows = flush_rows(batch)
+    n = 0
+    for table, sql, nkeys in (
+        ("flow_if_1m", INSERT_IF, 4),
+        ("flow_app_1m", INSERT_APP, 4),
+        ("flow_host_1m", INSERT_HOST, 5),
+        ("flow_conv_1m", INSERT_CONV, 10),
+    ):
+        if rows[table]:
+            await session.execute(text(sql), _columns(rows[table], nkeys))
+            n += len(rows[table])
+    return n
 
 
 async def write_batch(rt: Runtime, batch: list[tuple[int, Flush]]) -> int:
     """One transaction for a batch of flushes. Returns the rows written."""
-    rows = flush_rows(batch)
-    n = 0
     async with rt.sessionmaker() as session:
-        for table, sql, nkeys in (
-            ("flow_if_1m", INSERT_IF, 4),
-            ("flow_app_1m", INSERT_APP, 4),
-            ("flow_host_1m", INSERT_HOST, 5),
-            ("flow_conv_1m", INSERT_CONV, 10),
-        ):
-            if rows[table]:
-                await session.execute(text(sql), _columns(rows[table], nkeys))
-                n += len(rows[table])
+        n = await write_flushes(session, batch)
         await session.commit()
     return n
 
@@ -342,6 +353,65 @@ async def rollup(rt: Runtime, now: datetime | None = None, hours: int = ROLLUP_H
             )
             n += res.rowcount or 0
         await session.commit()
+    return n
+
+
+def _ranges(hours: list[datetime]) -> list[tuple[datetime, datetime]]:
+    """Contiguous [from, to) ranges of whole hours."""
+    out: list[tuple[datetime, datetime]] = []
+    for h in sorted(set(hours)):
+        if out and out[-1][1] == h:
+            out[-1] = (out[-1][0], h + timedelta(hours=1))
+        else:
+            out.append((h, h + timedelta(hours=1)))
+    return out
+
+
+async def rollup_hours(rt: Runtime, hours: list[datetime]) -> int:
+    """[1.10.0] part 2, fallback mode: recompute the given hours of the hourly tables from the
+    1-minute tables (idempotent; a flow-log batch can write minutes hours in the past)."""
+    n = 0
+    async with rt.sessionmaker() as session:
+        for frm, to in _ranges(hours):
+            for name, (source, keys) in HOURLY.items():
+                cols = ", ".join(keys)
+                group = ", ".join(str(i) for i in range(1, len(keys) + 3))
+                pk = ", ".join(("exporter_id", *keys, "time"))
+                res = await session.execute(
+                    text(
+                        f"INSERT INTO {name} (time, exporter_id, {cols}, bytes, packets, flows) "
+                        "SELECT date_bin(INTERVAL '1 hour', time, TIMESTAMPTZ '2000-01-01'), "
+                        f"exporter_id, {cols}, sum(bytes), sum(packets), sum(flows) "
+                        f"FROM {source} WHERE time >= :frm AND time < :to GROUP BY {group} "
+                        f"ON CONFLICT ({pk}) DO UPDATE SET bytes = EXCLUDED.bytes, "
+                        "packets = EXCLUDED.packets, flows = EXCLUDED.flows"
+                    ),
+                    {"frm": frm, "to": to},
+                )
+                n += res.rowcount or 0
+        await session.commit()
+    return n
+
+
+async def refresh_hours(rt: Runtime, hours: list[datetime]) -> int:
+    """[1.10.0] part 2, TimescaleDB: `CALL refresh_continuous_aggregate` per contiguous range of
+    the given hours (outside a transaction). Returns the ranges refreshed."""
+    engine = getattr(rt, "engine", None)
+    if engine is None or not hours:
+        return 0
+    n = 0
+    async with engine.connect() as conn:
+        conn = await conn.execution_options(isolation_level="AUTOCOMMIT")
+        for frm, to in _ranges(hours):
+            for name in HOURLY:
+                await conn.execute(
+                    text(
+                        f"CALL refresh_continuous_aggregate('{name}', CAST(:frm "
+                        "AS timestamptz), CAST(:to AS timestamptz))"
+                    ),
+                    {"frm": frm, "to": to},
+                )
+            n += 1
     return n
 
 

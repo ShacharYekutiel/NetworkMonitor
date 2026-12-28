@@ -14,7 +14,8 @@ class FlowRecord:
     """One flow (NetFlow/IPFIX) or one sampled packet (sFlow). Addresses are raw bytes (4 or
     16); `rate` is the sampling rate found in the datagram / template context (None = not
     known; the worker applies the precedence of architecture 13.3.4); `egress` is
-    flowDirection = 1."""
+    flowDirection = 1. [1.10.0] part 2: `flows` is what the record adds to the flow counts
+    (1; a VPC flow-log record spread over several minutes adds 1 in its first minute only)."""
 
     __slots__ = (
         "src",
@@ -28,6 +29,7 @@ class FlowRecord:
         "out_if",
         "rate",
         "egress",
+        "flows",
     )
 
     def __init__(
@@ -55,6 +57,7 @@ class FlowRecord:
         self.out_if = out_if
         self.rate = rate
         self.egress = egress
+        self.flows = 1
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid
         return (

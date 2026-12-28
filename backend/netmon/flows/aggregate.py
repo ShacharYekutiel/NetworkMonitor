@@ -145,6 +145,7 @@ class MinuteAggregator:
         tb = tp = 0
         for r in records:
             rate = override or r.rate or 1
+            fl = r.flows
             by = r.nbytes * rate
             pk = r.packets * rate
             n += 1
@@ -161,9 +162,9 @@ class MinuteAggregator:
                 if v is not None:
                     v[0] += by
                     v[1] += pk
-                    v[2] += 1
+                    v[2] += fl
                 elif nkeys < cap:
-                    ifs[k] = [by, pk, 1]
+                    ifs[k] = [by, pk, fl]
                     nkeys += 1
                 else:
                     over = True
@@ -173,9 +174,9 @@ class MinuteAggregator:
                 if v is not None:
                     v[0] += by
                     v[1] += pk
-                    v[2] += 1
+                    v[2] += fl
                 elif nkeys < cap:
-                    ifs[k] = [by, pk, 1]
+                    ifs[k] = [by, pk, fl]
                     nkeys += 1
                 else:
                     over = True
@@ -191,7 +192,7 @@ class MinuteAggregator:
                     over = True
             v[0] += by
             v[1] += pk
-            v[2] += 1
+            v[2] += fl
             # hosts
             for hk, d in (((r.src, "src"), "src"), ((r.dst, "dst"), "dst")):
                 v = hosts.get(hk)
@@ -204,7 +205,7 @@ class MinuteAggregator:
                         over = True
                 v[0] += by
                 v[1] += pk
-                v[2] += 1
+                v[2] += fl
             # conversations (client side collapsed: the non-service port is 0)
             if sp and sp == dport:
                 cs, cd = 0, sp
@@ -223,7 +224,7 @@ class MinuteAggregator:
                     over = True
             v[0] += by
             v[1] += pk
-            v[2] += 1
+            v[2] += fl
             if over:
                 self.overflow += 1
         b.records += n

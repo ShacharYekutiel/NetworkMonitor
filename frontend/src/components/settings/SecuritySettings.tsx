@@ -10,6 +10,7 @@ import { ServerChangeNotice } from '../ServerChangeNotice';
 
 import { ShieldCheckIcon } from '../icons';
 import { Button, Card, ErrorBox, Field, Input, Notice, Switch, Textarea } from '../ui';
+import { rangeProps } from '../../lib/settingsRanges';
 
 export function SecurityCard({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
@@ -54,6 +55,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field
             label={t('settings.security.sessionMaxAge')}
+            help="help.settings.session_max_age_h"
             hint={hint(
               err.maxAge,
               t('settings.security.sessionMaxAgeHint'),
@@ -62,8 +64,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={1}
-              max={720}
+              {...rangeProps('session_max_age_h')}
               value={form.maxAge}
               onChange={(e) => setForm((x) => ({ ...x, maxAge: e.target.value }))}
               dir="ltr"
@@ -73,6 +74,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
           </Field>
           <Field
             label={t('settings.security.loginIpCap')}
+            help="help.settings.login_ip_max_failures"
             hint={hint(
               err.ipCap,
               t('settings.security.loginIpCapHint'),
@@ -81,8 +83,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={0}
-              max={10000}
+              {...rangeProps('login_ip_max_failures')}
               value={form.ipCap}
               onChange={(e) => setForm((x) => ({ ...x, ipCap: e.target.value }))}
               dir="ltr"
@@ -93,6 +94,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
           {/* [1.8.1] per user name, any address: slows down, never locks the account */}
           <Field
             label={t('settings.security.loginUserSlowdown')}
+            help="help.settings.login_user_slowdown_after"
             hint={hint(
               err.userSlow,
               t('settings.security.loginUserSlowdownHint'),
@@ -101,8 +103,7 @@ export function SecurityCard({ settings }: { settings: Settings }) {
           >
             <Input
               type="number"
-              min={0}
-              max={1000}
+              {...rangeProps('login_user_slowdown_after')}
               value={form.userSlow}
               onChange={(e) => setForm((x) => ({ ...x, userSlow: e.target.value }))}
               dir="ltr"
@@ -141,10 +142,12 @@ export function SecurityCard({ settings }: { settings: Settings }) {
             checked={form.loopback}
             onChange={(v) => setForm((x) => ({ ...x, loopback: v }))}
             label={t('settings.security.allowLoopback')}
+            help="help.settings.egress_allow_loopback"
           />
         </div>
         <Field
           label={t('settings.security.frameAncestors')}
+          help="help.settings.frame_ancestors"
           hint={hint(
             err.ancestors,
             t('settings.security.frameAncestorsHint'),

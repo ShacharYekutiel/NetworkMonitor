@@ -24,14 +24,20 @@ from netmon.api import (  # [3]
     assistant_settings,  # [3b]
     audit,
     auth,
+    aws_connections,  # [4] shared AWS connections
+    aws_flowlogs,  # [1.10.0] part 2: VPC Flow Logs
     chatack,
+    cloud,  # [1.10] AWS inventory (feature aws_inventory)
     configbackup,
     conn_profiles,  # [profiles]
+    connhealth,  # [idea-S4] connection health (no toggle of its own)
+    credential_accounts,  # [idea-S9] shared credential accounts
     dashboard,
     device_incidents,  # [grouping]
     devices,
     discovery,
     events,
+    find,  # [idea-S2] Find across the system
     flows,
     groups,
     health,
@@ -47,6 +53,7 @@ from netmon.api import (  # [3]
     severity,  # [severity]
     sso,
     syslog_filters,  # [syslog-protection]
+    template_sync,  # [idea-S5] keep a device template in sync
     templates,
     testclock,
     timeline,
@@ -98,6 +105,7 @@ from netmon.api import settings as settings_api
 from netmon.api import (
     teams as teams_api,  # [teams-T] T-B2
 )
+from netmon.api import update_check as update_check_api  # [1.10.0] owner item 8
 from netmon.api.errors import error_response, install_error_handlers
 from netmon.auth.tokens import bearer_from_header, is_barred
 from netmon.config import Settings, load_settings
@@ -115,7 +123,23 @@ log = logging.getLogger("netmon.app")
 MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
 SETUP_EXEMPT_PREFIXES = ("/api/setup", "/api/auth/")
 # [3] multipart/form-data uploads; [3b] Roles Anywhere certificate
-UPLOAD_PATHS = {"/api/sso/kerberos/keytab", "/api/assistant/cert"}
+UPLOAD_PATHS = {"/api/sso/kerberos/keytab"}
+
+
+def is_upload_path(path: str) -> bool:
+    """[4] multipart uploads: the keytab and the Roles Anywhere certificate of a connection
+    (`/api/aws/connections/{id}/cert`)."""
+    if path in UPLOAD_PATHS:
+        return True
+    parts = path.split("/")
+    return (
+        len(parts) == 6
+        and parts[1:4] == ["api", "aws", "connections"]
+        and parts[4].isdigit()
+        and parts[5] == "cert"
+    )
+
+
 SETUP_EXEMPT_PATHS = {"/api/health", "/api/settings/public", "/api/setup"}
 
 PLACEHOLDER = """<!doctype html>
@@ -158,8 +182,10 @@ ROUTERS = (
     alerting.router,
     notification_log_api.router,  # [notif-log]
     settings_api.router,
+    update_check_api.router,  # [1.10.0] owner item 8 (admin; reads stored state only)
     discovery.router,
     conn_profiles.router,  # [profiles] admin only
+    credential_accounts.router,  # [idea-S9] admin only
     templates.router,
     maintenance.router,
     topology.router,
@@ -177,7 +203,13 @@ ROUTERS = (
     chatack.router,  # [3]
     assistant_chat.router,  # [3b]
     assistant_export.router,  # [1.8.0]
-    assistant_settings.router,  # [3b] connection, test, certificate, usage, knowledge
+    assistant_settings.router,  # [3b] connection, test, usage, knowledge
+    aws_connections.router,  # [4] shared AWS connections (PR 4-0a; 1.10.0)
+    aws_flowlogs.router,  # [1.10.0] part 2: VPC Flow Logs configuration
+    cloud.router,  # [1.10] AWS inventory (feature aws_inventory)
+    find.router,  # [idea-S2] viewer; on while an infra area or aws_inventory is ON
+    connhealth.router,  # [idea-S4] viewer; on while an infra area or aws_inventory is ON
+    template_sync.router,  # [idea-S5] admin only
     assistant_features.router,  # [3b] explain, incidents, diffs, digests, drafts
     timeline.router,
     operations_api.router,  # [ops] My operations
@@ -316,7 +348,7 @@ def create_app(
                 and not origin_matches(origin, request.headers, request.url.scheme, trust)
             ):
                 return error_response(403, "forbidden", "Cross-origin request rejected")
-            if path.startswith("/api/") and path not in UPLOAD_PATHS:
+            if path.startswith("/api/") and not is_upload_path(path):
                 length = request.headers.get("content-length")
                 has_body = (length is not None and length.strip() not in ("", "0")) or (
                     "transfer-encoding" in request.headers

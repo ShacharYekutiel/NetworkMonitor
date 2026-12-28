@@ -91,7 +91,11 @@ function mount(card: (s: Settings) => ReactNode) {
 
 const notice = () => screen.queryByTestId('server-change-notice');
 const input = (form: HTMLElement, label: string) =>
-  within(form).getByLabelText(label, { exact: false }) as HTMLInputElement;
+  // the field, not its (i) help button ("Help: <label>")
+  within(form).getByLabelText(label, {
+    exact: false,
+    selector: 'input, select, textarea',
+  }) as HTMLInputElement;
 
 describe('[1.9] settings form with separate fields (General)', () => {
   it('keeps the typed value, shows the notice and saves only the changed field', async () => {

@@ -14,6 +14,8 @@ import {
   isRetryable,
   kbSourceUrl,
   nmRoute,
+  stepFailure,
+  stepLabel,
   type LiveAnswer,
 } from '../../lib/assistant';
 import { renderAnswer } from '../../lib/markdown';
@@ -136,7 +138,7 @@ function ExportCards({ steps }: { steps: AssistantStep[] }) {
 function StepRow({ s }: { s: AssistantStep }) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const label = t(s.label_key, { defaultValue: t('assistant.tool.generic', { tool: s.tool }) });
+  const label = stepLabel(t, s);
   const hasArgs = Object.keys(s.args ?? {}).length > 0;
   // [severity] list_problems / list_events limited to severities (the tool results stay server-side)
   const severities = Array.isArray(s.args?.severities)
@@ -171,7 +173,7 @@ function StepRow({ s }: { s: AssistantStep }) {
           <span className="num ms-auto text-xs text-ink-subtle [unicode-bidi:plaintext]">
             {s.ok
               ? t('assistant.stepDone', { rows: s.rows ?? 0, ms: s.ms ?? 0 })
-              : t('assistant.stepFailed', { error: s.error ?? '' })}
+              : stepFailure(t, s.error)}
             {s.truncated && ` · ${t('assistant.truncated')}`}
           </span>
         )}

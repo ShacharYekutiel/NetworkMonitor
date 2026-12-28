@@ -110,7 +110,11 @@ export function GroupingOverrideFields({
         ) : undefined
       }
     >
-      <Field label={t('groupingOv.key.grouping')} hint={hint('grouping')}>
+      <Field
+        label={t('groupingOv.key.grouping')}
+        hint={hint('grouping')}
+        help="help.groupingOverride.grouping"
+      >
         <OverrideModeSelect
           testId={`${testId}-mode`}
           value={value.grouping}
@@ -121,6 +125,7 @@ export function GroupingOverrideFields({
         <Field
           key={k}
           label={t(`groupingOv.field.${k}`)}
+          help={`help.groupingOverride.${k}`}
           hint={
             err[k] ? <span className="text-status-down">{t(`groupingOv.err.${k}`)}</span> : hint(k)
           }

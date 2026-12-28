@@ -14,6 +14,7 @@ EXPECTED = (
     "infra_hardware",
     "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] option B (not an area)
+    "aws_inventory",  # [1.10] AWS inventory (not a template area)
 )
 
 

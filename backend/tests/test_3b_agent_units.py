@@ -68,6 +68,60 @@ def test_ip_tokenisation_round_trip() -> None:
     assert redact.apply_text("203.0.113.7", extra) == "IP-1"
 
 
+def _two() -> redact.IpMap:
+    m = redact.IpMap()
+    m.token("10.77.1.231")
+    m.token("10.77.1.232")
+    return m
+
+
+@pytest.mark.parametrize(
+    ("shown", "want"),
+    [
+        # Hebrew one-letter prefixes, with or without a maqaf / hyphen (1.10.0 real-AWS test:
+        # the answer printed "IP-2" for 10.77.1.232)
+        ("השרת ל-IP-2 שלח", "השרת ל-10.77.1.232 שלח"),
+        ("לIP-2 ומIP-1", "ל10.77.1.232 ומ10.77.1.231"),
+        ("ה־IP-2", "ה־10.77.1.232"),
+        ("IP-2ב", "10.77.1.232ב"),
+        ("IP\u20112 and IP\u20131", "10.77.1.232 and 10.77.1.231"),  # non-ASCII hyphens
+        ("**IP-2**:3343 (IP-1)", "**10.77.1.232**:3343 (10.77.1.231)"),
+        # ASCII words stay text: a name that only looks like a placeholder
+        ("VIP-2 core-IP-2 host_IP-2 IP-2x IP-21", "VIP-2 core-IP-2 host_IP-2 IP-2x IP-21"),
+    ],
+)
+def test_detokenize_the_shown_forms(shown: str, want: str) -> None:
+    assert _two().detokenize(shown) == want
+
+
+@pytest.mark.parametrize(
+    "deltas",
+    [
+        ["talked with IP-", "2 on 3343"],
+        ["talked with I", "P-2 on 3343"],
+        ["talked with IP-2", " on 3343"],
+        ["talked with ל-IP", "-2 on 3343"],
+        ["t", "alked with IP-2 on 3343"],
+    ],
+)
+def test_streamed_deltas_never_show_a_split_alias(deltas: list[str]) -> None:
+    d = redact.Detokenizer(_two())
+    out = "".join(d.feed(x) for x in deltas) + d.flush()
+    assert out == _two().detokenize("".join(deltas))
+    assert "IP-" not in out and "10.77.1.232" in out
+
+
+def test_streamed_delta_is_not_cut_into_a_wrong_address() -> None:
+    """IP-1 + "2" is IP-12: nothing is shown for "IP-1" before the next delta says which."""
+    m = redact.IpMap()
+    for i in range(12):
+        m.token(f"10.0.0.{i + 1}")
+    d = redact.Detokenizer(m)
+    assert d.feed("from IP-1") == "from "
+    assert d.feed("2 to IP-1") == "10.0.0.12 to "
+    assert d.flush() == "10.0.0.1"
+
+
 def test_redaction_off_keeps_ips_and_recurses() -> None:
     p = redact.Policy.make(redact_ips=False)
     data = {"a": ["10.0.0.1 password x"], "n": 3, "b": {"c": "community public"}}
@@ -322,7 +376,9 @@ def test_converse_request_shape() -> None:
 # --------------------------------------------------------------------------- tool registry
 def test_the_26_tools_and_schemas() -> None:
     names = [t.name for t in tools.all_tools()]
-    assert names == list(tools.ORDER) and len(names) == 26  # [1.8.0] + export_table
+    # [1.8.0] export_table, [1.10.0] aws, [idea-S6] the AWS inventory / infra tools (4),
+    # [ש6 flows] the flow-search tools (3)
+    assert names == list(tools.ORDER) and len(names) == 34
     write_words = ("update", "delete", "create", "set_", "ack", "send", "run_", "exec", "sql")
     for t in tools.all_tools():
         assert not any(w in t.name for w in write_words), t.name

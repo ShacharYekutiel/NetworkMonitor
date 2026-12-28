@@ -16,6 +16,7 @@ from netmon.ingest.event_sensors import IDLE_MESSAGES
 from netmon.models import Device, Sensor
 from netmon.poller.processor import execute_check, persist
 from netmon.poller.sensor_types import (
+    FEATURE_TYPES,
     SENSOR_TYPES,
     SENSOR_TYPES_ORDER,
     default_sensor_name,
@@ -53,7 +54,7 @@ from netmon.services.sensors import (
     set_sensor_status,
     sync_channel_units,
 )
-from netmon.services.serialize import check_result_out, page, sensor_out
+from netmon.services.serialize import check_result_out, page, sensor_out, status_cause_of
 from netmon.services.status import load_inventory
 
 router = APIRouter()
@@ -114,6 +115,20 @@ def _binding_error() -> ApiError:
     )
 
 
+def _type_on(rt: Any, type_: str) -> bool:
+    """[1.10] a feature-owned type (FEATURE_TYPES) exists only while its feature is ON."""
+    feature = FEATURE_TYPES.get(type_)
+    return feature is None or bool(rt.features.enabled(feature))
+
+
+def _require_type_on(rt: Any, type_: str) -> None:
+    if not _type_on(rt, type_):
+        raise ApiError(
+            409, "feature_disabled", "This sensor type needs a feature that is turned off",
+            [{"feature": FEATURE_TYPES[type_]}],
+        )  # fmt: skip
+
+
 @router.get("/api/sensor-types")
 async def sensor_types(_: Viewer, rt: RT) -> dict:
     from netmon.poller.value_maps import api_value_maps
@@ -125,7 +140,7 @@ async def sensor_types(_: Viewer, rt: RT) -> dict:
         "items": [
             SENSOR_TYPES[t].to_api()
             for t in SENSOR_TYPES_ORDER
-            if infra_on or not SENSOR_TYPES[t].binding_only
+            if (infra_on or not SENSOR_TYPES[t].binding_only) and _type_on(rt, t)
         ],
         "value_maps": api_value_maps(),  # [1.3.1] named value maps (texts en/he)
     }
@@ -156,6 +171,7 @@ def _out(
         in_maintenance=bool(maint is not None and maint.in_maintenance(d.id)),
         effective_noise=eff,
         grouping=grouping,
+        device_enabled=bool(d.enabled),  # [1.10.0] ש7
     )
 
 
@@ -372,6 +388,7 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
     tdef = get_type(body.type)
     if tdef.binding_only:  # [infra-F0]
         raise _binding_error()
+    _require_type_on(rt, tdef.type)  # [1.10]
     device = await session.get(Device, body.device_id)
     if device is None:
         raise validation_error(["body", "device_id"], "device does not exist")
@@ -444,7 +461,15 @@ async def create_one(rt: Any, session: Any, ctx: Any, body: SensorCreate) -> Sen
 @router.get("/api/sensors/{sensor_id}")
 async def get_sensor(sensor_id: int, user: Viewer, rt: RT, session: DB) -> dict:
     s, d = await _sensor_full(session, sensor_id)
-    return await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    out = await _out1(rt, session, s, d, user.role == "admin", detail=True)
+    # [1.10.0] ש7: the last check result that could not be saved (detail only, additive)
+    from netmon.poller.guard import write_failed_fields
+
+    out.update(write_failed_fields(s))
+    # [1.10.0] owner item 3: `status_cause` / `status_hints` while the message is a connection
+    # failure (the detail endpoint only; absent otherwise)
+    out.update(status_cause_of(s, d.host))
+    return out
 
 
 @router.patch("/api/sensors/{sensor_id}")
@@ -925,6 +950,7 @@ async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict
     tdef = get_type(body.type)
     if tdef.binding_only:  # [infra-F0]
         raise _binding_error()
+    _require_type_on(rt, tdef.type)  # [1.10]
     if tdef.passive:
         raise _passive_error()
     cfg = validate_config(tdef.type, body.config)
@@ -970,7 +996,7 @@ async def test_sensor(body: SensorTestIn, _: Admin, rt: RT, session: DB) -> dict
     ctx = CheckContext(None, tdef.type, cfg, host, creds, {}, timeout_s=60.0, lang=lang)
     raw, duration, checked_at = await execute_check(ctx, rt.semaphore)
     ev = evaluate(raw, default_thresholds(tdef.type, overrides, cfg), duration, checked_at)
-    return check_result_out(ev)
+    return check_result_out(ev, host)
 
 
 @router.post("/api/sensors/{sensor_id}/run")
@@ -985,10 +1011,21 @@ async def run_sensor(sensor_id: int, _: Admin, rt: RT, session: DB) -> dict:
     ctx = await build_context(session, s, d)
     await session.close()
     raw, duration, checked_at = await execute_check(ctx, rt.semaphore)
-    ev = await persist(rt, sensor_id, raw, duration, checked_at)
+    from netmon.poller.guard import WriteGaveUp
+
+    try:
+        ev = await persist(rt, sensor_id, raw, duration, checked_at)
+    except WriteGaveUp as exc:  # [1.10.0] ש7: logged and counted by persist
+        raise ApiError(
+            503,
+            "check_not_saved",
+            "The check ran but its result could not be saved: the sensor is locked by another "
+            "database change. Try again shortly",
+            [{"reason": f"{exc.kind}_timeout"}],
+        ) from None
     if ev is None:
         raise not_found("Sensor")
-    return check_result_out(ev)
+    return check_result_out(ev, ctx.host)
 
 
 def _parse_dt(value: str, loc: str) -> datetime:

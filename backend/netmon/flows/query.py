@@ -114,10 +114,11 @@ def _cut(now: datetime) -> datetime:
 async def exporter_ids(
     session: AsyncSession, exporter_id: int | None, device_id: int | None
 ) -> list[int]:
-    where = ["state = 'accepted'"]
+    # [1.10.0] part 2: the device scope never reads cloud exporters
+    where = ["state = 'accepted'", "kind = 'device'"]
     params: dict[str, Any] = {}
     if exporter_id is not None:
-        where = ["id = :e"]
+        where = ["id = :e", "kind = 'device'"]
         params["e"] = exporter_id
     if device_id is not None:
         where.append("device_id = :d")
@@ -193,7 +194,7 @@ async def exporters_out(
     ids: list[int] | None = None,
     state: str | None = None,
 ) -> list[dict[str, Any]]:
-    where, params = [], {}
+    where, params = ["e.kind = 'device'"], {}  # [1.10.0] part 2: cloud: flowlogs.query
     if ids is not None:
         where.append("e.id = ANY(:ids)")
         params["ids"] = ids

@@ -10,7 +10,9 @@ import logging
 import re
 from collections import Counter
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
@@ -76,6 +78,21 @@ def identity(type_: str, config: dict[str, Any]) -> tuple[Any, ...] | None:
     return None
 
 
+def _follow_ports(ctx: _Ctx, items: list[dict[str, Any]]) -> None:
+    """[1.10 fix] An interface sensor "exists" for the port it follows by name (the device may
+    have renumbered its interfaces since the sensor's last poll; services.if_identity): its
+    idempotency key and the unselected-sensor removal use that ifIndex."""
+    from netmon.services.if_identity import target_index
+
+    names = {int(it["if_index"]): (it.get("name") or "", it.get("descr") or "") for it in items}
+    ctx.existing -= {k for k in ctx.existing if k and k[0] == "snmp_interface"}
+    for sid, cfg in ctx.ifaces:
+        idx = target_index(cfg, names)
+        if idx is not None:
+            ctx.iface_target[sid] = idx
+            ctx.existing.add(("snmp_interface", idx))
+
+
 @dataclass
 class _Candidate:
     type: str
@@ -100,6 +117,54 @@ class _Slot:
 
 
 @dataclass
+class _RowSensor:
+    """[1.10 fix] What `_follow_rows` reads of a device sensor (a copy: nothing is written before
+    the apply's write transaction)."""
+
+    id: int
+    type: str
+    name: str
+    origin: str | None
+    config: dict[str, Any]
+    edits: tuple[Any, ...]  # the fields a user can change (`_edits`), to tell an untouched copy
+    # [1.10 fix] paused by the keep-in-sync or an apply because its row is gone (the sync's mark,
+    # `template_sync.MISSING_FLAG`): only such a pause is undone when its row is back
+    missing: bool = False
+    enabled: bool = True
+
+    @classmethod
+    def of(cls, s: Sensor) -> _RowSensor:
+        from netmon.services.template_sync import MISSING_FLAG
+
+        return cls(s.id, s.type, s.name, s.origin, dict(s.config or {}), _edits(s),
+                   bool((s.state or {}).get(MISSING_FLAG)), bool(s.enabled))  # fmt: skip
+
+
+def _edits(s: Any) -> tuple[Any, ...]:
+    """[1.10 fix] The user-editable fields of a sensor besides name and config (as compared with
+    what the template creates, `_untouched`)."""
+    chans = tuple(
+        sorted(
+            (c.key, c.unit, c.warning_min, c.warning_max, c.down_min, c.down_max)
+            for c in s.channels or []
+        )
+    )
+    return (
+        int(s.interval_s),
+        bool(s.enabled),
+        s.impact or "critical",
+        s.severity_down,
+        s.severity_warning,
+        s.noise_debounce or "inherit",
+        s.noise_flap or "inherit",
+        s.noise_debounce_polls,
+        s.noise_debounce_min_s,
+        s.ack_at is not None,
+        chans,
+    )
+
+
+@dataclass
 class _Ctx:
     host: str
     creds: dict[str, Any]
@@ -112,10 +177,40 @@ class _Ctx:
     renames: list[tuple[int, str, str]] = field(default_factory=list)
     entity: dict[str, str] | None = None  # entPhysicalIndex -> stack unit label (cached)
     selection: Any = None  # [1.3] templates.selection.Selection
+    # [1.10 fix] (sensor id, config) of the device's interface sensors and, once the interfaces
+    # were walked, the ifIndex each one follows (services.if_identity)
+    ifaces: list[tuple[int, dict[str, Any]]] = field(default_factory=list)
+    iface_target: dict[int, int] = field(default_factory=dict)
     # [next] rows read per table column (setting snmp_template_table_max_rows) and the
     # columns that had more (ApplyTemplateResult.truncated_tables)
     table_max_rows: int = MAX_TABLE_ROWS
     truncated: list[str] = field(default_factory=list)
+    # [idea-S5] when set (the read-only `plan_table_rows` only): walked column -> every row
+    # suffix the walk answered, before `skip_zero`, `filters` and `max`
+    walked: dict[str, set[str]] | None = None
+    # [1.10.0] with `walked`: walked column -> row suffix -> the row's plain label (as
+    # `_row_text`, "" when the row has none), for every row the walk answered
+    row_texts: dict[str, dict[str, str]] | None = None
+    # [1.10 fix] with `walked`: walked column -> every row's plain label in either language
+    # (`_labels_any`), None when a row's label cannot tell that the row is gone
+    row_labels_any: dict[str, frozenset[str] | None] | None = None
+    # [1.10 fix] apply only (None in `plan_table_rows`): the template's table sensors follow their
+    # row by label (`_follow_rows`). Every sensor of the device as `_RowSensor` (oids as moved so
+    # far), the template id, the re-points (sensor id -> (from oid, oid, percent_of_oid | None)),
+    # the duplicates to remove (sensor id -> the older sensor kept) and the default interval
+    row_sensors: list[_RowSensor] | None = None
+    template_id: str = ""
+    row_moves: dict[int, tuple[str, str, str | None]] = field(default_factory=dict)
+    row_dups: dict[int, int] = field(default_factory=dict)
+    row_dup_seen: dict[int, _RowSensor] = field(default_factory=dict)  # each as read
+    default_interval: int = 60
+    # sensor ids another row refers to (a dependency, an alert rule scope, ...): never removed
+    row_refs: set[int] = field(default_factory=set)
+    row_reports: list[dict[str, Any]] = field(default_factory=list)  # skipped entries to add
+    # [1.10 fix] sensor id -> its oid as read: its row is gone, paused as the sync pauses it
+    # (`row_pause`); its row is back, the pause of the sync / an apply is undone (`row_back`)
+    row_pause: dict[int, str] = field(default_factory=dict)
+    row_back: dict[int, str] = field(default_factory=dict)
 
 
 def _l10n(name: Any, lang: str) -> str:
@@ -217,6 +312,7 @@ async def _interface_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> lis
         return [_Slot(skip=_skip(label, "snmp_interface", "no_rows", "No interfaces found"))]
     overrides = validate_channel_overrides("snmp_interface", entry.get("channels") or [])
     by_index = {int(it["if_index"]): it for it in items}
+    _follow_ports(ctx, items)
     passing = [it for it in sorted(items, key=lambda x: x["if_index"]) if entry_passes(entry, it)]
     if sel.selected is not None and not isinstance(sel.mode, list):
         if sel.mode == "important" and not sel.legacy():
@@ -365,6 +461,35 @@ def _legacy_name(name: str, entry: dict[str, Any], s: str, labels: dict[str, Any
     return False
 
 
+def _labels_any(
+    entry: dict[str, Any], ctx: _Ctx, labels: dict[str, Any], labels2: dict[str, Any], rows: Any
+) -> frozenset[str] | None:
+    """[1.10 fix] Every row's plain label in either language (`_row_text`; a stored label is
+    compared with these to tell a row that is gone, `template_sync.gone_by_label`). None when a
+    label cannot tell: a label column was cut at the row ceiling, or the entry renames sensors of
+    an earlier version (`rename_from`: their labels came from another column)."""
+    if entry.get("rename_from"):
+        return None
+    for col in (entry.get("label_oid"), entry.get("label2_oid")):
+        if col and (str(col) in ctx.truncated or str(col).strip(".") in ctx.truncated):
+            return None
+    out = {_row_text(entry, lang, labels, labels2, x) for x in rows for lang in ("en", "he")}
+    return frozenset(out - {""})
+
+
+def _row_text(
+    entry: dict[str, Any], lang: str, labels: dict[str, Any], labels2: dict[str, Any], s: str
+) -> str:
+    """The plain label of row `s` (label_format, " (label2)"), "" when the row has no label."""
+    text = as_text(labels.get(s)) if s in labels else ""
+    text2 = as_text(labels2.get(s)) if s in labels2 else ""
+    if text and entry.get("label_format"):  # [1.3.1] e.g. member "1" -> "Unit 1"
+        text = _l10n(entry["label_format"], lang).replace("{label}", text)
+    if text and text2:
+        text = f"{text} ({text2})"
+    return text[:64]
+
+
 async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_Slot]:
     name_tpl = _l10n(entry["name"], ctx.lang)
     label = re.sub(r"\s+", " ", name_tpl.replace("{label}", "").replace("{index}", "")).strip()
@@ -399,6 +524,19 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
         return [_Slot(skip=_skip(label, "snmp_custom", "snmp_error", str(exc)))]
     if not values:
         return [_Slot(skip=_skip(label, "snmp_custom", "no_rows", "The table has no rows"))]
+    if ctx.walked is not None:
+        ctx.walked[walk_oid] = set(values)
+    if ctx.row_texts is not None:
+        ctx.row_texts[walk_oid] = {
+            x: _row_text(entry, ctx.lang, labels, labels2, x) for x in values
+        }
+    labels_any = _labels_any(entry, ctx, labels, labels2, values)
+    if ctx.row_labels_any is not None:
+        ctx.row_labels_any[walk_oid] = labels_any
+    if ctx.row_sensors is not None and walk_oid not in ctx.truncated:
+        _follow_rows(ctx, entry, walk_oid, {
+            x: _row_text(entry, ctx.lang, labels, labels2, x) for x in values
+        }, labels_any)  # fmt: skip
     suffixes = sorted(values, key=_suffix_key)
     if entry.get("skip_zero"):
         suffixes = [x for x in suffixes if _nonzero_number(values[x])]
@@ -417,14 +555,7 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
     slots = []
     base: list[tuple[str, str]] = []
     for s in suffixes[:max_n]:
-        text = as_text(labels.get(s)) if s in labels else ""
-        text2 = as_text(labels2.get(s)) if s in labels2 else ""
-        if text and entry.get("label_format"):  # [1.3.1] e.g. member "1" -> "Unit 1"
-            text = _l10n(entry["label_format"], ctx.lang).replace("{label}", text)
-        row_label = text or s
-        if text and text2:
-            row_label = f"{text} ({text2})"
-        base.append((s, row_label[:64]))
+        base.append((s, (_row_text(entry, ctx.lang, labels, labels2, s) or s)[:64]))
     unique = await _unique_labels(rt, ctx, entry, base)
     for s, plain in base:
         row_label = unique[s]
@@ -450,6 +581,10 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
             if stale and old is not None:
                 ctx.renames.append((old[0], name, row_label))
                 slots.append(_Slot(skip=_skip(name, "snmp_custom", "exists", "Renamed")))
+            elif old is not None and old[0] in ctx.row_back:
+                slots.append(_Slot(skip=_skip(name, "snmp_custom", "exists", BACK)))
+            elif old is not None and old[0] in ctx.row_moves:
+                slots.append(_Slot(skip=_skip(name, "snmp_custom", "exists", FOLLOWED)))
             else:
                 slots.append(_Slot(skip=_skip(name, "snmp_custom", "exists")))
             continue
@@ -470,6 +605,228 @@ async def _table_slots(rt: Runtime, entry: dict[str, Any], ctx: _Ctx) -> list[_S
             )
         )
     return slots
+
+
+FOLLOWED = "Followed its row"
+STUCK = "Its row is at another index now, which another sensor keeps: not moved"
+# [1.10 fix] its row is gone from the device (paused, as the keep-in-sync pauses it) / back
+GONE = "No longer present on the device: paused"
+BACK = "Present on the device again: resumed"
+
+
+def _follow_rows(
+    ctx: _Ctx,
+    entry: dict[str, Any],
+    walk_oid: str,
+    texts: dict[str, str],
+    labels_any: frozenset[str] | None = None,
+) -> None:
+    """[1.10 fix] A re-apply identifies a table row by its label, as the keep-in-sync does
+    (services.template_sync.follow_rows, the one shared rule): a template sensor of this entry
+    whose stored label is the unique label of a row now is that row's sensor; when the device
+    renumbered the row it is re-pointed there (written by the apply, `template_sync.repoint`) and
+    no new sensor is created for the row. A shared label keeps the index behaviour. A sensor whose
+    own unique label no row has now (`labels_any`, the walk read in full) is gone: paused as the
+    sync pauses it (never deleted, its index is not its row any more, so another sensor may follow
+    its row there or a new row get a sensor there); one paused so whose label is back is resumed.
+    Two or more sensors of the entry with the same such label (a duplicate an earlier
+    apply created when the rows had shifted): the older one is kept (its history), the newer ones
+    are removed when nobody changed them (`_untouched`), else reported and kept."""
+    from netmon.services import template_sync as tsync
+
+    assert ctx.row_sensors is not None
+    pct_col = str(entry.get("percent_of_column") or "").strip(".") or None
+    mine = tsync.origin(ctx.template_id)
+
+    def label_of(s: _RowSensor) -> str | None:
+        if s.origin != mine or s.type != "snmp_custom":
+            return None
+        at = tsync.row_of(str(s.config.get("oid") or ""), [walk_oid])
+        lab = tsync._label_of(s, *at) if at is not None else None  # type: ignore[arg-type]
+        return lab[0] if lab is not None and lab[1] == pct_col else None
+
+    ours = [s for s in ctx.row_sensors if label_of(s) is not None]
+    if not ours:
+        return
+    plan = TablePlan([], {}, {walk_oid: frozenset(texts)}, [], [])
+    _merge_names(plan, walk_oid, texts)
+    if labels_any is not None:
+        plan.labels_any = {walk_oid: labels_any}
+    names = plan.names.get(walk_oid) or {}
+    groups: dict[str, list[_RowSensor]] = {}
+    for x in ours:
+        label = label_of(x)
+        if label is not None and names.get(label) is not None:
+            groups.setdefault(label, []).append(x)
+    drop: set[int] = set()
+    for label, group in groups.items():
+        keep = min(group, key=lambda x: x.id)
+        for d in group:
+            if d is keep:
+                continue
+            if d.id not in ctx.row_refs and _untouched(ctx, entry, d, label):
+                drop.add(d.id)
+                ctx.row_dups[d.id] = keep.id
+                ctx.row_dup_seen[d.id] = replace(d, config=dict(d.config))
+            else:
+                msg = f"Duplicate of sensor #{keep.id}, changed by a user: not removed"
+                ctx.row_reports.append(_skip(d.name, "snmp_custom", "exists", msg))
+    before = {x.id: identity(x.type, x.config) for x in ours}
+    if drop:
+        ctx.row_sensors[:] = [x for x in ctx.row_sensors if x.id not in drop]
+        ours = [x for x in ours if x.id not in drop]
+    f = tsync.follow_rows(plan, ctx.row_sensors, ours)
+    for x in ours:
+        if x.id in f.moves:
+            oid, pct = f.moves[x.id]
+            ctx.row_moves[x.id] = (str(x.config.get("oid") or ""), oid, pct)
+            x.config = {**x.config, "oid": oid, **({"percent_of_oid": pct} if pct else {})}
+        elif x.id in f.stuck:
+            ctx.row_reports.append(_skip(x.name, "snmp_custom", "exists", STUCK))
+        if x.id in f.gone:
+            # as the sync: a pause of its own (enabled, not paused by the sync) only; a sensor the
+            # user paused stays as it is, and is reported only when the sync / an apply paused it
+            if x.enabled and not x.missing:
+                ctx.row_pause[x.id] = str(x.config.get("oid") or "")
+            if x.id in ctx.row_pause or x.missing:
+                ctx.row_reports.append(_skip(x.name, "snmp_custom", "exists", GONE))
+        elif x.id in f.named and x.missing and x.id not in f.stuck:
+            ctx.row_back[x.id] = str(x.config.get("oid") or "")
+    # the identities the moves, removals and gone rows changed, from the sensors as they are now
+    touched = {before[i] for i in drop | set(f.moves) | f.gone} | {
+        identity(x.type, x.config) for x in ours if x.id in f.moves
+    }
+    touched.discard(None)
+    ctx.existing -= touched
+    for k in touched:
+        ctx.existing_names.pop(k, None)
+    for x in ctx.row_sensors:
+        k = identity(x.type, x.config)
+        if k in touched and x.id not in f.gone:
+            ctx.existing.add(k)
+            ctx.existing_names[k] = (x.id, x.name)
+
+
+def _changed() -> ApiError:
+    return ApiError(
+        409, "conflict", "The device's sensors changed during the apply: apply the template again"
+    )
+
+
+def _write_rows(ctx: _Ctx, rows: dict[int, Sensor], device_id: int) -> list[dict[str, Any]]:
+    """[1.10 fix] The re-points `_follow_rows` decided (`template_sync.repoint`, as the sync), on
+    the rows locked by the apply's write transaction; a sensor moved or deleted meanwhile -> 409,
+    nothing written."""
+    from netmon.services.template_sync import repoint
+
+    out: list[dict[str, Any]] = []
+    for sensor_id, (from_oid, oid, pct) in sorted(ctx.row_moves.items()):
+        row = rows.get(sensor_id)
+        if row is None or row.device_id != device_id or (row.config or {}).get("oid") != from_oid:
+            raise _changed()
+        repoint(row, oid, pct)
+        out.append({"sensor_id": row.id, "name": row.name, "from_oid": from_oid, "to_oid": oid})
+    return out
+
+
+def _write_gone(
+    ctx: _Ctx, rows: dict[int, Sensor], device_id: int, device_enabled: bool
+) -> tuple[list[int], list[int]]:
+    """[1.10 fix] The pauses and resumes `_follow_rows` decided, written as the keep-in-sync
+    writes them (`template_sync.MISSING_FLAG` / `MISSING_MESSAGE` / `BACK_MESSAGE`), on the rows
+    locked by the apply's write transaction: a sensor moved or deleted meanwhile -> 409, nothing
+    written; one a user paused or resumed meanwhile is left as it is. -> (paused, resumed) ids."""
+    from netmon.services import template_sync as tsync
+
+    now = datetime.now(UTC).isoformat()
+    paused: list[int] = []
+    resumed: list[int] = []
+    for sensor_id, oid in sorted(ctx.row_pause.items()):
+        row = rows.get(sensor_id)
+        if row is None or row.device_id != device_id or (row.config or {}).get("oid") != oid:
+            raise _changed()
+        if not row.enabled or (row.state or {}).get(tsync.MISSING_FLAG):
+            continue
+        tsync.pause_gone(row, now)
+        paused.append(row.id)
+    for sensor_id, oid in sorted(ctx.row_back.items()):
+        row = rows.get(sensor_id)
+        moved = ctx.row_moves.get(sensor_id)
+        want = moved[1] if moved is not None else oid  # `_write_rows` re-pointed it already
+        if row is None or row.device_id != device_id or (row.config or {}).get("oid") != want:
+            raise _changed()
+        if row.enabled or not (row.state or {}).get(tsync.MISSING_FLAG):
+            continue
+        state = dict(row.state or {})
+        state.pop(tsync.MISSING_FLAG, None)
+        row.state = state
+        row.enabled = True
+        row.status = "unknown" if device_enabled else "paused"
+        row.status_message = tsync.BACK_MESSAGE
+        resumed.append(row.id)
+    return paused, resumed
+
+
+def _untouched(ctx: _Ctx, entry: dict[str, Any], s: _RowSensor, label: str) -> bool:
+    """[1.10 fix] The sensor is exactly as this entry creates it for its row (name in either
+    language, config, interval, channels, impact, enabled, no override, never acknowledged):
+    nobody changed it, so a duplicate of it can be removed without losing a user's work."""
+    at = str(s.config.get("oid") or "").strip(".")
+    suffix = at[len(walk_col := str(entry["walk_oid"]).strip(".")) + 1 :]
+    if not at.startswith(walk_col + "."):
+        return False
+    names = {
+        _l10n(entry["name"], lang).replace("{label}", label).replace("{index}", suffix)[:128]
+        for lang in ("en", "he")
+    }
+    if s.name not in names:
+        return False
+    cfg_in = {**(entry.get("config") or {}), "oid": at, "label": label}
+    if entry.get("percent_of_column"):
+        cfg_in["percent_of_oid"] = f"{str(entry['percent_of_column']).strip('.')}.{suffix}"
+    try:
+        cfg = validate_config("snmp_custom", cfg_in)
+    except Exception:  # noqa: BLE001 - a template that no longer validates: keep the sensor
+        return False
+    skip = {"oid", "percent_of_oid"} | (
+        {"multiplier"} if entry.get("entity_sensor_scale") else set()
+    )
+
+    def strip(c: dict[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in c.items() if k not in skip}
+
+    if strip(cfg) != strip(s.config):
+        return False
+    overrides = validate_channel_overrides("snmp_custom", entry.get("channels") or [])
+    interval = int(entry.get("interval_s") or ctx.default_interval)
+    want = SimpleNamespace(interval_s=interval, enabled=True, impact="critical",
+                           severity_down=None, severity_warning=None, noise_debounce="inherit",
+                           noise_flap="inherit", noise_debounce_polls=None,
+                           noise_debounce_min_s=None, ack_at=None,
+                           channels=build_channels("snmp_custom", overrides, cfg))  # fmt: skip
+    return s.edits == _edits(want)
+
+
+async def _referenced(session: Any, ids: list[int]) -> set[int]:
+    """[1.10 fix] Of `ids`, the sensors another table refers to (a group / device dependency, an
+    alert rule's scope, an infra binding, ...; not their own channels, not past events)."""
+    from sqlalchemy import column, table
+
+    from netmon.models.base import Base
+
+    if not ids:
+        return set()
+    out: set[int] = set()
+    for t in Base.metadata.sorted_tables:
+        if t.name in ("sensor_channels", "events"):
+            continue
+        for fk in t.foreign_keys:
+            if fk.column.table.name != "sensors":
+                continue
+            col = column(fk.parent.name)
+            q = select(col).select_from(table(t.name, col)).where(col.in_(ids)).distinct()
+            out |= {int(v) for v in (await session.execute(q)).scalars() if v is not None}
+    return out
 
 
 def _nonzero_number(v: Any) -> bool:
@@ -629,6 +986,184 @@ async def _run_probe(rt: Runtime, ctx: _Ctx, cand: _Candidate) -> None:
 
 
 _device_locks: dict[int, tuple[asyncio.Lock, int]] = {}
+
+
+@dataclass
+class TableRow:
+    """[idea-S5] One row an `snmp_table` entry would monitor now (`plan_table_rows`)."""
+
+    key: tuple[Any, ...]  # identity()
+    type: str
+    name: str
+    config: dict[str, Any]
+    overrides: dict[str, dict[str, float | None]]
+    interval_s: int | None
+    column: str  # the entry's walked column (`walk_oid`): stable when the template is edited
+    # [1.10.0] the row's identity for the sync: ("row", column, percent column | None, plain
+    # label) when the label is unique in the column (a row keeps it when the device renumbers
+    # its rows), else `key` (no label, or the label is shared by several rows)
+    row_key: tuple[Any, ...] = ()
+
+
+@dataclass
+class TablePlan:
+    rows: list[TableRow]  # the rows the entries select now (after skip_zero, filters and max)
+    # walked column -> "ok" (every selected row read), "partial" (rows past the entry's `max`
+    # or the table-row ceiling were not read), "empty" (no row selected), "failed" (walk failed,
+    # timed out, a `when` not met, ...); keyed by column, never by entry position
+    entries: dict[str, str]
+    # walked column -> every row suffix the walk answered, before skip_zero / filters / max; only
+    # for a column read in full (not failed, not empty, not cut at the ceiling). A sensor is
+    # "gone" only when its column is here and its row suffix is not: a row present but zero or
+    # filtered out now is "present, not selected", never gone
+    present: dict[str, frozenset[str]]
+    capped: list[dict[str, Any]]  # entries with more rows than their `max`
+    truncated: list[str]  # columns past snmp_template_table_max_rows
+    # [1.10.0] column read in full (as `present`) -> plain row label -> the row suffix that has it,
+    # None when several rows share it (ambiguous); rows without a label are not here
+    names: dict[str, dict[str, str | None]] = field(default_factory=dict)
+    # [1.10.0] column read in full -> row suffix -> plain label ("" = the row has none)
+    texts: dict[str, dict[str, str]] = field(default_factory=dict)
+    # [1.10 fix] column read in full whose label columns were read in full too -> every row's
+    # plain label in either language: a template sensor whose own unique stored label is none of
+    # them (nor one made unique from them) is gone (`template_sync.follow_rows`); a column of an
+    # entry with `rename_from` is not here (its sensors' labels may come from another column)
+    labels_any: dict[str, frozenset[str]] = field(default_factory=dict)
+
+
+async def plan_table_rows(
+    rt: Runtime,
+    device_id: int,
+    template: dict[str, Any],
+    lang: str = "en",
+    *,
+    budget_s: float = BUDGET_S,
+) -> TablePlan:
+    """[idea-S5] Read-only: the rows the template's `snmp_table` entries would monitor on the
+    device now, every row (whether a sensor exists or not), with the same names, configs and
+    identity keys as `apply_template`, and every row each walked column answered. SNMP gets /
+    walks only; nothing is written and no sensor is renamed (no existing sensors are given, so no
+    rename and no legacy-label walk). Used by the keep-in-sync of a device template
+    (netmon.services.template_sync)."""
+    loop = asyncio.get_running_loop()
+    async with rt.sessionmaker() as session:
+        device = await session.get(Device, device_id)
+        if device is None:
+            raise ApiError(404, "not_found", "Device not found")
+        creds = await effective_credentials(session, device)
+        host = device.host
+    ctx = _Ctx(host, creds, lang if lang in ("en", "he") else "en", set(), loop.time() + budget_s)
+    ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
+    ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
+    ctx.walked = {}
+    ctx.row_texts = {}
+    ctx.row_labels_any = {}
+    no_labels_any: set[str] = set()  # a column of an entry whose labels cannot tell (`_labels_any`)
+    out = TablePlan([], {}, {}, [], [])
+    texts_of: dict[int, dict[str, str]] = {}  # id(TableRow) -> its entry's row texts
+    for entry in template["entries"]:
+        if entry["kind"] != "snmp_table":
+            continue
+        column = str(entry["walk_oid"]).strip(".")
+        if _remaining(ctx) <= 0:
+            out.entries[column] = "failed"
+            continue
+        state = "ok"
+        partial = False
+        rows: list[TableRow] = []
+        ctx.walked.pop(column, None)  # a column of two entries: this entry's own walk
+        ctx.row_texts.pop(column, None)
+        ctx.row_labels_any.pop(column, None)
+        for slot in await _table_slots(rt, entry, ctx):
+            if slot.skip is not None:
+                reason = slot.skip["reason"]
+                if reason == "max_reached":
+                    out.capped.append(slot.skip)
+                    partial = True
+                elif reason == "no_rows":
+                    state = "empty"
+                else:  # snmp_error, probe_failed, a `when` not met, ...: not evaluated
+                    state = "failed"
+                continue
+            cand = slot.candidate
+            if cand is None or (key := identity(cand.type, cand.config)) is None:
+                continue
+            rows.append(TableRow(key, cand.type, cand.name, cand.config, cand.overrides,
+                                 cand.interval_s, column))  # fmt: skip
+        entry_texts = ctx.row_texts.get(column) or {}
+        for r in rows:
+            texts_of[id(r)] = entry_texts
+        cut = column in ctx.truncated
+        if state == "ok" and (partial or cut):
+            state = "partial"
+        state = state if rows or state == "failed" else "empty"
+        # two entries on one column: the worse state wins (failed > empty > partial > ok)
+        rank = {"ok": 0, "partial": 1, "empty": 2, "failed": 3}
+        if rank[state] >= rank[out.entries.get(column, "ok")]:
+            out.entries[column] = state
+        walked = ctx.walked.get(column)
+        if state != "failed" and walked and not cut:
+            out.present[column] = frozenset(walked) | out.present.get(column, frozenset())
+            _merge_names(out, column, entry_texts)
+            any_now = ctx.row_labels_any.get(column)
+            if any_now is None:
+                no_labels_any.add(column)
+            else:
+                out.labels_any[column] = any_now | out.labels_any.get(column, frozenset())
+        elif entry.get("label_oid"):
+            no_labels_any.add(column)  # [1.10 fix] another entry on it was not read in full
+        if state in ("ok", "partial"):
+            out.rows.extend(rows)
+    for column, st in out.entries.items():
+        if st == "failed":  # any failed entry on a column: nothing on it may be called gone
+            out.present.pop(column, None)
+            out.names.pop(column, None)
+            out.texts.pop(column, None)
+    for column in set(out.labels_any) - set(out.present) | no_labels_any:
+        out.labels_any.pop(column, None)
+    for r in out.rows:
+        r.row_key = _row_key(out, r, texts_of.get(id(r)) or {})
+    out.truncated = list(ctx.truncated)
+    return out
+
+
+ROW_KEY = "row"
+
+
+def _merge_names(out: TablePlan, column: str, texts: dict[str, str]) -> None:
+    """[1.10.0] Add one entry's row labels to the column's name map (two entries on one column:
+    a label two rows have, in either entry, is ambiguous)."""
+    names = out.names.setdefault(column, {})
+    at = out.texts.setdefault(column, {})
+    for suffix, text in texts.items():
+        if text and not at.get(suffix):
+            at[suffix] = text
+        elif suffix not in at:
+            at[suffix] = ""
+        if not text:
+            continue
+        if text in names and names[text] != suffix:
+            names[text] = None
+        else:
+            names.setdefault(text, suffix)
+
+
+def _row_key(out: TablePlan, r: TableRow, texts: dict[str, str]) -> tuple[Any, ...]:
+    """[1.10.0] `TableRow.row_key`: the row's unique label in its column, else its index key."""
+    oid = str(r.config.get("oid") or "").strip(".")
+    if not oid.startswith(r.column + "."):
+        return r.key
+    suffix = oid[len(r.column) + 1 :]
+    text = texts.get(suffix) or ""
+    if not text or (out.names.get(r.column) or {}).get(text) != suffix:
+        return r.key
+    pct = str(r.config.get("percent_of_oid") or "").strip(".")
+    pct_col: str | None = None
+    if pct:
+        if not pct.endswith("." + suffix):
+            return r.key
+        pct_col = pct[: -len(suffix) - 1]
+    return (ROW_KEY, r.column, pct_col, text)
 
 
 async def apply_template(
@@ -797,13 +1332,24 @@ async def _apply_template(
         default_interval = int(await settings_svc.get(session, "default_interval_s"))
         host, device_enabled = device.host, device.enabled
         device_name = device.name
+        # [1.10 fix] the table sensors follow their row by label (`_follow_rows`)
+        row_sensors = [_RowSensor.of(s) for s in sensors]
+        mine = f"template:{template['id']}"
+        row_refs = await _referenced(
+            session, [s.id for s in sensors if s.origin == mine and s.type == "snmp_custom"]
+        )
     ctx = _Ctx(
         host, creds, lang if lang in ("en", "he") else "en", existing, loop.time() + budget_s
     )
     ctx.table_max_rows = await ceilings.value(rt, "snmp_template_table_max_rows")
     ctx.probe_sem = asyncio.Semaphore(PROBES_PER_DEVICE)
     ctx.existing_names = existing_names
+    ctx.ifaces = [(s.id, dict(s.config or {})) for s in sensors if s.type == "snmp_interface"]
     ctx.selection = selection
+    ctx.row_sensors = row_sensors
+    ctx.template_id = str(template["id"])
+    ctx.default_interval = default_interval
+    ctx.row_refs = row_refs
     iface_entries = 0
     iface_failed = False
 
@@ -862,7 +1408,7 @@ async def _apply_template(
         # device's interface sensors), before the inserts and the sensor locks below.
         from netmon.services.sensors import lock_device_roots
 
-        maybe_deleted = list(replace_ids or [])
+        maybe_deleted = list(replace_ids or []) + sorted(ctx.row_dups)
         if remove_unselected:
             maybe_deleted += [
                 int(x)
@@ -908,6 +1454,7 @@ async def _apply_template(
             next_sort += 1
             session.add(s)
             new_sensors.append(s)
+        skipped.extend(ctx.row_reports)
         renamed: list[int] = []
         for sensor_id, new_name, new_label in ctx.renames:
             row = await session.get(Sensor, sensor_id)
@@ -943,6 +1490,8 @@ async def _apply_template(
                     if r.id in new_ids:
                         continue
                     key = identity(r.type, r.config)
+                    if key is not None and r.id in ctx.iface_target:  # [1.10 fix] by name
+                        key = (key[0], ctx.iface_target[r.id])
                     if key is None or key[1] in sel_set:
                         continue
                     if key[1] in marked:
@@ -955,12 +1504,16 @@ async def _apply_template(
         # result writer (poller.processor.persist) locks the sensor row first and then updates
         # its channels: without these locks the two transactions can deadlock.
         locked: dict[int, Sensor] = {}
-        if remove_ids or replace_ids:
+        # [1.10 fix] with the duplicates to remove and the sensors to re-point (`_follow_rows`)
+        dup_ids = sorted(ctx.row_dups)
+        to_lock = set(remove_ids) | set(replace_ids or []) | set(dup_ids) | set(ctx.row_moves)
+        to_lock |= set(ctx.row_pause) | set(ctx.row_back)
+        if to_lock:
             for row in (
                 (
                     await session.execute(
                         select(Sensor)
-                        .where(Sensor.id.in_(sorted(set(remove_ids) | set(replace_ids or []))))
+                        .where(Sensor.id.in_(sorted(to_lock)))
                         .order_by(Sensor.id)
                         .with_for_update(of=Sensor)
                         .execution_options(populate_existing=True)
@@ -976,6 +1529,20 @@ async def _apply_template(
                 continue  # deleted meanwhile
             removed.append({"sensor_id": row.id, "name": row.name})
             await session.delete(row)
+        # [1.10 fix] the newer duplicates of a table row nobody changed (`_follow_rows`); checked
+        # again under the lock: changed or referred to meanwhile -> 409, nothing written
+        if dup_ids:
+            refs = await _referenced(session, dup_ids)
+            for sensor_id in dup_ids:
+                row = locked.get(sensor_id)
+                if row is None or row.device_id != device_id or sensor_id in remove_ids:
+                    continue
+                if sensor_id in refs or _RowSensor.of(row) != ctx.row_dup_seen[sensor_id]:
+                    raise _changed()
+                removed.append({"sensor_id": row.id, "name": row.name})
+                await session.delete(row)
+        repointed = _write_rows(ctx, locked, device_id)
+        gone_paused, gone_back = _write_gone(ctx, locked, device_id, device_enabled)
         # [template-switch] the sensors this template replaces that the user ticked (validated
         # in apply_template), deleted as DELETE /api/sensors/{id} does (audit row per sensor)
         replaced: list[dict[str, Any]] = []
@@ -1015,6 +1582,23 @@ async def _apply_template(
                         if removed
                         else {}
                     ),
+                    # [1.10 fix] as the sync audits them
+                    **({"paused": [None, gone_paused]} if gone_paused else {}),
+                    **({"resumed": [None, gone_back]} if gone_back else {}),
+                    **(
+                        {
+                            "repointed": [
+                                None,
+                                [
+                                    f"{m['name']} (#{m['sensor_id']}): {m['from_oid']} -> "
+                                    f"{m['to_oid']}"
+                                    for m in repointed
+                                ],
+                            ]
+                        }
+                        if repointed
+                        else {}
+                    ),
                     **(
                         {
                             "replaced": [
@@ -1035,6 +1619,12 @@ async def _apply_template(
             await rt.scheduler.upsert(s.id)
         for sensor_id in renamed:
             await rt.scheduler.upsert(sensor_id)
+        for m in repointed:
+            await rt.scheduler.upsert(m["sensor_id"])
+        for sensor_id in gone_back:
+            await rt.scheduler.upsert(sensor_id)
+        for sensor_id in gone_paused:
+            rt.scheduler.remove(sensor_id)
         for r in removed + replaced:
             rt.scheduler.remove(r["sensor_id"])
     if removed or replaced:

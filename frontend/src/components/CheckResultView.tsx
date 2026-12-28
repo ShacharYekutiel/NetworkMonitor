@@ -4,6 +4,7 @@ import { formatNumber, formatValue } from '../lib/format';
 import { StatusBadge, StatusDot } from './Status';
 import { Ltr, Value } from './ui';
 import { useLocalizeMessage } from '../hooks/localize';
+import { NetCause } from './NetCause';
 
 export function CheckResultView({ result }: { result: CheckResult }) {
   const { t } = useTranslation();
@@ -22,6 +23,8 @@ export function CheckResultView({ result }: { result: CheckResult }) {
           {localize(result.message)}
         </div>
       )}
+      {/* [1.10.0] owner item 3: a connection failure's plain cause + what to check */}
+      {!result.ok && <NetCause cause={result.cause} hints={result.hints} />}
       {result.channels.length > 0 && (
         <ul className="grid grid-cols-1 gap-1 sm:grid-cols-2">
           {result.channels.map((c) => (

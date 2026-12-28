@@ -4,6 +4,7 @@ import i18n from '../i18n';
 import { AccountPage } from './AccountPage';
 import { ThemeProvider } from '../hooks/theme';
 import { authRoutes, mockFetch, Wrap } from '../test/v13';
+import { expectEveryFieldHasHelp, HelpOn } from '../test/help';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -129,5 +130,30 @@ describe('[premium] signed-in browsers on the account page', () => {
     await waitFor(() => expect(screen.getByTestId('account-sessions')).toBeTruthy());
     expect(screen.queryByTestId('session-list')).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('[help] account page: every preference has its (i) help', () => {
+  it('look, language, report button, my operations, profile and password', async () => {
+    mockFetch((method, url) =>
+      method === 'GET' && url.startsWith('/api/auth/sessions')
+        ? { status: 200, body: { items: [] } }
+        : common(method, url),
+    );
+    const { container } = render(
+      <Wrap auth>
+        <ThemeProvider>
+          <HelpOn>
+            <AccountPage />
+          </HelpOn>
+        </ThemeProvider>
+      </Wrap>,
+    );
+    await screen.findByTestId('account-operations');
+    await screen.findByRole('button', { name: 'Help: Current password' });
+    // switches 3, email, 3 passwords, revoke tokens (the segmented choices are tablists)
+    expect(expectEveryFieldHasHelp(container)).toEqual({ fields: 8, covered: 8 });
+    for (const name of ['Theme', 'Language', 'Completion messages', 'Exports'])
+      expect(screen.getByRole('button', { name: `Help: ${name}` })).toBeTruthy();
   });
 });

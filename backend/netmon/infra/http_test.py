@@ -90,6 +90,10 @@ async def http_api_test(
     except OSError as exc:
         code = "connect_refused" if isinstance(exc, ConnectionRefusedError) else "connect_failed"
         raise _fail("connect", f"{type(exc).__name__}: {exc}", steps, fp, code) from None
+    except httpx.HTTPError as exc:  # [1.10.0] a name that does not resolve (was a 500)
+        raise _fail(
+            "connect", f"{type(exc).__name__}: {exc}", steps, fp, "connect_failed"
+        ) from None
     steps.append(_step("connect", True, f"{host}:{port}", _ms(t0), "connect_ok"))
     # tls
     t0 = time.monotonic()

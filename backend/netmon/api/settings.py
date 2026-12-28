@@ -7,8 +7,10 @@ from netmon.alerts.email import SmtpError, send_email
 from netmon.api.common import merge_secret
 from netmon.api.deps import DB, RT, Admin, Audit, feature_on
 from netmon.api.errors import ApiError
+from netmon.aws.flowlogs import settings as flowlog_settings
 from netmon.db.timescale import reapply_retention
 from netmon.flows import settings as flow_settings
+from netmon.poller import guard as poll_guard
 from netmon.schemas import SettingsPut, SmtpTestIn, infra_settings
 from netmon.services import audit
 from netmon.services import security as security_svc
@@ -36,6 +38,15 @@ async def public_settings(rt: RT, session: DB) -> dict:
     from netmon.api.sso import sso_public
 
     out["sso"] = await sso_public(rt, session)  # [3]
+    # [1.10.0 search, on-prem] present only while the on-prem flow search is ON (with it OFF the
+    # answer is exactly as before)
+    if feature_on(rt, "flows") and await settings_svc.get(session, "flows_device_search_enabled"):
+        out["flows_device_search"] = True
+    # [1.10.0 search, exposure] likewise present only while the Internet exposure view is ON
+    if feature_on(rt, "aws_flow_logs") and await settings_svc.get(
+        session, "flows_exposure_enabled"
+    ):
+        out["flows_exposure"] = True
     return out
 
 
@@ -58,6 +69,7 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _put_3_plain(body, fields, current, session)
     await _put_3c(body, fields, current, rt, session)  # [3] SSO toggles, reports, chat ack
     await flow_settings.put(body, fields, session)  # [3] flows
+    await flowlog_settings.put(body, fields, session)  # [1.10.0] part 2: VPC Flow Logs
     await infra_settings.put_limits(body, fields, session)  # [dash-D1] limit keys (D1-B9)
     for key in (
         *settings_svc.NOISE_KEYS,  # [if-noise]
@@ -68,6 +80,9 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
         *settings_svc.REALTIME_KEYS,  # [ws-burst]
         *settings_svc.OPERATIONS_KEYS,  # [ops]
         *settings_svc.CEILING_KEYS,  # [next] read by each run: no apply step
+        *settings_svc.UPDATE_CHECK_KEYS,  # [1.10.0] owner item 8 (applied below)
+        *settings_svc.POLL_KEYS,  # [1.10.0] ש7: applied below (poller.guard.configure)
+        *settings_svc.LIMIT_110_KEYS,  # [1.10.0] former constants (applied below)
     ):
         if key in fields and getattr(body, key) is not None:
             await settings_svc.put(session, key, getattr(body, key))
@@ -125,11 +140,16 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await _apply_2b3_ingest(rt, current, values)
     await _apply_3(rt, current, values)
     await flow_settings.after_put(rt, current, values)  # [3] flows
+    await flowlog_settings.after_put(rt, current, values)  # [1.10.0] part 2
     await infra_settings.after_put(rt, current, values)  # [infra-F0] template re-validation
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     rt.hub.configure(values)  # [ws-burst] open sockets follow at once
+    poll_guard.configure(values)  # [1.10.0] ש7: the next check / API read follows at once
+    settings_svc.apply_limits_110(values)  # [1.10.0] cert days, AWS timeouts: at once
     if rt.operations is not None:  # [ops] flush / frame intervals, export limits at once
         rt.operations.configure(values)
+    if getattr(rt, "update_check", None) is not None:  # [1.10.0] owner item 8: start / stop
+        rt.update_check.configure(values)
     await _apply_noise(rt, current, values)  # [if-noise]
     if rt.alerts is not None and current.get("alert_grouping_enabled") != values.get(
         "alert_grouping_enabled"
@@ -423,5 +443,11 @@ async def smtp_test(body: SmtpTestIn, _: Admin, session: DB) -> dict:
             templates.html_body(payload, lang),
         )
     except SmtpError as exc:
-        raise ApiError(502, "smtp_error", str(exc)) from exc
+        err = ApiError(502, "smtp_error", str(exc))
+        # [1.10.0] owner item 3: the plain cause + hints of a connection failure
+        from netmon.util import netcause
+
+        smtp = cfg["smtp"] or {}
+        err.extra.update(netcause.error_extra(exc, host=smtp.get("host"), port=smtp.get("port")))
+        raise err from exc
     return {"ok": True, "message": "sent"}

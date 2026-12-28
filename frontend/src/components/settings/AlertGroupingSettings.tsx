@@ -10,6 +10,8 @@ import { useSettingsForm } from '../features/common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 
 import { Button, Card, Checkbox, ErrorBox, Field, Input, Notice, SegmentedControl } from '../ui';
+import { LabelWithHelp, useHelpFieldId } from '../HelpTip';
+import { rangeProps } from '../../lib/settingsRanges';
 
 type Form = {
   enabled: boolean;
@@ -57,6 +59,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
   const e = groupingSettingsErrors(f);
   const invalid = e.min || e.window || e.age;
   const set = (patch: Partial<Form>) => setF((x) => ({ ...x, ...patch }));
+  const modeId = useHelpFieldId();
   return (
     <Card title={t('groupingSettings.title')} anchor={cardAnchor('alertGrouping')}>
       <form
@@ -86,12 +89,14 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
               label={t('groupingSettings.switch')}
               checked={f.enabled}
               onChange={(v) => set({ enabled: v })}
+              help="help.settings.alert_grouping_enabled"
             />
           </span>
           <p className="ms-6 text-xs text-ink-muted">{t('groupingSettings.switchHint')}</p>
           <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
             <Field
               label={t('groupingSettings.minSensors')}
+              help="help.settings.alert_grouping_min_sensors"
               hint={
                 <Err
                   on={e.min}
@@ -102,8 +107,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
             >
               <Input
                 type="number"
-                min={2}
-                max={50}
+                {...rangeProps('alert_grouping_min_sensors')}
                 value={f.min}
                 onChange={(x) => set({ min: x.target.value })}
                 dir="ltr"
@@ -114,6 +118,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
             </Field>
             <Field
               label={t('groupingSettings.window')}
+              help="help.settings.alert_grouping_window_s"
               hint={
                 <Err
                   on={e.window}
@@ -128,8 +133,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
             >
               <Input
                 type="number"
-                min={0}
-                max={300}
+                {...rangeProps('alert_grouping_window_s')}
                 value={f.window}
                 onChange={(x) => set({ window: x.target.value })}
                 dir="ltr"
@@ -140,6 +144,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
             </Field>
             <Field
               label={t('groupingSettings.joinMaxAge')}
+              help="help.settings.alert_grouping_join_max_age_h"
               hint={
                 <Err
                   on={e.age}
@@ -150,8 +155,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
             >
               <Input
                 type="number"
-                min={0}
-                max={720}
+                {...rangeProps('alert_grouping_join_max_age_h')}
                 value={f.age}
                 onChange={(x) => set({ age: x.target.value })}
                 dir="ltr"
@@ -162,10 +166,17 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
             </Field>
           </div>
           <div className="space-y-1.5 pt-1" data-testid="alert-grouping-mode">
-            <span className="block text-[13px] font-medium text-ink-muted">
-              {t('groupingSettings.mode')}
-            </span>
+            <LabelWithHelp
+              helpKey="help.settings.alert_grouping_mode"
+              fieldId={modeId}
+              className="flex items-center gap-1"
+            >
+              <span className="block text-[13px] font-medium text-ink-muted">
+                {t('groupingSettings.mode')}
+              </span>
+            </LabelWithHelp>
             <SegmentedControl
+              id={modeId}
               size="sm"
               label={t('groupingSettings.mode')}
               value={f.mode}
@@ -186,6 +197,7 @@ export function AlertGroupingCard({ settings }: { settings: Settings }) {
               label={t('groupingSettings.holdEvents')}
               checked={f.holdEvents}
               onChange={(v) => set({ holdEvents: v })}
+              help="help.settings.alert_hold_events_enabled"
             />
           </span>
           <p className="ms-6 text-xs text-ink-muted">{t('groupingSettings.holdEventsHint')}</p>

@@ -27,6 +27,7 @@ import {
   segClass,
   Select,
 } from './ui';
+import { HelpTip, useHelpFieldId } from './HelpTip';
 
 export type PickerNode = { type: 'group'; id: number } | { type: 'device'; id: number };
 
@@ -52,13 +53,17 @@ export function ModeRadios<T extends string>({
   options,
   onChange,
   testId,
+  help,
 }: {
   label: string;
   value: T;
   options: { value: T; label: string }[];
   onChange: (v: T) => void;
   testId?: string;
+  /** [help] the (i) after the radio group (shown only while the help is on) */
+  help?: string;
 }) {
+  const helpId = useHelpFieldId();
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
@@ -71,9 +76,10 @@ export function ModeRadios<T extends string>({
     refs.current[j]?.focus();
     onChange(options[j].value);
   };
-  return (
+  const group = (
     <div
       role="radiogroup"
+      id={help ? helpId : undefined}
       aria-label={label}
       className={SEG_WRAP_TRACK}
       data-testid={testId}
@@ -100,6 +106,13 @@ export function ModeRadios<T extends string>({
         </button>
       ))}
     </div>
+  );
+  if (!help || !helpId) return group;
+  return (
+    <>
+      {group}
+      <HelpTip helpKey={help} fieldId={helpId} label={label} />
+    </>
   );
 }
 
@@ -183,6 +196,7 @@ export function CredentialModePicker({
           onChange={pick}
           options={CREDENTIAL_MODES.map((m) => ({ value: m, label: t(`credMode.${m}`) }))}
           testId={`cred-mode-${kind}`}
+          help="help.credentials.mode"
         />
         {origin && (
           <span className="min-w-0 text-xs text-ink-muted" data-testid={`cred-origin-${kind}`}>
@@ -201,6 +215,7 @@ export function CredentialModePicker({
         <div className="space-y-2">
           <Field
             label={t('credMode.profileLabel')}
+            help="help.credentials.profile"
             required
             hint={
               value.profileId === null ? (
@@ -297,6 +312,7 @@ export function CredentialModePicker({
                 { value: 'new', label: t('credMode.enterNew') },
               ]}
               testId={`cred-restore-${kind}`}
+              help="help.credentials.restore"
             />
           )}
           {fromProfileWithSaved && value.restore ? (

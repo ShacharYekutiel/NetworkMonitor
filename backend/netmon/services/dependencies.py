@@ -400,6 +400,12 @@ class Cascade:
                 await _cascade(self.rt, changed, self)
             except Exception:  # noqa: BLE001
                 log.exception("Dependency cascade failed")
+            # changes submitted while this cascade was loading the inventory (the parents index
+            # still unknown) were queued for everyone; now that it is known, drop the devices
+            # nobody depends on, exactly as `submit` would have — else they cost a second
+            # inventory load for nothing (backlog 1.9.1 § 4: test_m4 saw 2 loads on a slow runner)
+            if self._parents is not None:
+                self._pending = {d: s for d, s in self._pending.items() if d in self._parents}
 
 
 async def on_status_change(rt: Runtime, events: list[Event]) -> None:

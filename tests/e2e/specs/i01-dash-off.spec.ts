@@ -15,6 +15,7 @@ import {
   INFRA_FEATURES,
   INFRA_I18N,
   bodyDump,
+  withoutHelpTips,
   useBaseSpa,
   createUser,
   deleteDashboard,
@@ -39,6 +40,8 @@ import {
   type AccountState,
   type Fixture,
   withOpsMenu,
+  withAwsSettingsTab,
+  withAwsFlowLogsFeatureRow,
   withOpsSettingsTab,
   as190,
   asNav190,
@@ -221,7 +224,9 @@ test('shared socket while OFF: no page asks for filtering; value frames reach ev
 // the same backend and data, renders every page the infra line touched exactly as this build does while the
 // toggles are OFF — the only allowed additions are the "Infrastructure and dashboards" card of Settings ›
 // Features (the switches that turn the features on) and the always-on [ops] items of OPS_ADDITIONS (lib/dash.ts;
-// architecture § 18) and the intended 1.9.0 fixes of FIXES_1_9_0, added to / applied on the 1.8.0 side by name. A device with `infra_kind` set keeps today's page.
+// architecture § 18), the AWS line's AWS_ADDITIONS (the AWS tab; the OFF "AWS VPC Flow Logs" switch row of
+// Settings › Features) and the intended 1.9.0 fixes of FIXES_1_9_0, added to / applied on the 1.8.0 side by name;
+// this build's (i) help buttons (HELP_ADDITIONS help-tips) are removed from its own side. A device with `infra_kind` set keeps today's page.
 test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and the kiosk screen form are identical', async ({ browser }) => {
   test.setTimeout(600_000);
   const nocWas = (await publicFeatures(admin)).noc;
@@ -241,17 +246,29 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
       const now = await signedIn(browser, ADMIN, width);
       await now.reload();
       for (const route of routes) {
-        // OPS_ADDITIONS settings-tab:operations — every /settings page of 1.9.0 has the Operations tab
-        const want = (d: string[]) => (route.startsWith('/settings') ? withOpsSettingsTab(d, lang) : d);
+        // OPS_ADDITIONS settings-tab:operations — every /settings page of 1.9.0 has the Operations tab;
+        // AWS_ADDITIONS settings-tab:aws — and of 1.10.0 the AWS tab;
+        // AWS_ADDITIONS features-row:aws_flow_logs — Settings › Features gains exactly the OFF flow-log switch row
+        let lagRow: string[] = [];
+        const want = (d: string[]) => {
+          const x = route.startsWith('/settings') ? withAwsSettingsTab(withOpsSettingsTab(d, lang), lang) : d;
+          return route === '/settings?tab=features' ? withAwsFlowLogsFeatureRow(x, lagRow, lang) : x;
+        };
         let a: string[] = [];
         let b: string[] = [];
         for (let attempt = 0; attempt < 3; attempt++) {
           await Promise.all([today.goto(route), now.goto(route)]);
           await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
+          if (route === '/settings?tab=features') {
+            // the allowance is that one row, OFF, right after "lag" (its predecessor in the Network group)
+            await expect(now.locator('li[data-feature="aws_flow_logs"]')).toHaveCount(1);
+            expect(await now.locator('li[data-feature="aws_flow_logs"]').evaluate((li) => li.previousElementSibling?.getAttribute('data-feature'))).toBe('lag');
+            lagRow = (await bodyDump(today, [], 'li[data-feature="lag"]')).map(relTime).map(as190).map(asNav190); // as `a`
+          }
           // relative times ("13 seconds ago" / "לפני 13 שניות") move on between the two reads: compare them as a placeholder
           a = (await bodyDump(today)).map(relTime).map(as190).map(route === '/' ? (l: string) => l : asNav190); // FIXES_1_9_0: on the 1.8.0 side only ('/' has no breadcrumb; its heading is unchanged)
-          b = (await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime);
+          b = withoutHelpTips(await bodyDump(now, ['[data-testid=infra-features]'])).map(relTime); // HELP_ADDITIONS help-tips
           if (JSON.stringify(want(a)) === JSON.stringify(b)) break;
         }
         expect(b, `${lang} ${width}px ${route}: as 1.8.0`).toEqual(want(a));
@@ -275,7 +292,7 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
       await expect
         .poll(async () => {
           fa = await bodyDump(today, [], '[role=dialog]');
-          fb = await bodyDump(now, [], '[role=dialog]');
+          fb = withoutHelpTips(await bodyDump(now, [], '[role=dialog]')); // HELP_ADDITIONS help-tips
           return JSON.stringify(fa) === JSON.stringify(fb);
         }, { timeout: 10_000 })
         .toBe(true)
@@ -287,6 +304,50 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
   } finally {
     await admin.patch(`/api/devices/${dev}`, { infra_kind: null }).catch(() => undefined);
     if (!nocWas) await setFeatures(admin, { noc: false });
+  }
+});
+
+// [1.10.0] part 2 (architecture § 15.2.15): the Flows page and its ☰ entry follow `flows` OR `aws_flow_logs`. With
+// both OFF they are 1.8.0's — the page is the feature-off notice (no source switch, no cloud view) and the menu
+// has no /flows link — so the flow-log feature adds nothing there while OFF (its only OFF trace is the Features
+// switch row, AWS_ADDITIONS features-row:aws_flow_logs).
+test('flows and aws_flow_logs OFF: /flows and the ☰ menu are 1.8.0\'s (en 1280 px, he 390 px)', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const f0 = await publicFeatures(admin);
+  try {
+    if (f0.flows || f0.aws_flow_logs) await setFeatures(admin, { flows: false, aws_flow_logs: false });
+    for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
+      const today = await signedIn(browser, ADMIN, width);
+      if (!adminState) adminState = await saveAccount(today);
+      await useBaseSpa(today);
+      await setLook(today, lang, 'light');
+      const now = await signedIn(browser, ADMIN, width);
+      await now.reload();
+      let a: string[] = [];
+      let b: string[] = [];
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await Promise.all([today.goto('/flows'), now.goto('/flows')]);
+        await Promise.all([today.waitForLoadState('networkidle'), now.waitForLoadState('networkidle')]);
+        await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
+        a = (await bodyDump(today)).map(relTime).map(as190).map(asNav190); // FIXES_1_9_0 on the 1.8.0 side only
+        b = withoutHelpTips(await bodyDump(now)).map(relTime); // HELP_ADDITIONS help-tips
+        if (JSON.stringify(a) === JSON.stringify(b)) break;
+      }
+      expect(b, `${lang} ${width}px /flows: as 1.8.0`).toEqual(a);
+      await expect(now.getByTestId('flows-scope')).toHaveCount(0);
+      await expect(now.getByTestId('flows-cloud')).toHaveCount(0);
+      const navA = (await readMenu(await menuNav(today))).map(([h, l]) => [h, asNav190(l)] as [string, string]); // FIXES_1_9_0 menu-overview-label
+      const navB = await readMenu(await menuNav(now));
+      expect(navB.some(([h]) => h === '/flows'), 'no Flows link').toBe(false);
+      // OPS_ADDITIONS menu:/operations
+      expect(navB, `${lang}: menu as 1.8.0 + ops`).toEqual(withOpsMenu(navA, tr('nav.myOperations', {}, lang)));
+      await closeMenu(today);
+      await closeMenu(now);
+      await today.context().close();
+      await now.context().close();
+    }
+  } finally {
+    if (f0.flows || f0.aws_flow_logs) await setFeatures(admin, { flows: !!f0.flows, aws_flow_logs: !!f0.aws_flow_logs });
   }
 });
 
@@ -348,7 +409,8 @@ test('F0 pieces are invisible while OFF: server page, Templates, sensor types, F
   const dev = fx!.deviceIds[0];
   // [infra-S6] + infra_mgmt_cmdlets: a switch in the same section (nested under Applications), not an area, so not in
   // dash.ts INFRA_FEATURES (whose users turn areas ON)
-  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets'];
+  // [1.10] + aws_inventory: its switch is in the same section (not a template area either)
+  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets', 'aws_inventory'];
   const registered = Object.keys(await publicFeatures(admin)).filter((n) => sectionFeatures.includes(n));
   const types = (await admin.get('/api/sensor-types')).items as any[];
   expect(types.filter((t) => 'binding_only' in t || 'source' in t), 'no binding-only type listed while OFF').toEqual([]);

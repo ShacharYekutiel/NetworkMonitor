@@ -96,16 +96,28 @@ async def get_timeline(ctx: ToolCtx, a: TimelineArgs) -> ToolOutput:
                 "ref": _timeline_ref(it.get("ref")),
             }
         )
-    return ToolOutput(
-        {
-            "device_ref": f"device/{a.device_id}",
-            "since": iso(start),
-            "until": iso(end),
-            "items": items,
-        },
-        len(items),
-        truncated=bool(res.get("next_cursor")),
-    )
+    data: dict[str, Any] = {
+        "device_ref": f"device/{a.device_id}",
+        "since": iso(start),
+        "until": iso(end),
+        "items": items,
+    }
+    # [1.10.0] "what changed on <server> since yesterday": an infrastructure device's templates
+    # (changed in the range?) and collection state come with the first answer (they used to
+    # need a follow-up get_infra_status). Only while an infra area is ON and the device has any.
+    from netmon.assistant import tools_infra
+
+    if tools_infra._gate_infra(ctx.gate) is None:  # noqa: SLF001
+        infra = await tools_infra.infra_summary(ctx, a.device_id, start)
+        if infra["bindings"] or infra["collection"] or infra["windows"]:
+            data["infra"] = {
+                **infra,
+                "note": "Templates (changed_since: changed in this range) and collection state "
+                "now; get_infra_status gives the same for another range. State the collection "
+                "status in the answer (collection_status.line: collecting / stale since / "
+                "failing with its reason / not collected), not only the sensor states.",
+            }
+    return ToolOutput(data, len(items), truncated=bool(res.get("next_cursor")))
 
 
 # --------------------------------------------------------------------------- search_syslog
@@ -295,11 +307,12 @@ register(
     ToolDef(
         "get_timeline",
         "Timeline of one device (status changes, notifications, acknowledgements, maintenance, "
-        "traps, syslog, port and config changes) in a range up to 7 days, newest first.",
+        "traps, syslog, port and config changes) in a range up to 7 days, newest first. For an "
+        "infrastructure server also its templates and collection status (say it in the answer).",
         TimelineArgs,
         get_timeline,
         gate=feature_gate("timeline"),
-        untrusted=("summary",),
+        untrusted=("summary", "error", "os"),
         source_key="timeline",
     )
 )

@@ -57,12 +57,23 @@ export function authRoutes(method: string, url: string) {
   return undefined;
 }
 
-export function Wrap({ children, auth }: { children: ReactNode; auth?: boolean }) {
+export function Wrap({
+  children,
+  auth,
+  initialEntries,
+}: {
+  children: ReactNode;
+  auth?: boolean;
+  /** [1.10.0 search] the starting URL(s) of the memory router */
+  initialEntries?: string[];
+}) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return (
     <QueryClientProvider client={qc}>
       <ToastProvider>
-        <MemoryRouter>{auth ? <AuthProvider>{children}</AuthProvider> : children}</MemoryRouter>
+        <MemoryRouter initialEntries={initialEntries}>
+          {auth ? <AuthProvider>{children}</AuthProvider> : children}
+        </MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>
   );

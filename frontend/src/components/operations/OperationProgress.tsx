@@ -12,13 +12,20 @@ import {
   useOperation,
   useOwnScreen,
 } from '../../hooks/operations';
-import { formatDuration, formatNumber, formatValue } from '../../lib/format';
+import {
+  formatDateTime,
+  formatDuration,
+  formatNumber,
+  formatRelative,
+  formatValue,
+} from '../../lib/format';
 import { useInfraT } from '../../i18n/infra';
 import { moveWarningsOf, moveWarningsTotal, moveWarningText } from '../../lib/moveWarnings';
 import {
   confirmsCancel,
   counterParts,
   elapsedSeconds,
+  fileShownState,
   operationErrorMessage,
   operationTitle,
   progressPct,
@@ -255,6 +262,42 @@ export function OperationFailuresLink({
   );
 }
 
+/**
+ * An export file's availability (backlog-1.9.1 § 6): "Available until <date time> · in 23 hours"
+ * while it is ready; "File expired" / "File removed" (no download) once it is not.
+ */
+export function OperationFileNote({ op, className }: { op: Operation; className?: string }) {
+  const { t } = useTranslation();
+  if (!op.file) return null;
+  const shown = fileShownState(op.file);
+  if (shown === 'expired' || shown === 'removed')
+    return (
+      <span
+        className={cx('text-[13px] text-ink-muted', className)}
+        data-testid="op-file-state"
+        data-file-state={shown}
+        title={t(shown === 'expired' ? 'operations.fileExpiredHint' : 'operations.fileRemovedHint')}
+      >
+        {t(shown === 'expired' ? 'operations.fileExpired' : 'operations.fileRemoved')}
+      </span>
+    );
+  if (shown !== 'ready' || !op.file.expires_at) return null;
+  const until = op.file.expires_at;
+  return (
+    <span
+      className={cx('text-[13px] text-ink-muted', className)}
+      data-testid="op-file-until"
+      data-file-state="ready"
+    >
+      {t('operations.fileAvailableUntilLabel')}{' '}
+      <time dateTime={until} dir="ltr" className="num">
+        {formatDateTime(until)}
+      </time>
+      <span className="text-ink-subtle"> · {formatRelative(until)}</span>
+    </span>
+  );
+}
+
 /** Open result / "Result no longer kept" / Download / "File expired" (finished operations). */
 export function OperationResultActions({
   op,
@@ -269,7 +312,8 @@ export function OperationResultActions({
   const out: ReactNode[] = [];
   const route = resultRoute(op);
   if (op.file) {
-    if (op.file.state === 'ready')
+    const shown = fileShownState(op.file);
+    if (shown === 'ready')
       out.push(
         <a
           key="dl"
@@ -289,12 +333,7 @@ export function OperationResultActions({
           )}
         </a>,
       );
-    else if (op.file.state === 'expired' || op.file.state === 'removed')
-      out.push(
-        <span key="exp" className="text-[13px] text-ink-muted">
-          {t(op.file.state === 'expired' ? 'operations.fileExpired' : 'operations.fileRemoved')}
-        </span>,
-      );
+    if (shown !== 'building') out.push(<OperationFileNote key="file" op={op} />);
   }
   if (route && !isActiveState(op.state))
     out.push(

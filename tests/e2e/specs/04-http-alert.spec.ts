@@ -22,6 +22,7 @@ import {
   waitForSensor,
   webhookRecords,
   goHome,
+  lbl,
 } from '../lib/helpers';
 
 // Scenario (d): HTTP sensor on the toggle server; webhook channel + alert rule; failure -> sensor
@@ -57,7 +58,7 @@ test('create an HTTP sensor against the toggle server', async ({ page }) => {
   await loginViaApi(page, undefined, `/devices/${deviceId}`);
   await page.getByRole('button', { name: 'Add sensor' }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('Type').selectOption('http');
+  await dlg.getByLabel(lbl('Type')).selectOption('http');
   await dlg.getByLabel(/^Name/).fill(sensorName);
   await dlg.getByLabel(/^Interval/).fill(String(MIN_INTERVAL));
   await dlg.getByRole('textbox', { name: /^URL/ }).fill(`http://{host}:${targetPort}/`);
@@ -82,7 +83,7 @@ test('create a webhook channel and send a test notification', async ({ page }) =
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(channelName);
-  await dlg.getByLabel('Type').selectOption('webhook');
+  await dlg.getByLabel(lbl('Type')).selectOption('webhook');
   await dlg.getByLabel(/^URL/).fill(`${WEBHOOK_URL}/hook`);
   await dlg.getByLabel(/^Headers/).fill('X-Netmon-Test: e2e');
   // [default-rule] no rule exists yet, so the dialog offers a default rule (spec 90); this spec makes its own

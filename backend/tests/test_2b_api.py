@@ -42,6 +42,10 @@ async def test_maintenance_crud_and_validation(
     d_sub = await make_device(admin, name="deep", host="10.0.0.5", group_id=sub["id"])
     d_root = await make_device(admin, name="top", host="10.0.0.6")
     now = rt.clock.now()
+    # two weekdays that are not today in Jerusalem, so the weekly window is never active while
+    # the test runs (on Wed/Sun 02:00-03:30 it was, and the list order then changed)
+    today = now.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Jerusalem")).isoweekday()
+    wd_a, wd_b = sorted(d for d in (3, 7, 4) if d != today)[:2]
     good_once = {
         "name": "Firmware night",
         "scope": "group",
@@ -133,14 +137,18 @@ async def test_maintenance_crud_and_validation(
             "scope": "device",
             "device_id": d_root["id"],
             "kind": "weekly",
-            "weekdays": [7, 3],
+            "weekdays": [wd_b, wd_a],
             "start_time": "02:00",
             "duration_min": 90,
         },
     )
     assert r.status_code == 201, r.text
     wk = r.json()
-    assert wk["weekdays"] == [3, 7] and wk["start_time"] == "02:00" and wk["device_name"] == "top"
+    assert (
+        wk["weekdays"] == [wd_a, wd_b]
+        and wk["start_time"] == "02:00"
+        and wk["device_name"] == "top"
+    )
     occ = (
         await viewer.get(f"/api/maintenance-windows/{wk['id']}/occurrences", params={"days": 14})
     ).json()["items"]
@@ -148,7 +156,7 @@ async def test_maintenance_crud_and_validation(
     for o in occ:
         start = datetime.fromisoformat(o["start"].replace("Z", "+00:00"))
         local = start.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Jerusalem"))
-        assert (local.hour, local.minute) == (2, 0) and local.isoweekday() in (3, 7)
+        assert (local.hour, local.minute) == (2, 0) and local.isoweekday() in (wd_a, wd_b)
         end = datetime.fromisoformat(o["end"].replace("Z", "+00:00"))
         assert end - start == timedelta(minutes=90)
     r = await viewer.get(f"/api/maintenance-windows/{wk['id']}/occurrences", params={"days": 91})

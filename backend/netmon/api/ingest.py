@@ -774,5 +774,6 @@ async def clear_sensor(sensor_id: int, _: Admin, rt: RT, session: DB, ctx: Audit
             s,
             d.name,
             d.group_id,
+            device_enabled=bool(d.enabled),  # [1.10.0] ש7
             in_maintenance=bool(rt.maintenance and rt.maintenance.in_maintenance(d.id)),
         )

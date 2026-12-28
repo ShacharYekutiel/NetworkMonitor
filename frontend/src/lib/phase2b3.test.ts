@@ -122,9 +122,14 @@ describe('[2b-3] features', () => {
     expect(featuresOfTab('siem')).toEqual(['siem_forwarding']);
     expect(featuresOfTab('audit')).toEqual(['audit']);
     expect(featuresOfTab('ingest')).toEqual(['traps', 'syslog', 'event_alerts', 'flapping']);
-    expect(featuresOfTab('features')).toEqual(['lag', 'timeline', 'alert_severity']);
+    expect(featuresOfTab('features')).toEqual([
+      'lag',
+      'timeline',
+      'alert_severity',
+      'aws_flow_logs',
+    ]);
     // owner decision: Teams and API tokens are always available, not toggles
-    expect(FEATURE_NAMES).toHaveLength(29); // 9 of 2b-3 + 8 of phase 3 + 11 of 3b + alert_severity
+    expect(FEATURE_NAMES).toHaveLength(30); // 9 of 2b-3 + 8 of phase 3 + 11 of 3b + alert_severity + aws_flow_logs
     expect(FEATURE_NAMES as string[]).not.toContain('teams');
     expect(FEATURE_NAMES as string[]).not.toContain('api_tokens');
     expect(featuresOfTab('general')).toEqual([]);

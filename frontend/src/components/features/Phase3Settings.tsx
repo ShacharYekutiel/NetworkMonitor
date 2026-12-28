@@ -16,7 +16,9 @@ import { useSettingsForm } from './common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 
 import { FeatureTab } from './FeatureToggle';
+import { FlowLogLimits } from '../aws/FlowLogLimits';
 import { cardAnchor } from '../../lib/settingsIndex';
+import { SETTING_RANGES } from '../../lib/settingsRanges';
 
 type NumKey = {
   [K in keyof Settings3]: Settings3[K] extends number ? K : never;
@@ -53,10 +55,16 @@ function SettingsForm<X = null>({
   extraValid,
   extraInput,
   anchor,
+  helpKeys,
+  helpBools,
 }: {
   settings: Settings;
   title: string;
   anchor: string;
+  /** [help] every field gets the (i) help `help.settings.<key>` (and the time field its own) */
+  helpKeys?: boolean;
+  /** [1.10.0 search, on-prem] these switches get their (i) help `help.settings.<key>` */
+  helpBools?: BoolKey[];
   nums: NumField[];
   bools?: BoolKey[];
   time?: 'config_backup_time';
@@ -105,6 +113,7 @@ function SettingsForm<X = null>({
           {time && (
             <Field
               label={t(`${prefix}.${time}`)}
+              help={helpKeys ? `help.settings.${time}` : undefined}
               hint={
                 timeBad ? (
                   <span className="text-status-down">{t('settings3.timeErr')}</span>
@@ -127,6 +136,7 @@ function SettingsForm<X = null>({
               <Field
                 key={f.key}
                 label={t(`${prefix}.${f.key}`)}
+                help={helpKeys ? `help.settings.${f.key}` : undefined}
                 hint={
                   <span className={err ? 'text-status-down' : undefined}>
                     {f.zeroOk
@@ -158,6 +168,7 @@ function SettingsForm<X = null>({
                   label={t(`${prefix}.${k}`)}
                   checked={!!form.b[k]}
                   onChange={(v) => setForm((x) => ({ ...x, b: { ...x.b, [k]: v } }))}
+                  help={helpKeys || helpBools?.includes(k) ? `help.settings.${k}` : undefined}
                 />
                 {/* [1.8.0] an optional explanation under the switch (`<key>Hint`) */}
                 {i18n.exists(`${prefix}.${k}Hint`) && (
@@ -197,16 +208,19 @@ export function BackupSettingsTab({ settings }: { settings: Settings }) {
         anchor="backup"
         prefix="settings3"
         time="config_backup_time"
-        nums={[
-          { key: 'config_backup_window_min', min: 0, max: 720 },
-          { key: 'config_backup_concurrency', min: 1, max: 16 },
-          { key: 'config_backup_timeout_s', min: 30, max: 600 },
-          { key: 'config_backup_max_versions', min: 2, max: 1000 },
-          { key: 'config_backup_min_versions', min: 1, max: 100 },
-          { key: 'config_backup_retention_days', min: 7, max: 3650 },
-          { key: 'config_backup_fail_threshold', min: 1, max: 10 },
-          { key: 'config_change_clear_min', min: 5, max: 10080 },
-        ]}
+        helpKeys
+        nums={(
+          [
+            'config_backup_window_min',
+            'config_backup_concurrency',
+            'config_backup_timeout_s',
+            'config_backup_max_versions',
+            'config_backup_min_versions',
+            'config_backup_retention_days',
+            'config_backup_fail_threshold',
+            'config_change_clear_min',
+          ] as const
+        ).map((key) => ({ key, min: SETTING_RANGES[key].min, max: SETTING_RANGES[key].max }))}
         bools={['config_backup_run_report', 'config_backup_mask_secrets', 'config_change_alert']}
       />
     </FeatureTab>
@@ -255,6 +269,8 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           { key: 'flow_minute_retention_hours', min: 24, max: 336 },
           { key: 'flow_rollup_retention_days', min: 7, max: 400 },
         ]}
+        bools={['flows_device_search_enabled']}
+        helpBools={['flows_device_search_enabled']}
         extraFrom={(s) => overridesText(s.flow_app_overrides)}
         extraValid={(ov) => !parseOverrides(ov).error}
         extraInput={(ov) => ({ flow_app_overrides: parseOverrides(ov).list })}
@@ -280,6 +296,16 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           </Field>
         )}
       />
+      {/* [1.10.0 search, on-prem] the search limits (shared with the AWS view's card), shown
+          while the on-prem search is ON so an on-prem-only install can reach them */}
+      {(settings as unknown as Partial<Settings3>).flows_device_search_enabled === true && (
+        <Card
+          title={t('settings3.flowSearchLimitsTitle')}
+          anchor={cardAnchor('flow-search-limits')}
+        >
+          <FlowLogLimits settings={settings} groups={['search']} aws={false} />
+        </Card>
+      )}
     </FeatureTab>
   );
 }

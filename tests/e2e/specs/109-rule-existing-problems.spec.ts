@@ -10,6 +10,7 @@ import {
   waitForSensor,
   webhookRecords,
   WEBHOOK_URL,
+  lbl,
 } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
 import { mkdirSync } from 'node:fs';
@@ -55,7 +56,7 @@ async function openRuleForm(page: Page, name: string) {
   await page.getByRole('button', { name: T('rules.add') }).first().click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(new RegExp(`^${T('common.name')}`)).fill(name);
-  for (const n of chNames) await dlg.getByLabel(`${n} (${T('channels.webhook')})`).check();
+  for (const n of chNames) await dlg.getByLabel(lbl(`${n} (${T('channels.webhook')})`)).check();
   // the preview (debounced) appears once the rule has a problem status and a channel
   await expect(dlg.getByTestId('existing-problems')).toBeVisible();
   return dlg;
@@ -161,7 +162,7 @@ test('custom scope (one chosen down sensor, one channel): the block shows 1 sens
   await pickRuleSensor(dlg, devices[1].name, 'closed-0');
   // nothing is asked before a channel is chosen (the rule could not send anything)
   await expect(dlg.getByTestId('existing-problems')).toHaveCount(0);
-  await dlg.getByLabel(`${chNames[0]} (${T('channels.webhook')})`).check();
+  await dlg.getByLabel(lbl(`${chNames[0]} (${T('channels.webhook')})`)).check();
   const block = dlg.getByTestId('existing-problems');
   await expect(block).toBeVisible();
   await expect(dlg.getByTestId('existing-headline')).toHaveText(

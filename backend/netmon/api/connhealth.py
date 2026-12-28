@@ -1,0 +1,24 @@
+"""[idea-S4] Connection health (api.md "[idea-S4] Connection health"): `GET /api/connection-health`
+(viewer). No toggle of its own: on while any infra area or `aws_inventory` is ON (as Find across
+the system); all OFF -> `409 feature_disabled` like the other gated routes. Read only: what is
+stored about every connection to the outside; nothing is tested or changed here."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter
+
+from netmon.api.deps import DB, RT, Viewer
+from netmon.infra.bindings.service import AREA_FEATURES, infra_on
+from netmon.services import connhealth
+from netmon.services.features import feature_error
+
+router = APIRouter()
+
+
+@router.get("/api/connection-health")
+async def connection_health(_: Viewer, rt: RT, session: DB) -> dict[str, Any]:
+    if not (infra_on(rt) or rt.features.enabled("aws_inventory")):
+        raise feature_error(*AREA_FEATURES, "aws_inventory")
+    return await connhealth.overview(rt, session)

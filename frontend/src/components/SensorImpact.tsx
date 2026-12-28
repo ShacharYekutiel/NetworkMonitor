@@ -46,7 +46,11 @@ export function ImpactField({
 }) {
   const { t } = useTranslation();
   return (
-    <FieldGroup label={t('impact.label')} hint={t(`impact.hint.${value}`)}>
+    <FieldGroup
+      label={t('impact.label')}
+      hint={t(`impact.hint.${value}`)}
+      help="help.sensor.impact"
+    >
       <div className="flex flex-wrap gap-x-4 gap-y-1.5" data-testid="impact-field">
         {SENSOR_IMPACTS.map((v) => (
           <label key={v} className="inline-flex cursor-pointer items-center gap-1.5 text-sm">

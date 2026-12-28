@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { Api, apiAs, loginViaApi, menuNav, closeMenu } from '../lib/helpers';
+import { Api, apiAs, loginViaApi, menuNav, closeMenu, lbl } from '../lib/helpers';
 import { horizontalOverflow } from '../lib/lab';
 import { T, box, ensurePortLab, openPorts, setLang, shot2b2, tile, type PortLab } from '../lib/lab2b2';
 
@@ -127,8 +127,8 @@ test('Hebrew device form: Port inventory / Collect ARP selects with the effectiv
   await page.reload();
   await page.getByRole('button', { name: T('common.edit', {}, 'he') }).first().click();
   const dlg = page.getByRole('dialog');
-  await expect(dlg.getByLabel(T('device.portInventory', {}, 'he'))).toBeVisible();
-  await expect(dlg.getByLabel(T('device.arpCollect', {}, 'he'))).toBeVisible();
+  await expect(dlg.getByLabel(lbl(T('device.portInventory', {}, 'he')))).toBeVisible();
+  await expect(dlg.getByLabel(lbl(T('device.arpCollect', {}, 'he')))).toBeVisible();
   await expect(dlg).toContainText(T('inventoryMode.auto', {}, 'he'));
   await shot2b2(page, 'device-form-inventory-he');
   await page.keyboard.press('Escape');

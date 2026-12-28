@@ -55,6 +55,10 @@ unchanged unless a ceiling is reached.
 | `snmp_topology_max_rows` (5000) | `MAX_ROWS` | `topology/collect.py:27` | LLDP local/remote/management-address, CDP cache, ifName, ifDescr walks silently cut at 5000 rows: links of a big chassis / many-neighbour device were missing | WARNING + `system` event per device and table |
 | `snmp_port_table_max_rows` (5000) | `TABLE_CAP` | `ports/collect.py:60` (ifTable/ifXTable/dot1d/dot1q/PoE/LAG/ifStack columns) | ports past row 5000 of a column were silently missing from the port inventory (big chassis / many VLAN interfaces) | WARNING + `system` event per device and column |
 | `config_export_direct_max_devices` (2000; [1.9.0] folded: was `config_export_max_devices` on this line, see below) *(2nd pass)* | `EXPORT_MAX_DEVICES` | `api/configbackup.py`, `export_zip` | `GET /api/config-backups/export.zip` silently left out every device after the 2000th by name: an "export all" backup was incomplete with no sign (not even in api.md) | header `X-Netmon-Truncated: true`, `NETMON-EXPORT-INCOMPLETE.txt` in the archive ("contains N of M devices"), `devices_total` in the `config.export` audit entry, WARNING + `system` event |
+| `assistant_infra_cloud_max` (100) *([1.10.0] [idea-S6])* | `CLOUD_MAX` | `assistant/tools_infra.py`, `list_cloud_resources` | the model's `limit` was refused above 100 | a larger `limit` is cut to the setting; the answer is marked truncated |
+| `assistant_infra_changes_max` (200) *([1.10.0] [idea-S6])* | `CHANGES_MAX` | `assistant/tools_infra.py`, `list_cloud_changes` | the model's `limit` was refused above 200 | as above |
+| `assistant_infra_changes_days` (31) *([1.10.0] [idea-S6])* | `CHANGES_DAYS` | `assistant/tools_infra.py`, `list_cloud_changes` | a range over 31 days was refused (`range_too_large`) | the same error, at the setting |
+| `assistant_infra_objects_max` (100) *([1.10.0] [idea-S6])* | `OBJECTS_MAX` | `assistant/tools_infra.py`, `list_infra_objects` | the model's `limit` was refused above 100 | a larger `limit` is cut; the answer is marked truncated |
 
 Tests: `backend/tests/test_next_ceilings.py`.
 
@@ -65,6 +69,39 @@ devices; only the first 2000 were included. Raise the setting config_export_dire
 measured in-memory safe size: data-model.md § [ops] settings). The release keeps that one key for the direct ZIP and
 drops this line's `config_export_max_devices` (it had no other use): no settings entry, schema field or range; a row
 of it stored by an earlier build is ignored.
+
+## [1.10.0] converted
+
+The owner's rule applied to the 1.10.0 code: each constant below is now a setting whose default is the old value
+(no behaviour change), `422` outside its range, and a cut list says so. Reasons: data-model.md § [1.10.0] Former
+constants made settings, § [search] Settings keys, § [update-check] Settings keys, § Poll robustness settings.
+Tests: `backend/tests/test_110_ceilings.py`.
+
+| Setting (default, range) | Was | Location | Visible when reached |
+|---|---|---|---|
+| `aws_cert_expiring_days` (30, 1–365) | `EXPIRING_DAYS` | `aws/certs.py` (`expiring(cert, now, days)` stays pure), `aws/testconn.py`, `assistant/service.py`, `services/connhealth.py` | (a threshold, not a cut) |
+| `assistant_flow_rows_max` (25, 1–1000) | `ROWS_MAX` (Pydantic `le=25`) | `assistant/tools_flowsearch.py` | a larger `limit` is cut to it: `truncated`, `data.limit`; lists `*_total` |
+| `assistant_flow_windows_max` (25, 1–1000) | `WINDOWS_MAX` | same | `*_windows_total`, `truncated` |
+| `assistant_flow_filter_errors_max` (10, 1–100) | `[:10]` | same | `errors_total`, `truncated` |
+| `assistant_flow_candidates_max` (10, 1–100) | `[:10]` | same | `candidates_total`, `truncated` |
+| `assistant_flow_resolved_items_max` (20, 1–1000) | `[:20]`, `RESOLVED_IDS_MAX` | same | `values_total`, `labels_total`, `ids_total`, `truncated` |
+| — (the `filter` argument's bound) | `FILTER_ARG_MAX = 10 000` | same | now the code maximum of `aws_flowlogs_filter_max_chars` (1 000 000); the parser applies the setting |
+| `aws_flowlogs_filter_errors_max` (20, 1–1000) | `FilterInvalid.errors[:20]` | `aws/flowlogs/filterlang.py`, `search.filter_invalid` | `details_total` in the `filter_invalid` error |
+| `aws_flowlogs_filter_candidates_max` (10, 1–1000) | `MAX_CANDIDATES` | `aws/flowlogs/filterresolve.py`, `flows/search.py` | `FilterError.candidates_total` |
+| `aws_flowlogs_lookup_max` (100, 1–10 000) | `Query(le=100)` | `api/flows.py` (cloud and device suggest) | `422` naming the key |
+| `poll_write_failure_event_every_s` (3600, 60–86 400) | `WRITE_FAILURE_EVENT_EVERY_S` | `poller/guard.py` | (an event rate, not a cut; every give-up is counted) |
+| `update_check_notes_max_chars` (4000, 500–100 000) | `NOTES_MAX` | `services/update_check.py` | `notes_truncated` |
+| `update_check_timeout_s` (20, 5–300), `update_check_connect_timeout_s` (10, 1–120) | `TIMEOUT_S`, `CONNECT_TIMEOUT_S` | same | (timeouts) |
+| `aws_http_connect_timeout_s` (10, 1–120), `aws_http_timeout_s` (90, 5–900), `aws_stream_first_event_timeout_s` (60, 5–900), `aws_stream_idle_timeout_s` (30, 5–900), `aws_metadata_timeout_s` (2, 1–30) | `CONNECT_TIMEOUT_S`, `NONSTREAM_TIMEOUT_S`, `FIRST_EVENT_TIMEOUT_S`, `IDLE_TIMEOUT_S`, `METADATA_TIMEOUT_S` | `aws/transport.py`, `aws/flowlogs/client.py`, `assistant/bedrock.py` | (timeouts) |
+
+Two silent cuts fixed in the same batch (not settings): the `filter` of the `flow_records.export`,
+`flow_conversations.export` and `flow_exposure.export` audit details is stored whole (it was cut at 1000 characters;
+the filter is already bounded by `aws_flowlogs_filter_max_chars`), and the flow-log source form shows "+N more"
+after its 50 chips (display only; every item was and is saved).
+
+Left as they are on purpose: `GUARD_MARGIN_S`, the per-string `cap(…, 100)` of untrusted text in the prompt, the
+`bucket_s` and time-string bounds of the flow tools, `update_check` `NAME_MAX` / `URL_MAX` / `MAX_RESPONSE_BYTES`,
+`aws/connections.py` `HOST_CHECK_TIMEOUT_S`, `infra/harness/capture.py` `SP_EXPIRING_DAYS`.
 
 ### UI note for the frontend developer
 

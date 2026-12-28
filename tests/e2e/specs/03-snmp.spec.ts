@@ -10,6 +10,7 @@ import {
   shot,
   uid,
   waitForSensor,
+  lbl,
 } from '../lib/helpers';
 
 // Scenario (c): SNMP device pointing at the simulator; enumerate interfaces via the picker; add
@@ -27,7 +28,7 @@ test.beforeAll(async () => {
 async function openAddSensor(page: Page) {
   await page.getByRole('button', { name: 'Add sensor' }).click();
   const dlg = page.getByRole('dialog');
-  await expect(dlg.getByLabel('Type')).toBeVisible();
+  await expect(dlg.getByLabel(lbl('Type'))).toBeVisible();
   return dlg;
 }
 
@@ -40,11 +41,11 @@ test('add an SNMP v2c device with device-level credentials', async ({ page }) =>
   await dlg.getByLabel(/^Host/).fill('127.0.0.1');
   // [profiles] 1.6.0: the credential mode is a segmented Inherit / Profile / Manual choice (was a checkbox)
   await dlg.getByTestId('cred-mode-snmp').getByText('Manual', { exact: true }).click();
-  await expect(dlg.getByLabel('Version')).toHaveValue('v2c');
+  await expect(dlg.getByLabel(lbl('Version'))).toHaveValue('v2c');
   await dlg.getByLabel('Port', { exact: true }).fill(String(SNMP_PORT));
-  await dlg.getByLabel('Timeout (s)').fill('1');
-  await dlg.getByLabel('Retries').fill('1');
-  await dlg.getByLabel('Community').fill('public');
+  await dlg.getByLabel(lbl('Timeout (s)')).fill('1');
+  await dlg.getByLabel(lbl('Retries')).fill('1');
+  await dlg.getByLabel(lbl('Community')).fill('public');
   // No ping for this device; snmp_system as an auto sensor.
   await dlg.getByRole('checkbox', { name: 'Ping' }).uncheck();
   await dlg.getByRole('checkbox', { name: 'SNMP System' }).check();
@@ -63,7 +64,7 @@ test('add SNMP CPU and memory sensors (with a test run first)', async ({ page })
   await loginViaApi(page, undefined, `/devices/${deviceId}`);
 
   let dlg = await openAddSensor(page);
-  await dlg.getByLabel('Type').selectOption('snmp_cpu');
+  await dlg.getByLabel(lbl('Type')).selectOption('snmp_cpu');
   await expect(dlg.getByText(/This sensor uses SNMP\. Credentials: set on the device/)).toBeVisible();
   await expect(dlg.getByLabel(/^Name/)).toHaveValue('SNMP CPU');
   await dlg.getByLabel(/^Interval/).fill(String(MIN_INTERVAL));
@@ -75,7 +76,7 @@ test('add SNMP CPU and memory sensors (with a test run first)', async ({ page })
   await expect(page.getByText('Sensor "SNMP CPU" created')).toBeVisible();
 
   dlg = await openAddSensor(page);
-  await dlg.getByLabel('Type').selectOption('snmp_memory');
+  await dlg.getByLabel(lbl('Type')).selectOption('snmp_memory');
   await expect(dlg.getByLabel(/^Name/)).toHaveValue('SNMP Memory');
   await dlg.getByLabel(/^Interval/).fill(String(MIN_INTERVAL));
   await dlg.getByRole('button', { name: 'Create sensor' }).click();
@@ -89,7 +90,7 @@ test('add SNMP CPU and memory sensors (with a test run first)', async ({ page })
 test('enumerate interfaces in the picker and add eth0 + eth1', async ({ page }) => {
   await loginViaApi(page, undefined, `/devices/${deviceId}`);
   const dlg = await openAddSensor(page);
-  await dlg.getByLabel('Type').selectOption('snmp_interface');
+  await dlg.getByLabel(lbl('Type')).selectOption('snmp_interface');
 
   const table = dlg.getByRole('table');
   await expect(table.getByRole('row')).toHaveCount(4); // header + lo, eth0, eth1
@@ -125,7 +126,7 @@ test('enumerate interfaces in the picker and add eth0 + eth1', async ({ page }) 
 
   // Re-opening the picker marks them as already monitored.
   const dlg2 = await openAddSensor(page);
-  await dlg2.getByLabel('Type').selectOption('snmp_interface');
+  await dlg2.getByLabel(lbl('Type')).selectOption('snmp_interface');
   await expect(dlg2.getByRole('row').filter({ hasText: 'eth0' })).toContainText('already monitored');
   await expect(dlg2.getByRole('checkbox', { name: 'eth0' })).toBeDisabled();
   await dlg2.getByRole('button', { name: 'Cancel' }).click();

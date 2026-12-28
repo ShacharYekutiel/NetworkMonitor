@@ -282,6 +282,7 @@ async def port_detail(
                 s,
                 d.name,
                 d.group_id,
+                device_enabled=bool(d.enabled),  # [1.10.0] ש7
                 reveal_secrets=user.role == "admin",
                 in_maintenance=bool(rt.maintenance and rt.maintenance.in_maintenance(d.id)),
             )

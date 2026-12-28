@@ -410,20 +410,40 @@ def connected_out(
     }
 
 
+async def stored_names(session: Any, device_id: int) -> dict[int, tuple[str, str]]:
+    """[1.10 fix] ifIndex -> (name, ifDescr) of the device's stored port inventory."""
+    return {
+        int(r.if_index): (r.name or "", r.descr or "")
+        for r in await session.execute(
+            text("SELECT if_index, name, descr FROM switch_ports WHERE device_id = :d"),
+            {"d": device_id},
+        )
+    }
+
+
 async def interface_sensors(session: Any, device_id: int) -> dict[int, tuple[int, str]]:
+    """ifIndex -> (id, status) of the interface sensor that follows the port. [1.10 fix] By the
+    sensor's stored name against the stored port inventory (services.if_identity): right after a
+    port inventory run that saw the device renumber, before the sensor's next poll re-points it."""
+    from netmon.services.if_identity import target_index
+
+    rows = (
+        await session.execute(
+            text(
+                "SELECT id, status, config FROM sensors WHERE device_id = :d "
+                "AND type = 'snmp_interface' ORDER BY id"
+            ),
+            {"d": device_id},
+        )
+    ).all()
+    if not rows:
+        return {}
+    names = await stored_names(session, device_id)
     out: dict[int, tuple[int, str]] = {}
-    for r in await session.execute(
-        text(
-            "SELECT id, status, config FROM sensors WHERE device_id = :d "
-            "AND type = 'snmp_interface' ORDER BY id"
-        ),
-        {"d": device_id},
-    ):
-        try:
-            idx = int((r.config or {}).get("if_index"))
-        except (TypeError, ValueError):
-            continue
-        out.setdefault(idx, (r.id, r.status))
+    for r in rows:
+        idx = target_index(r.config, names)
+        if idx is not None:
+            out.setdefault(idx, (r.id, r.status))
     return out
 
 

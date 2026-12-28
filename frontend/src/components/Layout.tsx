@@ -17,6 +17,7 @@ import { FAB_CLEARANCE, ReportButton } from './shell/ReportButton';
 import { focusMenuButton, ShellContext } from './shell/shellContext';
 import { TopBar } from './shell/TopBar';
 import { TreeMenuProvider } from './treemenu/TreeContextMenu';
+import { UpdateBanner } from './shell/UpdateBanner';
 import { cx } from './ui';
 
 export { Mark } from './shell/TopBar';
@@ -171,6 +172,10 @@ export function Layout() {
             {/* [infra-F0] F0-F3 banner slot: monitoring load (admins, while an infra area is ON) */}
             <div className="px-4 print:hidden sm:px-6">
               <LoadBanner />
+            </div>
+            {/* [1.10.0] owner item 8: "Version X is available" (admins, while the check is ON) */}
+            <div className="px-4 print:hidden sm:px-6">
+              <UpdateBanner />
             </div>
             <div
               ref={pageRef}

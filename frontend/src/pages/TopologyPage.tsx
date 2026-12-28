@@ -356,6 +356,7 @@ function PortInput({
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
       <Field
         label={t('topology.interface')}
+        help="help.topology.interface"
         hint={ifs.error ? t('topology.noInterfaces') : undefined}
       >
         <Select
@@ -375,7 +376,7 @@ function PortInput({
           ))}
         </Select>
       </Field>
-      <Field label={label}>
+      <Field label={label} help="help.topology.port">
         <Input
           value={port}
           onChange={(e) => onChange(ifIndex, e.target.value)}
@@ -461,7 +462,7 @@ function AddLinkModal({
           <legend className="px-1 text-xs font-semibold text-ink-muted">
             {t('topology.endA')}
           </legend>
-          <Field label={t('topology.device')} required>
+          <Field label={t('topology.device')} required help="help.topology.device">
             <DevicePicker
               label={t('topology.device')}
               value={a}
@@ -486,7 +487,7 @@ function AddLinkModal({
           <legend className="px-1 text-xs font-semibold text-ink-muted">
             {t('topology.endB')}
           </legend>
-          <FieldGroup label={t('topology.endBKind')}>
+          <FieldGroup label={t('topology.endBKind')} help="help.topology.endBKind">
             <div className="flex gap-5">
               {(['device', 'neighbor'] as const).map((k) => (
                 <label key={k} className="inline-flex items-center gap-2 text-sm">
@@ -508,7 +509,7 @@ function AddLinkModal({
           </FieldGroup>
           {bKind === 'device' ? (
             <>
-              <Field label={t('topology.device')} required>
+              <Field label={t('topology.device')} required help="help.topology.device">
                 <DevicePicker
                   label={t('topology.device')}
                   value={b}
@@ -532,7 +533,7 @@ function AddLinkModal({
             </>
           ) : (
             <>
-              <Field label={t('topology.neighbor')} required>
+              <Field label={t('topology.neighbor')} required help="help.topology.neighbor">
                 <Select
                   value={b === null ? '' : String(b)}
                   onChange={(e) => setB(e.target.value ? Number(e.target.value) : null)}
@@ -545,7 +546,7 @@ function AddLinkModal({
                   ))}
                 </Select>
               </Field>
-              <Field label={t('topology.port')}>
+              <Field label={t('topology.port')} help="help.topology.port">
                 <Input
                   value={bPort}
                   onChange={(e) => setBPort(e.target.value)}
@@ -620,7 +621,12 @@ export function SuggestModal({ open, onClose }: { open: boolean; onClose: () => 
       }
     >
       <p className="mb-3 text-sm text-ink-muted">{t('topology.suggestHint')}</p>
-      <Field label={t('topology.root')} hint={t('topology.rootHint')} className="mb-3">
+      <Field
+        label={t('topology.root')}
+        hint={t('topology.rootHint')}
+        className="mb-3"
+        help="help.topology.root"
+      >
         <DevicePicker label={t('topology.root')} value={root} onChange={setRoot} allowNone />
       </Field>
       {q.data?.root_device_id != null && (
@@ -919,7 +925,7 @@ export function TopologyPage() {
       />
       <div>
         <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
-          <Field label={t('topology.group')} className="w-full sm:w-64">
+          <Field label={t('topology.group')} className="w-full sm:w-64" help="help.topology.group">
             <GroupSelect
               value={groupId}
               onChange={setGroupId}
@@ -932,16 +938,19 @@ export function TopologyPage() {
               label={t('topology.includeStale')}
               checked={includeStale}
               onChange={setIncludeStale}
+              help="help.topology.includeStale"
             />
             <Checkbox
               label={t('topology.showNeighbors')}
               checked={showNeighbors}
               onChange={setShowNeighbors}
+              help="help.topology.showNeighbors"
             />
             <Checkbox
               label={t('topology.showTraffic')}
               checked={showTraffic}
               onChange={setShowTraffic}
+              help="help.topology.showTraffic"
             />
           </div>
           {isAdmin && (

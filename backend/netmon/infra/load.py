@@ -416,7 +416,46 @@ class LoadMonitor:
                         }
                     )
         out["slowest"] = slowest
+        await self._poll_guard_out(session, out)
         return out
+
+    async def _poll_guard_out(self, session: Any, out: dict[str, Any]) -> None:
+        """[1.10.0] ש7, next to the IT-X28 waiting runs: the network scheduler's runs that do
+        not finish (`Scheduler.stuck()`, names joined at read time, deleted sensors skipped)
+        and the result writes that gave up (`poller.guard`)."""
+        from sqlalchemy import select
+
+        from netmon.models import Device, Sensor
+        from netmon.poller import guard
+
+        out["poll_write_timeouts"] = guard.counters_out()
+        stuck: list[tuple[int, float, float]] = []
+        fn = getattr(getattr(self.rt, "scheduler", None), "stuck", None)
+        if fn is not None:
+            with contextlib.suppress(Exception):
+                stuck = list(fn())
+        runs: list[dict[str, Any]] = []
+        if stuck:
+            rows = (
+                await session.execute(
+                    select(Sensor.id, Sensor.name, Device.name)
+                    .join(Device, Device.id == Sensor.device_id)
+                    .where(Sensor.id.in_([sid for sid, _, _ in stuck]))
+                )
+            ).all()
+            names = {r[0]: (r[1], r[2]) for r in rows}
+            runs = [
+                {
+                    "sensor_id": sid,
+                    "name": names[sid][0],
+                    "device_name": names[sid][1],
+                    "running_s": round(age, 1),
+                    "limit_s": round(limit, 1),
+                }
+                for sid, age, limit in stuck
+                if sid in names
+            ]
+        out["stuck_runs"] = runs
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self, snapshot: Any = None) -> None:

@@ -16,18 +16,19 @@ import pytest
 from netmon.assistant import config as acfg
 from tests import test_3b_conn_api as base
 from tests.conftest import requires_db
-from tests.test_3b_conn_api import SECRET, conn, feats
+from tests.test_3b_conn_api import SECRET, conn_id, feats, put_conn
 
 mock = base.mock
 env = base.env
 
 pytestmark = requires_db
 ACTION = "assistant.endpoint_override_change"
+CONN_ACTION = "aws_connection.endpoint_override_change"  # [1.10.0] the connection level
 EVIL = "https://10.9.8.7:8443"  # private IPs: the SSRF guard resolves hostnames
 
 
-async def rows(c: httpx.AsyncClient) -> list[dict[str, Any]]:
-    r = await c.get("/api/audit", params={"action": ACTION, "page_size": 100})
+async def rows(c: httpx.AsyncClient, action: str = ACTION) -> list[dict[str, Any]]:
+    r = await c.get("/api/audit", params={"action": action, "page_size": 100})
     assert r.status_code == 200, r.text
     return r.json()["items"]
 
@@ -39,8 +40,7 @@ def host_of(mock: Any) -> str:
 async def test_default_chain_override_change_is_audited(env: httpx.AsyncClient, mock: Any) -> None:
     c = env
     await feats(c, audit=True)
-    body = conn(mock, "default_chain", endpoint_url=None, control_endpoint_url=None)
-    assert (await c.put("/api/assistant/settings", json=body)).status_code == 200
+    await put_conn(c, mock, "default_chain", endpoint_url=None, control_endpoint_url=None)
     assert await rows(c) == []  # no override yet
     # add an override (with a trailing slash and upper case: hosts are normalised)
     r = await c.put("/api/assistant/settings", json={"endpoint_url": EVIL.upper() + "/"})
@@ -75,8 +75,7 @@ async def test_default_chain_override_change_is_audited(env: httpx.AsyncClient, 
 async def test_no_row_on_unrelated_or_same_saves(env: httpx.AsyncClient, mock: Any) -> None:
     c = env
     await feats(c, audit=True)
-    body = conn(mock, "default_chain", endpoint_url=EVIL, control_endpoint_url=None)
-    assert (await c.put("/api/assistant/settings", json=body)).status_code == 200
+    await put_conn(c, mock, "default_chain", endpoint_url=EVIL, control_endpoint_url=None)
     n = len(await rows(c))
     assert n == 1  # the first save added the override
     for change in (
@@ -89,8 +88,9 @@ async def test_no_row_on_unrelated_or_same_saves(env: httpx.AsyncClient, mock: A
         assert r.status_code == 200, (change, r.text)
     assert len(await rows(c)) == n
     # other modes keep their behaviour: no row (access_key re-entry rule unchanged)
-    r = await c.put(
-        "/api/assistant/settings",
+    # [1.10.0] the auth mode is the AWS connection's: switched there, the secret entered
+    r = await c.patch(
+        f"/api/aws/connections/{await conn_id(c)}",
         json={"auth_mode": "access_key", "access_key_id": base.AKID, "secret_access_key": SECRET},
     )
     assert r.status_code == 200, r.text
@@ -107,18 +107,23 @@ async def test_no_row_on_unrelated_or_same_saves(env: httpx.AsyncClient, mock: A
 async def test_switch_into_default_chain_with_overrides(env: httpx.AsyncClient, mock: Any) -> None:
     c = env
     await feats(c, audit=True)
-    body = conn(mock, endpoint_url=EVIL + "/", control_endpoint_url=None)
-    assert (await c.put("/api/assistant/settings", json=body)).status_code == 200
+    await put_conn(c, mock, endpoint_url=EVIL + "/", control_endpoint_url=None)
     r = await c.put(
         "/api/assistant/knowledge",
         json={"endpoint_url": "https://10.2.2.2", "secret_access_key": SECRET},
     )
     assert r.status_code == 200, r.text
     assert await rows(c) == []  # access_key: the re-entry rule covers it
-    r = await c.put("/api/assistant/settings", json={"auth_mode": "default_chain"})
+    # [1.10.0] the switch happens on the AWS connection: audited there, with the endpoints of
+    # the assistant (its consumer) that now receive the host's credentials
+    r = await c.patch(
+        f"/api/aws/connections/{await conn_id(c)}", json={"auth_mode": "default_chain"}
+    )
     assert r.status_code == 200, r.text
-    got = await rows(c)
+    assert await rows(c) == []
+    got = await rows(c, CONN_ACTION)
     assert len(got) == 1, got
+    assert got[0]["entity_type"] == "aws_connection"
     ch = got[0]["changes"]
     assert ch["auth_mode"] == ["access_key", "default_chain"]
     assert ch["endpoint_url"] == [EVIL, EVIL]  # unchanged, but now gets the host's credentials
@@ -128,14 +133,14 @@ async def test_switch_into_default_chain_with_overrides(env: httpx.AsyncClient, 
     r = await c.put("/api/assistant/knowledge", json={"endpoint_url": "https://10.2.2.3:444"})
     assert r.status_code == 200, r.text
     got = await rows(c)
-    assert len(got) == 2, got
+    assert len(got) == 1, got
     assert got[0]["entity_name"] == "knowledge_base"
     assert got[0]["changes"]["kb.endpoint_url"] == ["https://10.2.2.2", "https://10.2.2.3:444"]
     assert set(got[0]["changes"]) == {"kb.endpoint_url", "note"}
     # unrelated KB save: no row
     r = await c.put("/api/assistant/knowledge", json={"description": "docs"})
     assert r.status_code == 200, r.text
-    assert len(await rows(c)) == 2
+    assert len(await rows(c)) == 1
 
 
 async def test_switch_into_default_chain_without_overrides(
@@ -143,11 +148,15 @@ async def test_switch_into_default_chain_without_overrides(
 ) -> None:
     c = env
     await feats(c, audit=True)
-    body = conn(mock, endpoint_url=None, control_endpoint_url=None)
-    assert (await c.put("/api/assistant/settings", json=body)).status_code == 200
-    r = await c.put("/api/assistant/settings", json={"auth_mode": "default_chain"})
+    await put_conn(c, mock, endpoint_url=None, control_endpoint_url=None)
+    r = await c.patch(
+        f"/api/aws/connections/{await conn_id(c)}", json={"auth_mode": "default_chain"}
+    )
     assert r.status_code == 200, r.text
     assert await rows(c) == []
+    # the connection's own STS override (put_conn) is audited at the connection level only
+    got = await rows(c, CONN_ACTION)
+    assert [set(r["changes"]) for r in got] == [{"auth_mode", "override:sts:us-east-1", "note"}]
 
 
 def test_override_changes_pure() -> None:

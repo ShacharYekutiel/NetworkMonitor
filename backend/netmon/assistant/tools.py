@@ -15,7 +15,8 @@ runs), invalid arguments or an unknown IP placeholder → ``invalid_arguments``,
 ``timeout``; the result is redacted (secrets always, internal IPs per policy) and capped to
 16 KiB (rows dropped from the end, ``truncated: true``).
 
-Handlers live in ``tools_core``, ``tools_logs``, ``tools_flows`` and ``tools_misc``; each module
+Handlers live in ``tools_core``, ``tools_logs``, ``tools_flows``, ``tools_misc`` (and the
+later ``tools_aws``, ``tools_export``, ``tools_infra``, ``tools_flowsearch``); each module
 calls `register()` at import. `ensure_loaded()` imports them.
 """
 
@@ -101,6 +102,8 @@ class ToolCtx:
     purpose: str
     gate: GateInfo
     kb_sources: dict[str, str] = field(default_factory=dict)  # kb/<n> -> url (per message)
+    # [ש6 flows] time.monotonic() at which run_tool cancels this call (None: no limit known)
+    deadline: float | None = None
 
 
 Handler = Callable[[ToolCtx, Any], Awaitable[ToolOutput]]
@@ -150,17 +153,29 @@ class ToolDef:
     source_key: str | None = None  # data-source key for the prompt's "Available data" line
     # [severity] argument -> feature: offered to the model only while the feature is ON
     feature_args: dict[str, str] = field(default_factory=dict)
+    # [1.10.0] argument -> the enum values offered now (e.g. a flow scope whose switch is OFF
+    # is not offered); None or a missing argument: the schema's own enum
+    arg_choices: Callable[[GateInfo], dict[str, list[str]]] | None = None
     _schema: dict[str, Any] | None = None
 
     def schema(self, gate: GateInfo | None = None) -> dict[str, Any]:
         if self._schema is None:
             self._schema = clean_schema(self.args.model_json_schema())
         hidden = [a for a, f in self.feature_args.items() if gate is None or not gate.on(f)]
-        if not hidden:
+        choices = self.arg_choices(gate) if self.arg_choices and gate is not None else {}
+        props = self._schema.get("properties") or {}
+        narrowed = {
+            k: [v for v in props[k]["enum"] if v in allowed]
+            for k, allowed in choices.items()
+            if k in props and "enum" in props[k] and set(props[k]["enum"]) - set(allowed)
+        }
+        if not hidden and not narrowed:
             return self._schema
         out = dict(self._schema)
         out["properties"] = {
-            k: v for k, v in (out.get("properties") or {}).items() if k not in hidden
+            k: ({**v, "enum": narrowed[k]} if k in narrowed else v)
+            for k, v in props.items()
+            if k not in hidden
         }
         if "required" in out:
             out["required"] = [k for k in out["required"] if k not in hidden]
@@ -205,6 +220,16 @@ ORDER = (
     "list_notification_channels",
     "search_knowledge",
     "export_table",  # [1.8.0] a table as an Excel / CSV download (purpose ask)
+    "list_aws_connections",  # [1.10.0] shared AWS connections, admins only (tools_aws)
+    # [idea-S6] the AWS inventory and the infrastructure areas (tools_infra), each under its feature
+    "list_cloud_resources",
+    "list_cloud_changes",
+    "list_infra_objects",
+    "get_infra_status",
+    # [ש6 flows] the flow search (tools_flowsearch), each under its scope's feature / setting
+    "flow_search",
+    "flow_requests_replies",
+    "flow_filter_check",
 )
 
 
@@ -223,9 +248,12 @@ def ensure_loaded() -> None:
     if _loaded:
         return
     from netmon.assistant import (  # noqa: F401
+        tools_aws,
         tools_core,
         tools_export,
         tools_flows,
+        tools_flowsearch,  # [ש6 flows]
+        tools_infra,  # [idea-S6]
         tools_logs,
         tools_misc,
     )
@@ -574,6 +602,7 @@ async def run_tool(
                     purpose=gate.purpose,
                     gate=gate,
                     kb_sources=kb_sources if kb_sources is not None else {},
+                    deadline=t0 + timeout_s,
                 )
                 return await tool.handler(ctx, real)
             finally:

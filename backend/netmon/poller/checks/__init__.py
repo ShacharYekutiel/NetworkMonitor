@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
+from netmon.cloud import sensor as aws_sensor
 from netmon.poller.checks import (
     dns,
     http,
@@ -31,4 +32,5 @@ PLUGINS: dict[str, Callable[[CheckContext], Awaitable[CheckResult]]] = {
     "snmp_custom": snmp_custom.run,
     "snmp_disk": snmp_disk.run,
     "snmp_walk_count": snmp_walk_count.run,  # [2b-2]
+    "aws_tgw_attachment": aws_sensor.run,  # [1.10] netmon.cloud.sensor
 }

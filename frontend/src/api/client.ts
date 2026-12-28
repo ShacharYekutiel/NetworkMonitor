@@ -1,21 +1,32 @@
-import type { ApiErrorDetail } from './types';
+import type { ApiErrorDetail, NetHint } from './types';
 
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly details: ApiErrorDetail[] | null;
+  /**
+   * [1.10.0] owner item 3 (additive): the error object's `cause` — the plain cause of a
+   * connection failure, or null (named apart from `Error.cause`)
+   */
+  readonly netCause: string | null;
+  /** [1.10.0] owner item 3 (additive): the error object's `hints` ("What to check") */
+  readonly netHints: NetHint[];
 
   constructor(
     status: number,
     code: string,
     message: string,
     details: ApiErrorDetail[] | null = null,
+    netCause: string | null = null,
+    netHints: NetHint[] = [],
   ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.details = details;
+    this.netCause = netCause;
+    this.netHints = netHints;
   }
 }
 
@@ -65,12 +76,20 @@ export async function parseError(res: Response): Promise<ApiError> {
     body.error &&
     typeof body.error === 'object'
   ) {
-    const e = body.error as { code?: unknown; message?: unknown; details?: unknown };
+    const e = body.error as {
+      code?: unknown;
+      message?: unknown;
+      details?: unknown;
+      cause?: unknown;
+      hints?: unknown;
+    };
     return new ApiError(
       res.status,
       typeof e.code === 'string' ? e.code : fallbackCode(res.status),
       typeof e.message === 'string' ? e.message : res.statusText,
       Array.isArray(e.details) ? (e.details as ApiErrorDetail[]) : null,
+      typeof e.cause === 'string' ? e.cause : null,
+      Array.isArray(e.hints) ? (e.hints as NetHint[]) : [],
     );
   }
   return new ApiError(res.status, fallbackCode(res.status), res.statusText || `HTTP ${res.status}`);

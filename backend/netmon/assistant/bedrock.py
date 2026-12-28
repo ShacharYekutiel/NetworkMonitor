@@ -368,9 +368,11 @@ class BedrockClient:
         *,
         model_id: str | None = None,
         light: bool = False,
-        timeout: float = tp.NONSTREAM_TIMEOUT_S,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         mid = self.model_for(model_id, light)
+        if timeout is None:  # [1.10.0] the setting aws_http_timeout_s
+            timeout = tp.timeouts()["aws_http_timeout_s"]
         try:
             return await asyncio.wait_for(self._converse(request, mid), timeout)
         except TimeoutError:
@@ -432,10 +434,15 @@ class BedrockClient:
         *,
         model_id: str | None = None,
         light: bool = False,
-        first_event_timeout: float = tp.FIRST_EVENT_TIMEOUT_S,
-        idle_timeout: float = tp.IDLE_TIMEOUT_S,
+        first_event_timeout: float | None = None,
+        idle_timeout: float | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         mid = self.model_for(model_id, light)
+        t = tp.timeouts()  # [1.10.0] settings
+        if first_event_timeout is None:
+            first_event_timeout = t["aws_stream_first_event_timeout_s"]
+        if idle_timeout is None:
+            idle_timeout = t["aws_stream_idle_timeout_s"]
         url = f"{self.endpoint}{sigv4.model_path(mid, 'converse-stream')}"
         attempts: dict[str, int] = {}
         retries: list[str] = []

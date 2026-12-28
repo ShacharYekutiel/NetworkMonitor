@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -145,6 +146,40 @@ async def test_frames_follow_the_owners_current_role(rt: Runtime, svc: Operation
     await h.finish("succeeded")
     fin = [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"]
     assert fin["rerun"] is False and fin["result"]["reason"] == "forbidden"
+
+
+@requires_db
+async def test_final_frame_reads_the_role_when_the_cache_was_emptied(
+    rt: Runtime, svc: OperationsService
+) -> None:
+    """Race seen in CI: the loop empties the role cache while a finish is between leaving `_live`
+    and its announcement (no live operation left), inside the TTL. The final frame re-reads the
+    owner's role instead of using the role the operation started with."""
+    from sqlalchemy import text
+
+    from netmon.operations import ResultRef
+
+    owner = await add_user(rt, "demoted-at-finish")
+    q: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    rt.hub.listeners.append(q)
+    h = await svc.start(
+        user_id=owner, kind="discovery.scan", total=10, result=ResultRef("discovery_scan", 1)
+    )
+    async with rt.sessionmaker() as s:
+        await s.execute(text("UPDATE users SET role = 'viewer' WHERE id = :u"), {"u": owner})
+        await s.commit()
+    real_prepare = svc._prepare_finish
+
+    def prepare_then_loop_clears(*a: Any, **kw: Any) -> Any:
+        out = real_prepare(*a, **kw)
+        svc._roles.clear()  # what `_refresh_roles` does when `_live` is empty
+        svc._roles_at = time.monotonic()  # ... inside the TTL
+        return out
+
+    svc._prepare_finish = prepare_then_loop_clears  # type: ignore[method-assign]
+    await h.finish("succeeded")
+    fin = [m for m in _drain(q) if m["type"] == "operation.update"][-1]["data"]["operation"]
+    assert fin["result"]["available"] is False and fin["result"]["reason"] == "forbidden"
 
 
 def _drain(q: asyncio.Queue[dict[str, Any]]) -> list[dict[str, Any]]:

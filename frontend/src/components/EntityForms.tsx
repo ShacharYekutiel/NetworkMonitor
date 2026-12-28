@@ -48,6 +48,7 @@ import { useInfraKindField } from './infra/server/InfraKindField';
 import { useHttpApiNodeField } from './infra/credentials/NodeHttpApiSection';
 import { nodeSaveErrorText, useNodeSave, withoutCreateOnly } from './infra/credentials/nodeSave';
 import { useInfraT } from '../i18n/infra';
+import { LabelWithHelp, useHelpFieldId } from './HelpTip';
 
 export function GroupSelect({
   value,
@@ -55,6 +56,7 @@ export function GroupSelect({
   exclude = [],
   allowRoot,
   rootLabel,
+  id,
 }: {
   value: number | null;
   onChange: (v: number | null) => void;
@@ -62,12 +64,15 @@ export function GroupSelect({
   allowRoot?: boolean;
   /** label of the empty option (default: "none — top level") */
   rootLabel?: string;
+  /** [help] set by <Field help> while the help is on */
+  id?: string;
 }) {
   const { t } = useTranslation();
   const { data } = useTree();
   const opts = flattenGroups(data?.groups ?? []).filter((x) => !exclude.includes(x.group.id));
   return (
     <Select
+      id={id}
       value={value === null ? '' : String(value)}
       onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
     >
@@ -81,6 +86,9 @@ export function GroupSelect({
     </Select>
   );
 }
+
+/** [2b-3] most additional source addresses of a device (backend MAX_SOURCE_ADDRESSES) */
+export const SOURCE_ADDRESSES_MAX = 16;
 
 export function GroupFormModal({
   open,
@@ -177,7 +185,7 @@ export function GroupFormModal({
     <Modal open={open} onClose={onClose} title={group ? t('groups.edit') : t('groups.add')} wide>
       <form onSubmit={submit} className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('common.name')} required>
+          <Field label={t('common.name')} required help="help.group.name">
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -186,17 +194,21 @@ export function GroupFormModal({
               autoFocus
             />
           </Field>
-          <Field label={t('groups.parent')}>
+          <Field label={t('groups.parent')} help="help.group.parent">
             <GroupSelect value={parent} onChange={setParent} exclude={exclude} allowRoot />
           </Field>
-          <Field label={t('common.description')} className="sm:col-span-2">
+          <Field
+            label={t('common.description')}
+            className="sm:col-span-2"
+            help="help.group.description"
+          >
             <Textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
           </Field>
-          <Field label={t('common.sortOrder')}>
+          <Field label={t('common.sortOrder')} help="help.group.sortOrder">
             <Input
               type="number"
               value={sortOrder}
@@ -271,6 +283,7 @@ export function DeviceFormModal({
   initial?: { name?: string; host?: string; description?: string };
 }) {
   const { t } = useTranslation();
+  const autoId = useHelpFieldId();
   const ti = useInfraT(); // [infra-F0] IT-X19
   const qc = useQueryClient();
   const toast = useToast();
@@ -296,7 +309,7 @@ export function DeviceFormModal({
   const { features } = useFeatures();
   const showSources = features.traps || features.syslog;
   const srcList = parseList(sources);
-  const srcErr = srcList.length > 16 || srcList.some((x) => !isIp(x));
+  const srcErr = srcList.length > SOURCE_ADDRESSES_MAX || srcList.some((x) => !isIp(x));
   const deviceName = useDeviceNames();
   const infraKind = useInfraKindField(device, open); // [infra-F0] shown only while an infra area is ON
   const httpCreds = useHttpApiNodeField('devices', device, open); // [infra-F0] F0-F3, same rule
@@ -396,7 +409,7 @@ export function DeviceFormModal({
     <Modal open={open} onClose={onClose} title={device ? t('devices.edit') : t('devices.add')} wide>
       <form onSubmit={submit} className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('common.name')} required>
+          <Field label={t('common.name')} required help="help.device.name">
             <Input
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -405,7 +418,12 @@ export function DeviceFormModal({
               autoFocus
             />
           </Field>
-          <Field label={t('devices.host')} hint={t('devices.hostHint')} required>
+          <Field
+            label={t('devices.host')}
+            hint={t('devices.hostHint')}
+            required
+            help="help.device.host"
+          >
             <Input
               value={host}
               onChange={(e) => setHost(e.target.value)}
@@ -414,10 +432,10 @@ export function DeviceFormModal({
               dir="ltr"
             />
           </Field>
-          <Field label={t('devices.group')} required>
+          <Field label={t('devices.group')} required help="help.device.group">
             <GroupSelect value={group} onChange={setGroup} />
           </Field>
-          <Field label={t('common.sortOrder')}>
+          <Field label={t('common.sortOrder')} help="help.device.sortOrder">
             <Input
               type="number"
               value={sortOrder}
@@ -425,7 +443,11 @@ export function DeviceFormModal({
               dir="ltr"
             />
           </Field>
-          <Field label={t('common.description')} className="sm:col-span-2">
+          <Field
+            label={t('common.description')}
+            className="sm:col-span-2"
+            help="help.device.description"
+          >
             <Textarea
               rows={2}
               value={description}
@@ -434,7 +456,12 @@ export function DeviceFormModal({
           </Field>
           {infraKind.node}
           <div className="sm:col-span-2">
-            <Checkbox label={t('devices.enabled')} checked={enabled} onChange={setEnabled} />
+            <Checkbox
+              label={t('devices.enabled')}
+              checked={enabled}
+              onChange={setEnabled}
+              help="help.device.enabled"
+            />
           </div>
         </div>
         <SnmpCredentialsSection state={creds} forGroup={false} nodeName={device?.name ?? name} />
@@ -464,6 +491,7 @@ export function DeviceFormModal({
         {showSources && (
           <Field
             label={t('devices.sourceAddresses')}
+            help="help.device.sourceAddresses"
             hint={
               srcErr ? (
                 <span className="text-status-down">{t('devices.sourceAddressesErr')}</span>
@@ -513,9 +541,11 @@ export function DeviceFormModal({
           onArpCollect={setArp}
         />
         {!device && (
-          <fieldset className="rounded-lg border border-line px-4 py-3.5">
+          <fieldset className="rounded-lg border border-line px-4 py-3.5" id={autoId}>
             <legend className="px-1 text-xs font-semibold text-ink-muted">
-              {t('devices.autoSensors')}
+              <LabelWithHelp helpKey="help.device.autoSensors" fieldId={autoId}>
+                {t('devices.autoSensors')}
+              </LabelWithHelp>
             </legend>
             <div className="flex flex-wrap gap-4">
               {AUTO_SENSORS.map((s) => (
@@ -591,6 +621,7 @@ function InventoryFields({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field
           label={t('device.portInventory')}
+          help="help.device.portInventory"
           hint={effective(portInventory, device?.port_inventory, device?.ports_effective)}
         >
           <Select
@@ -606,6 +637,7 @@ function InventoryFields({
         </Field>
         <Field
           label={t('device.arpCollect')}
+          help="help.device.arpCollect"
           hint={effective(arpCollect, device?.arp_collect, device?.arp_effective)}
         >
           <Select

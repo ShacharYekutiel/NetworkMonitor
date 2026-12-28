@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
@@ -92,7 +93,7 @@ def _spec(b: TemplateBinding, set_key: str) -> dict[str, Any]:
 
 
 async def _counts(session: Any, set_ids: list[int]) -> dict[int, dict[str, int]]:
-    out = {i: {"present": 0, "missing": 0, "monitored": 0, "ignored": 0} for i in set_ids}
+    out = {i: {"present": 0, "missing": 0, "monitored": 0, "ignored": 0, "new": 0} for i in set_ids}
     if not set_ids:
         return out
     rows = await session.execute(
@@ -102,19 +103,40 @@ async def _counts(session: Any, set_ids: list[int]) -> dict[int, dict[str, int]]
             func.count().filter(~InfraInstance.present),
             func.count().filter(and_(InfraInstance.sensor_id.isnot(None), Sensor.enabled)),
             func.count().filter(InfraInstance.monitor == "off"),
+            func.count().filter(_is_new()),
         )
+        .join(InfraInstanceSet, InfraInstanceSet.id == InfraInstance.set_id)
         .outerjoin(Sensor, Sensor.id == InfraInstance.sensor_id)
         .where(InfraInstance.set_id.in_(set_ids))
         .group_by(InfraInstance.set_id)
     )
-    for sid, present, missing, monitored, ignored in rows:
+    for sid, present, missing, monitored, ignored, new in rows:
         out[sid] = {
             "present": int(present),
             "missing": int(missing),
             "monitored": int(monitored),
             "ignored": int(ignored),
+            "new": int(new),
         }
     return out
+
+
+def _is_new() -> Any:
+    """[ש5] "new": present and first seen by the set's latest sync (no stored mark: the next sync
+    that adds nothing clears it). Needs `InfraInstanceSet` joined."""
+    return and_(
+        InfraInstance.present,
+        InfraInstanceSet.last_sync_at.isnot(None),
+        InfraInstance.first_seen >= InfraInstanceSet.last_sync_at,
+    )
+
+
+def next_sync_at(sr: InfraInstanceSet) -> str | None:
+    """[ש5] The earliest time of the set's next sync (it runs at the first collection from then
+    on); None = at the next collection (never synced, or "sync now")."""
+    if sr.last_sync_at is None:
+        return None
+    return iso(sr.last_sync_at + timedelta(seconds=int(sr.sync_interval_s)))
 
 
 def set_out(sr: InfraInstanceSet, b: TemplateBinding, counts: dict[str, int]) -> dict[str, Any]:
@@ -135,12 +157,15 @@ def set_out(sr: InfraInstanceSet, b: TemplateBinding, counts: dict[str, int]) ->
         "sync_interval_s": sr.sync_interval_s,
         "last_sync_at": iso(sr.last_sync_at),
         "last_sync_result": sr.last_sync_result,
+        "next_sync_at": next_sync_at(sr),
         "capped": sr.capped,
         "counts": counts,
     }
 
 
-def instance_out(i: InfraInstance, status: str | None) -> dict[str, Any]:
+def instance_out(
+    i: InfraInstance, status: str | None, last_sync_at: datetime | None = None
+) -> dict[str, Any]:
     return {
         "id": i.id,
         "key": i.key,
@@ -150,6 +175,7 @@ def instance_out(i: InfraInstance, status: str | None) -> dict[str, Any]:
         "first_seen": iso(i.first_seen),
         "last_seen": iso(i.last_seen),
         "missing_since": iso(i.missing_since),
+        "new": bool(i.present and last_sync_at is not None and i.first_seen >= last_sync_at),
         "monitor": i.monitor,
         "sensor_id": i.sensor_id,
         "status": status,
@@ -362,7 +388,7 @@ async def list_instances(
     ).all()
     more = len(rows) > limit
     rows = rows[:limit]
-    items = [instance_out(i, st) for i, st in rows]
+    items = [instance_out(i, st, sr.last_sync_at) for i, st in rows]
     nxt = _cursor(rows[-1][0].label, rows[-1][0].id) if more and rows else None
     return {"items": items, "next_cursor": nxt}
 
@@ -427,7 +453,7 @@ async def set_monitor(
             {"monitor": [before, body.monitor], "sensor_id": [None, inst.sensor_id]},
         )
     await session.flush()
-    out = instance_out(inst, sensor.status if sensor is not None else None)
+    out = instance_out(inst, sensor.status if sensor is not None else None, sr.last_sync_at)
     await session.commit()
     if events:
         from netmon.services import events as events_svc

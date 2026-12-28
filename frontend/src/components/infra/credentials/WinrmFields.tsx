@@ -40,6 +40,7 @@ import {
   type WinrmFormError,
   type WinrmProtections,
 } from './winrmForm';
+import { withoutLoginErrors, type AccountLogin } from './accountLogin';
 
 const label = 'mb-1.5 block text-[13.5px] text-ink-muted';
 
@@ -260,6 +261,7 @@ export function WinrmFields({
   existing,
   protections,
   kdcRequired,
+  account,
 }: {
   value: WinrmForm;
   onChange: (f: WinrmForm) => void;
@@ -268,11 +270,13 @@ export function WinrmFields({
   protections: WinrmProtections;
   /** b7346f3: a connection test answered `kdc_required_with_sso` */
   kdcRequired?: boolean;
+  /** [idea-S9] the shared-account choice (profile form only) */
+  account?: AccountLogin;
 }) {
   const ti = useInfraT();
   const id = useId();
   const set = <K extends keyof WinrmForm>(k: K, v: WinrmForm[K]) => onChange({ ...value, [k]: v });
-  const errs = winrmFormErrors(value, existing, protections);
+  const errs = withoutLoginErrors(winrmFormErrors(value, existing, protections), !!account?.on);
   const has = (k: WinrmFormError) => errs.includes(k);
   const a = value.auth;
   const usesUser = a === 'kerberos' || a === 'ntlm' || a === 'basic';
@@ -344,7 +348,8 @@ export function WinrmFields({
         </Notice>
       )}
 
-      {usesUser && (
+      {usesUser && account?.picker}
+      {usesUser && !account?.on && (
         <label className="block min-w-0">
           <span className={label}>
             {ti('s3.cred.username')}
@@ -370,7 +375,7 @@ export function WinrmFields({
           )}
         </label>
       )}
-      {usesUser && (
+      {usesUser && !account?.on && (
         <Secret
           label={ti('f0.cred.password')}
           value={value.password}

@@ -19,15 +19,21 @@ import { OperationCounters, OperationProgress, OperationWarnings } from './Opera
 
 export function useOperationDialog(open: boolean, onFinished?: (op: Operation) => void) {
   const { t } = useTranslation();
-  const start = useStartOperation();
+  // own screen: a finish that beats the start response or the first render does not toast
+  const start = useStartOperation({ ownScreen: true });
   const [op, setOp] = useState<Operation | null>(null);
   const requestId = useRef(newRequestId());
   const waiting = useRef(new Set<number>());
   const cb = useRef(onFinished);
   cb.current = onFinished;
 
+  const { releaseOwn } = start;
   useEffect(() => {
-    if (!open) return;
+    // closed: the dialog no longer shows its operations (their finish toasts again)
+    if (!open) {
+      releaseOwn();
+      return;
+    }
     setOp(null);
     start.reset();
     requestId.current = newRequestId();

@@ -410,6 +410,12 @@ async def _settings(rt: Any, session: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         mask = True
     out["config_backup_mask_secrets"] = bool(mask)
+    # [ש6 flows] the on-prem flow search's switch (the device scope of the flow-search tools)
+    try:
+        dev = await settings_svc.get(session, "flows_device_search_enabled")
+    except Exception:  # noqa: BLE001
+        dev = False
+    out["flows_device_search_enabled"] = bool(dev)
     return out
 
 
@@ -432,7 +438,10 @@ def gate_info(rt: Any, s: dict[str, Any], purpose: str) -> tools.GateInfo:
     return tools.GateInfo(
         features=_features(rt),
         assistant=s.get("assistant") or {},
-        settings={"config_backup_mask_secrets": s.get("config_backup_mask_secrets", True)},
+        settings={
+            "config_backup_mask_secrets": s.get("config_backup_mask_secrets", True),
+            "flows_device_search_enabled": bool(s.get("flows_device_search_enabled", False)),
+        },
         purpose=purpose,
     )
 
@@ -996,6 +1005,11 @@ class _Loop:
         self.run.http_streams.add(stream)
         received = False
         cancelled = False
+        detok = (
+            redact.Detokenizer(self.policy.ipmap)
+            if self.policy.redact_ips and self.policy.ipmap
+            else None
+        )
         try:
             async for ev in stream:
                 t = ev.get("type")
@@ -1018,12 +1032,11 @@ class _Loop:
                 delta = asm.feed(ev)
                 if delta:
                     parts.append(delta)
-                    shown = (
-                        self.policy.ipmap.detokenize(delta)
-                        if self.policy.redact_ips and self.policy.ipmap
-                        else delta
-                    )
-                    self.run.emit("delta", {"text": shown})
+                    shown = detok.feed(delta) if detok is not None else delta
+                    if shown:
+                        self.run.emit("delta", {"text": shown})
+            if detok is not None and (rest := detok.flush()):
+                self.run.emit("delta", {"text": rest})
         except asyncio.CancelledError:
             cancelled = True
             raise

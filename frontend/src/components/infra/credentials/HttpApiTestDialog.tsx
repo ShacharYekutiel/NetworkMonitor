@@ -17,6 +17,7 @@ import { privilegeText } from '../vsphere/PrivilegeReport';
 import { DevicePicker } from '../../Dependency';
 import { ModeRadios } from '../../CredentialModePicker';
 import { StatusGlyph } from '../../Status';
+import { NetCause } from '../../NetCause';
 import { testTarget } from '../../profiles/ProfileTestDialog';
 import { Button, cx, ErrorBox, Field, Input, Modal, Notice } from '../../ui';
 import { failureOf, parsePort, portRefused } from './httpApiForm';
@@ -138,6 +139,8 @@ export function TestSteps({
                   </bdi>
                 ))
               )}
+              {/* [1.10.0] owner item 3: a failed step's plain cause + what to check */}
+              {!s.ok && <NetCause cause={s.cause} hints={s.hints} className="mt-1" />}
             </span>
             <span className="num ms-auto shrink-0 text-xs text-ink-subtle" dir="ltr">
               {s.ms} ms

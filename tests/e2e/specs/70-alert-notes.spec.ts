@@ -27,13 +27,19 @@ test.beforeAll(async () => {
   await configureSmtp(api);
   await setFeatures(api, { ai_alert_notes: true });
   await setScalars(api, { alert_note_timeout_s: 45, alert_notes_daily_cap: 100 });
-  tg = (await api.post('/api/notification-channels', { name: 'qa3b-tg-notes', type: 'telegram', enabled: true,
+  // idempotent: after a failure the worker restarts and runs this again; reuse the channels and the rule by name
+  // (a 2nd POST of the same channel name is a 409, and a 2nd rule would send every alert twice)
+  const upsert = async (path: string, body: Record<string, unknown>, extra = '') => {
+    const found = (await api.get(`${path}?page_size=1000${extra}`)).items.find((x: any) => x.name === body.name);
+    return found ? api.patch(`${path}/${found.id}`, body) : api.post(path, body);
+  };
+  tg = (await upsert('/api/notification-channels', { name: 'qa3b-tg-notes', type: 'telegram', enabled: true,
     config: { bot_token: TG_VALID_TOKEN, chat_id: TG_CHAT_OK, parse_mode: 'HTML', disable_notification: false } })).id;
-  teams = (await api.post('/api/notification-channels', { name: 'qa3b-teams-notes', type: 'teams', enabled: true, config: { url: TEAMS_URL() } })).id;
-  mail = (await api.post('/api/notification-channels', { name: 'qa3b-mail-notes', type: 'email', enabled: true, config: { to: ['noc@example.test'], ai_note_email: true } })).id;
+  teams = (await upsert('/api/notification-channels', { name: 'qa3b-teams-notes', type: 'teams', enabled: true, config: { url: TEAMS_URL() } })).id;
+  mail = (await upsert('/api/notification-channels', { name: 'qa3b-mail-notes', type: 'email', enabled: true, config: { to: ['noc@example.test'], ai_note_email: true } })).id;
   p = await problem(api, '127.0.0.145', 'qa3b-notes-web');
   await p.up();
-  const r = await api.post('/api/alert-rules', { name: 'qa3b ai note', enabled: true, sensor_id: p.sensor.id, on_statuses: ['down', 'up'], delay_s: 0, channel_ids: [tg, teams, mail], ai_note: true });
+  const r = await upsert('/api/alert-rules', { name: 'qa3b ai note', enabled: true, sensor_id: p.sensor.id, on_statuses: ['down', 'up'], delay_s: 0, channel_ids: [tg, teams, mail], ai_note: true }, `&sensor_id=${p.sensor.id}`);
   ruleId = r.id;
   expect(r.ai_note).toBe(true);
 });
@@ -107,7 +113,10 @@ test('Telegram edit refused -> sendMessage replying to the alert', async () => {
   expect(note.body.text).toMatch(/AI note:/);
   expect(note.status).toBe(200);
   await tgControl({ edit_too_old: false });
+  // wait for the recovery alert: sent after the next test's clearTelegram(), it was counted there as a 2nd alert
+  await clearTelegram();
   await p.up();
+  await expect.poll(async () => (await tgCalls('sendMessage')).filter((m) => /qa3b-notes-web/.test(m.body.text)).length, { timeout: 60_000 }).toBe(1);
 });
 
 test('mock slower than alert_note_timeout_s -> the alert is delivered on time, no note (skipped: timeout)', async () => {

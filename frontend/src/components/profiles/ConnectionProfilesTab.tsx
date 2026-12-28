@@ -21,6 +21,7 @@ import {
   isInfraProfile,
   useProfileKinds,
 } from '../infra/credentials/profiles';
+import { CredentialAccountsCard } from '../infra/credentials/CredentialAccountsCard';
 
 type KindFilter = 'all' | ProfileKind;
 
@@ -209,99 +210,105 @@ export function ConnectionProfilesTab() {
   ];
   const layout = useDataTable('connection-profiles', cols);
   return (
-    <Card
-      title={t('profiles.title')}
-      anchor={cardAnchor('connectionProfiles')}
-      actions={
-        <>
-          <ColumnsMenu layout={layout} labelOf={(id) => labelOf(cols, id)} />
-          <Button variant="primary" size="sm" onClick={() => setEditing('new')}>
-            <PlusIcon size={14} /> {t('profiles.add')}
-          </Button>
-        </>
-      }
-    >
-      <p className="m-0 mb-4 text-[13.5px] text-ink-muted">{t('profiles.intro')}</p>
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <ModeRadios
-          label={t('profiles.kindLabel')}
-          value={kind}
-          onChange={setKind}
-          options={[
-            { value: 'all' as KindFilter, label: t('profiles.allKinds') },
-            ...kinds.map((k) => ({
-              value: k as KindFilter,
-              label: t(`profiles.kind.${k}`),
-            })),
-          ]}
-          testId="profiles-kind-filter"
-        />
-        <Input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder={t('profiles.search')}
-          aria-label={t('profiles.search')}
-          className="w-full sm:w-56"
-        />
-      </div>
-      {list.isLoading && <Loading />}
-      <ErrorBox error={list.error} />
-      {list.isSuccess && !all.length && (
-        <Empty>
-          {t('profiles.none')} {t('profiles.noneHint')}
-        </Empty>
-      )}
-      {list.isSuccess && all.length > 0 && !items.length && <Empty>{t('profiles.noMatch')}</Empty>}
-      {items.length > 0 && (
-        <>
-          {/* 1.5.1 convention: the shared table, one card per profile when it does not fit */}
-          <div className="-mx-[22px]">
-            <DataTable
-              layout={layout}
-              columns={layout.columns}
-              rows={items}
-              rowKey={(p) => p.id}
-              rowProps={(p) => ({ 'data-testid': `profile-row-${p.id}` })}
-              testId="profiles-table"
-              cardsWhenNarrow
-            />
-          </div>
-        </>
-      )}
+    <>
+      <Card
+        title={t('profiles.title')}
+        anchor={cardAnchor('connectionProfiles')}
+        actions={
+          <>
+            <ColumnsMenu layout={layout} labelOf={(id) => labelOf(cols, id)} />
+            <Button variant="primary" size="sm" onClick={() => setEditing('new')}>
+              <PlusIcon size={14} /> {t('profiles.add')}
+            </Button>
+          </>
+        }
+      >
+        <p className="m-0 mb-4 text-[13.5px] text-ink-muted">{t('profiles.intro')}</p>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <ModeRadios
+            label={t('profiles.kindLabel')}
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: 'all' as KindFilter, label: t('profiles.allKinds') },
+              ...kinds.map((k) => ({
+                value: k as KindFilter,
+                label: t(`profiles.kind.${k}`),
+              })),
+            ]}
+            testId="profiles-kind-filter"
+          />
+          <Input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={t('profiles.search')}
+            aria-label={t('profiles.search')}
+            className="w-full sm:w-56"
+          />
+        </div>
+        {list.isLoading && <Loading />}
+        <ErrorBox error={list.error} />
+        {list.isSuccess && !all.length && (
+          <Empty>
+            {t('profiles.none')} {t('profiles.noneHint')}
+          </Empty>
+        )}
+        {list.isSuccess && all.length > 0 && !items.length && (
+          <Empty>{t('profiles.noMatch')}</Empty>
+        )}
+        {items.length > 0 && (
+          <>
+            {/* 1.5.1 convention: the shared table, one card per profile when it does not fit */}
+            <div className="-mx-[22px]">
+              <DataTable
+                layout={layout}
+                columns={layout.columns}
+                rows={items}
+                rowKey={(p) => p.id}
+                rowProps={(p) => ({ 'data-testid': `profile-row-${p.id}` })}
+                testId="profiles-table"
+                cardsWhenNarrow
+              />
+            </div>
+          </>
+        )}
 
-      <ProfileForm
-        open={editing !== null}
-        onClose={() => setEditing(null)}
-        profile={editing && editing !== 'new' ? editing : undefined}
-        defaultKind={kind === 'all' ? 'snmp' : kind}
-      />
-      {testing && isInfraProfile(testing) && (
-        <InfraProfileTestDialog profile={testing} onClose={() => setTesting(null)} />
-      )}
-      {testing && !isInfraProfile(testing) && (
-        <ProfileTestDialog
-          open
-          onClose={() => setTesting(null)}
-          kind={testing.kind}
-          name={testing.name}
-          profileId={testing.id}
+        <ProfileForm
+          open={editing !== null}
+          onClose={() => setEditing(null)}
+          profile={editing && editing !== 'new' ? editing : undefined}
+          defaultKind={kind === 'all' ? 'snmp' : kind}
         />
-      )}
-      <ProfileUsageDialog
-        profile={usage?.p ?? null}
-        blocked={usage?.blocked}
-        onClose={() => setUsage(null)}
-      />
-      <ConfirmDialog
-        open={deleting !== null}
-        title={deleting ? t('profiles.deleteTitle', { name: deleting.name }) : ''}
-        message={t('profiles.deleteConfirm')}
-        onConfirm={() => deleting && del.mutate(deleting)}
-        onClose={() => setDeleting(null)}
-        busy={del.isPending}
-        error={del.error}
-      />
-    </Card>
+        {testing && isInfraProfile(testing) && (
+          <InfraProfileTestDialog profile={testing} onClose={() => setTesting(null)} />
+        )}
+        {testing && !isInfraProfile(testing) && (
+          <ProfileTestDialog
+            open
+            onClose={() => setTesting(null)}
+            kind={testing.kind}
+            name={testing.name}
+            profileId={testing.id}
+          />
+        )}
+        <ProfileUsageDialog
+          profile={usage?.p ?? null}
+          blocked={usage?.blocked}
+          onClose={() => setUsage(null)}
+        />
+        <ConfirmDialog
+          open={deleting !== null}
+          title={deleting ? t('profiles.deleteTitle', { name: deleting.name }) : ''}
+          message={t('profiles.deleteConfirm')}
+          onConfirm={() => deleting && del.mutate(deleting)}
+          onClose={() => setDeleting(null)}
+          busy={del.isPending}
+          error={del.error}
+        />
+      </Card>
+      {/* [idea-S9] one login for several protocols (hidden while infra is OFF and none exist) */}
+      <CredentialAccountsCard />
+    </>
   );
 }

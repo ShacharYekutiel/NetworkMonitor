@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { Api, HTTP_TARGET_URL, MIN_INTERVAL, apiAs, card, defaultGroupId, httpTarget, loginViaApi, uid, waitForSensor } from '../lib/helpers';
+import { Api, HTTP_TARGET_URL, MIN_INTERVAL, apiAs, card, defaultGroupId, httpTarget, loginViaApi, uid, waitForSensor, lbl } from '../lib/helpers';
 import {
   TG_BAD_TOKEN,
   TG_CHAT_OK,
@@ -49,7 +49,7 @@ test('create a Telegram channel in the UI and send a test message', async ({ pag
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(chName);
-  await dlg.getByLabel('Type').selectOption('telegram');
+  await dlg.getByLabel(lbl('Type')).selectOption('telegram');
   const token = dlg.getByLabel(/^Bot token/);
   await expect(token).toHaveAttribute('type', 'password');
   await token.fill(TG_VALID_TOKEN);
@@ -90,7 +90,7 @@ test('editing keeps the stored token (write-only field)', async ({ page }) => {
   const token = dlg.getByLabel(/^Bot token/);
   await expect(token).toHaveValue('');
   await expect(token).toHaveAttribute('placeholder', /stored/i);
-  await dlg.getByLabel(/Silent/i).check();
+  await dlg.getByLabel(lbl(/Silent/i)).check();
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
   const ch = await api.get(`/api/notification-channels/${channelId}`);
@@ -111,7 +111,7 @@ test('wrong token -> test shows the Telegram error (502 telegram_error)', async 
   await page.getByRole('button', { name: 'Add channel' }).click();
   const dlg = page.getByRole('dialog');
   await dlg.getByLabel(/^Name/).fill(badName);
-  await dlg.getByLabel('Type').selectOption('telegram');
+  await dlg.getByLabel(lbl('Type')).selectOption('telegram');
   await dlg.getByLabel(/^Bot token/).fill(TG_BAD_TOKEN);
   await dlg.getByLabel(/^Chat ID/i).fill(TG_CHAT_OK);
   // Same as above: no default rule, so the existing-problems dialog (spec 109) does not open here.

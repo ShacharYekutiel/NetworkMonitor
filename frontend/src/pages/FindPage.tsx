@@ -25,6 +25,10 @@ import {
   th as baseTh,
 } from '../components/ui';
 import { formatDateTime, formatRelative } from '../lib/format';
+// [idea-S2] one Find across the system (only while an infra area or the AWS inventory is ON)
+import { SystemResults } from '../components/find/SystemResults';
+import { useInfraT } from '../i18n/infra';
+import { useInfraAreasOn, useInfraFeature } from '../hooks/infraFeatures';
 import { colonMac, parseSearchInput, portLink } from '../lib/ports';
 
 const th = baseTh;
@@ -222,19 +226,38 @@ function BestCard({ best, others }: { best: MacLocation; others: MacLocation[] }
   );
 }
 
+function SystemHelp() {
+  const ti = useInfraT();
+  return <p className="m-0 mx-1 text-[13px] text-ink-subtle">{ti('find2.help')}</p>;
+}
+
 export function FindPage() {
   const menu = useEntityMenu();
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
+  const infraOn = useInfraAreasOn(); // [idea-S2]
+  const aws = useInfraFeature('aws_inventory');
+  const awsOn = aws.on;
+  const system = infraOn || awsOn;
+  // [1.10 T2] the top bar sends `?q=` for any text: while the system search is on, a `q` that is not
+  // a MAC is a name (as `?name=`), not a MAC query that fails validation under the name results.
+  // Until the settings are loaded such a `q` waits; with the system search OFF it is a MAC query as before.
+  const qParam = params.get('q');
+  const qIsName = !!qParam && !parseSearchInput(qParam) && (system || !aws.loaded);
   const urlQuery: MacSearchQuery | null = params.get('ip')
     ? { ip: params.get('ip') as string }
-    : params.get('q')
-      ? { q: params.get('q') as string }
+    : qParam && !qIsName
+      ? { q: qParam }
       : null;
-  const [input, setInput] = useState(params.get('ip') ?? params.get('q') ?? '');
+  // [idea-S2] a name (not a MAC / IP) is searched across the system only: `?name=`
+  const nameQuery = system ? (params.get('name') ?? (qIsName ? (qParam as string) : '')) : '';
+  const term = params.get('ip') ?? params.get('q') ?? nameQuery;
+  const [input, setInput] = useState(
+    params.get('ip') ?? params.get('q') ?? params.get('name') ?? '',
+  );
   const [invalid, setInvalid] = useState(false);
   useEffect(() => {
-    setInput(params.get('ip') ?? params.get('q') ?? '');
+    setInput(params.get('ip') ?? params.get('q') ?? params.get('name') ?? '');
   }, [params]);
 
   const q = useQuery({
@@ -246,6 +269,11 @@ export function FindPage() {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const parsed = parseSearchInput(input);
+    if (!parsed && system && input.trim().length >= 2) {
+      setInvalid(false);
+      setParams({ name: input.trim() });
+      return;
+    }
     setInvalid(!parsed);
     if (!parsed) return;
     setParams('ip' in parsed ? { ip: parsed.ip } : { q: parsed.q });
@@ -282,7 +310,11 @@ export function FindPage() {
           {t('find.search')}
         </Button>
       </form>
-      {!urlQuery && <p className="m-0 mx-1 text-[13px] text-ink-subtle">{t('find.help')}</p>}
+      {!urlQuery && !term && (
+        <p className="m-0 mx-1 text-[13px] text-ink-subtle">{t('find.help')}</p>
+      )}
+      {system && !term && <SystemHelp />}
+      {system && term && <SystemResults term={term} />}
       {invalid && (
         <ErrorBox error={new Error(t('errors.validation_error') + ' ' + t('find.invalidHint'))} />
       )}

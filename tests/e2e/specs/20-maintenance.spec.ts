@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { Api, apiAs, clearWebhookRecords, defaultGroupId, loginViaApi, uid } from '../lib/helpers';
+import { Api, apiAs, clearWebhookRecords, defaultGroupId, loginViaApi, uid, lbl } from '../lib/helpers';
 import { raw } from '../lib/lab';
 import { createWebhook, hooks, httpDevice, quiet, resetClock, rule, setClock, shot2b, target, waitStatus } from '../lib/lab2b';
 
@@ -147,23 +147,29 @@ test('weekly window: occurrences preview in the drawer and the API; schedule tex
   await page.getByRole('main').getByRole('button', { name: 'Add maintenance window' }).click();
   const dlg = page.getByRole('dialog');
   const name = uid('Weekly backup');
+  // Pick a weekday three days from today (UTC) so the 02:00-03:30 window is never active
+  // while the test runs (an active window is listed under "Active now", not "Recurring").
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const jsDay = (new Date().getUTCDay() + 3) % 7;
+  const isoDay = jsDay === 0 ? 7 : jsDay;
+  const dayName = DAYS[jsDay];
   await dlg.getByLabel(/^Name/).fill(name);
   await dlg.getByRole('group', { name: 'Applies to' }).getByRole('radio', { name: 'Device', exact: true }).check();
   await dlg.locator('select').filter({ has: page.locator(`option[value="${dev.device.id}"]`) }).selectOption(String(dev.device.id));
   await dlg.getByRole('button', { name: 'Weekly' }).click();
-  await dlg.getByRole('button', { name: /^Sun/ }).click();
+  await dlg.getByRole('button', { name: new RegExp(`^${dayName}`) }).click();
   await dlg.getByLabel(/^Start time/).fill('02:00');
   await dlg.getByLabel(/^Duration/).fill('90');
   await expect(dlg.getByText(/Next occurrences/)).toBeVisible();
   await dlg.getByRole('button', { name: 'Save' }).click();
   await expect(dlg).toBeHidden();
   const w = (await api.get(`/api/maintenance-windows?device_id=${dev.device.id}`)).items.find((x: any) => x.name === name);
-  expect(w).toMatchObject({ kind: 'weekly', weekdays: [7], start_time: '02:00', duration_min: 90, timezone: 'UTC', starts_at: null, ends_at: null });
+  expect(w).toMatchObject({ kind: 'weekly', weekdays: [isoDay], start_time: '02:00', duration_min: 90, timezone: 'UTC', starts_at: null, ends_at: null });
   const occ = (await api.get(`/api/maintenance-windows/${w.id}/occurrences?days=14`)).items;
   expect(occ.length === 2 || occ.length === 3).toBe(true);
   for (const o of occ) {
     const s = new Date(o.start);
-    expect(s.getUTCDay()).toBe(0);
+    expect(s.getUTCDay()).toBe(jsDay);
     expect(s.getUTCHours()).toBe(2);
     expect(s.getUTCMinutes()).toBe(0);
     expect(Date.parse(o.end) - Date.parse(o.start)).toBe(90 * 60_000);
@@ -172,7 +178,7 @@ test('weekly window: occurrences preview in the drawer and the API; schedule tex
   const row = page.locator('section').filter({ has: page.getByRole('heading', { name: /^Recurring/ }) });
   await expect(row).toContainText(name);
   // en text per i18n maintenance.scheduleWeekly ("Every {{days}} at {{time}} · {{duration}}").
-  await expect(row).toContainText(/Every Sun at 02:00 · 1h 30m/);
+  await expect(row).toContainText(new RegExp(`Every ${dayName} at 02:00 · 1h 30m`));
   // Edit -> preview from /occurrences.
   await row.locator('li').filter({ hasText: name }).getByRole('button', { name: 'Edit' }).click();
   await expect(page.getByRole('dialog').getByText(/Next occurrences/)).toBeVisible();
@@ -202,8 +208,9 @@ test('weekly window: occurrences preview in the drawer and the API; schedule tex
   expect(w2.timezone).toBe('Asia/Jerusalem');
   const occ2 = (await api.get(`/api/maintenance-windows/${w.id}/occurrences?days=14`)).items;
   for (const o of occ2) {
-    // 02:00 in Jerusalem = 00:00Z (IST, UTC+2) in November.
-    expect(new Date(o.start).toISOString()).toMatch(/T00:00:00/);
+    // 02:00 wall time in Jerusalem, whatever the date's offset (UTC+2 or UTC+3).
+    const hm = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(o.start));
+    expect(hm).toBe('02:00');
   }
   expect((await raw(api, 'PUT', '/api/settings', { timezone: 'Mars/Olympus' })).status).toBe(422);
   await api.put('/api/settings', { timezone: 'UTC' });
@@ -212,7 +219,7 @@ test('weekly window: occurrences preview in the drawer and the API; schedule tex
 
 test('settings page has a time-zone select', async ({ page }) => {
   await loginViaApi(page, undefined, '/settings');
-  const sel = page.getByLabel(/Time zone/);
+  const sel = page.getByLabel(lbl(/Time zone/));
   await expect(sel).toBeVisible();
   await expect(sel).toHaveValue('UTC');
 });

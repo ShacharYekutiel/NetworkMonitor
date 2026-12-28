@@ -15,7 +15,7 @@ import {
 import { useShell } from '../../shell/shellContext';
 import { GroupList, GroupTitle, ListRow } from '../../ui';
 import { useFeatures } from '../../../hooks/features';
-import { ingestOn } from '../../../lib/features';
+import { flowsPageOn, ingestOn } from '../../../lib/features';
 import { Section } from './Section';
 import type { IconC } from './shared';
 
@@ -27,7 +27,7 @@ export function ScreensNav() {
     { key: 'map', to: '/topology', icon: MapIcon, on: true },
     { key: 'events', to: '/events', icon: ClockIcon, on: true },
     { key: 'logs', to: '/logs', icon: LogsIcon, on: ingestOn(features) },
-    { key: 'flows', to: '/flows', icon: FlowIcon, on: !!features.flows },
+    { key: 'flows', to: '/flows', icon: FlowIcon, on: flowsPageOn(features) },
     {
       key: 'newDevices',
       to: '/new-devices',

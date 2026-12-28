@@ -30,6 +30,14 @@ DEFAULTS: dict[str, int] = {
     # [1.9.0] the config ZIP's device cap is the [ops] setting config_export_direct_max_devices
     # (api.configbackup.DIRECT_LIMIT_KEY); the former `config_export_max_devices` was folded
     # into it. A row of the old key left in the settings table is ignored (services.settings).
+    # [1.10.0] [idea-S6] the assistant's AWS inventory / infrastructure tools
+    # (assistant.tools_infra; were CLOUD_MAX, CHANGES_MAX, CHANGES_DAYS, OBJECTS_MAX): rows of one
+    # answer (a larger `limit` asked by the model is cut and the answer marked truncated) and the
+    # longest range of AWS changes in days (longer -> range_too_large)
+    "assistant_infra_cloud_max": 100,
+    "assistant_infra_changes_max": 200,
+    "assistant_infra_changes_days": 31,
+    "assistant_infra_objects_max": 100,
 }
 KEYS = tuple(DEFAULTS)
 # validation bounds of the settings: >= 1 (0 would read nothing); the upper bound only keeps

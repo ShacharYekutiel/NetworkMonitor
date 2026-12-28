@@ -155,7 +155,8 @@ async def run(
         writer.close()
     except TimeoutError:
         return fail("connect", "timeout", "timed out")
-    except (OSError, EgressBlocked) as exc:
+    # [1.10.0] + httpx.HTTPError: a name that does not resolve (was a 500)
+    except (OSError, EgressBlocked, httpx.HTTPError) as exc:
         return fail("connect", "unreachable", f"{type(exc).__name__}: {exc}"[:200])
     steps.append({"step": "connect", "ok": True, "detail": f"{host}:{port}", "ms": _ms(t0)})
     # tls: the fingerprint, then the credential's rules without any credential

@@ -1,6 +1,7 @@
 // [1.3.1] Search over every Settings tab (src/lib/settingsIndex.ts).
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { InfraFeatureName } from '../lib/infraFeatures';
 import type { Features } from '../api/types';
 import {
   featureTab,
@@ -83,9 +84,12 @@ function useScrollTarget(target: Target | null) {
 
 export function SettingsSearch({
   features,
+  infra,
   onTab,
 }: {
   features: Features;
+  /** [1.10] infrastructure-line switches: their cards are searchable only while on */
+  infra?: Partial<Record<InfraFeatureName, boolean>>;
   onTab: (tab: SettingsTab) => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -101,8 +105,8 @@ export function SettingsSearch({
   const docs = useMemo(() => {
     const cur = i18n.getFixedT(lang);
     const en = lang === 'en' ? undefined : i18n.getFixedT('en');
-    return buildDocs(settingsEntries(), (k) => cur(k), en && ((k) => en(k)));
-  }, [i18n, lang]);
+    return buildDocs(settingsEntries(infra), (k) => cur(k), en && ((k) => en(k)));
+  }, [i18n, lang, infra]);
   const results = useMemo(() => searchSettings(docs, query), [docs, query]);
   useEffect(() => setActive(0), [query]);
 

@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import en from './locales/en.json';
 import he from './locales/he.json';
+import helpEn from './locales/help.en.json'; // [help] merged under `help.*` (i18n/index.ts)
+import helpHe from './locales/help.he.json';
 import {
   CLASSIFIED_BY,
   CONFIDENCES,
@@ -38,8 +40,10 @@ function flatten(obj: Tree, prefix = ''): Record<string, string> {
   return out;
 }
 
-const enFlat = flatten(en as Tree);
-const heFlat = flatten(he as Tree);
+// [help] the (i) help catalog is part of the same tree: parity, empty texts, interpolation variables and
+// the static keys below cover it too (its own checks: help.test.ts)
+const enFlat = flatten({ ...(en as Tree), help: helpEn as Tree });
+const heFlat = flatten({ ...(he as Tree), help: helpHe as Tree });
 
 const PLURAL_RE = /_(zero|one|two|few|many|other)$/;
 /** Key set with i18next plural suffixes folded into their base key. */
@@ -71,6 +75,12 @@ function sourceFiles(dir: string): string[] {
 describe('i18n', () => {
   it('he and en have identical keys (plural forms folded)', () => {
     expect(baseKeys(heFlat)).toEqual(baseKeys(enFlat));
+  });
+
+  it('[help] the help catalog is its own file: the main catalogs have no `help` root', () => {
+    expect('help' in en).toBe(false);
+    expect('help' in he).toBe(false);
+    expect(Object.keys(enFlat).filter((k) => k.startsWith('help.')).length).toBeGreaterThan(0);
   });
 
   it('plural keys define every plural category of their language', () => {

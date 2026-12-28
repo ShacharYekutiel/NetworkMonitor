@@ -296,7 +296,7 @@ TABLE_FORBIDDEN_CONFIG = ("oid", "percent_of_oid", "label")
 
 
 def _sensor_entry(e: dict[str, Any], path: str) -> dict[str, Any]:
-    from netmon.poller.sensor_types import SENSOR_TYPES
+    from netmon.poller.sensor_types import FEATURE_TYPES, SENSOR_TYPES
 
     _keys(e, path, SENSOR_KEYS, ("kind", "type", "name"))
     type_ = e["type"]
@@ -305,6 +305,8 @@ def _sensor_entry(e: dict[str, Any], path: str) -> dict[str, Any]:
         or type_ not in SENSOR_TYPES
         or SENSOR_TYPES[type_].passive
         or SENSOR_TYPES[type_].binding_only  # [infra-F0] same message as before F0
+        or type_ in FEATURE_TYPES  # [1.10] AWS state sensors are added per device, never by
+        # a template (a template would create them whatever the feature state)
     ):
         # [2b-3] passive event sensors are never created by templates
         raise TemplateError(_join(path, "type"), f"unknown sensor type: {type_}")

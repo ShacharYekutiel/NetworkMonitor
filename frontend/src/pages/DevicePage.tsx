@@ -63,6 +63,7 @@ import { TrapsView } from '../components/logs/TrapsView';
 import { ConfigTab } from '../components/configbackup/ConfigTab';
 import { NewDevicesBadge } from '../components/newdevices/NewDevicesBadge';
 import { SnmpSourceLine } from '../components/SnmpSource';
+import { TemplateSyncCard } from '../components/templatesync/TemplateSyncCard'; // [idea-S5]
 import { ServerLayout, isServerTab, useServerKind } from '../components/infra/server/ServerLayout';
 
 type DeviceTab = 'ports' | 'sensors' | 'logs' | 'timeline' | 'config';
@@ -552,24 +553,26 @@ export function DevicePage() {
       )}
       {!(serverKind && isServerTab(rawTab)) && (
         <>
-      {tab === 'logs' && <DeviceLogs deviceId={d.id} />}
-      {tab === 'timeline' && <TimelineTab deviceId={d.id} />}
-      {tab === 'config' && <ConfigTab device={d} />}
-      {tab === 'ports' && <PortsTab device={d} />}
-      {tab === 'sensors' && (
-        <>
-          <DeviceSensorsCard
-            deviceId={d.id}
-            sensors={sensors.data?.items}
-            loading={sensors.isLoading}
-            error={sensors.error}
-            isAdmin={isAdmin}
-          />
-          <Card title={t('devices.recentEvents')} bodyClassName="p-0">
-            {events.data ? <EventsTable events={events.data.items} /> : <Loading />}
-          </Card>
-        </>
-      )}
+          {tab === 'logs' && <DeviceLogs deviceId={d.id} />}
+          {tab === 'timeline' && <TimelineTab deviceId={d.id} />}
+          {tab === 'config' && <ConfigTab device={d} />}
+          {tab === 'ports' && <PortsTab device={d} />}
+          {tab === 'sensors' && (
+            <>
+              <DeviceSensorsCard
+                deviceId={d.id}
+                sensors={sensors.data?.items}
+                loading={sensors.isLoading}
+                error={sensors.error}
+                isAdmin={isAdmin}
+              />
+              {/* [idea-S5] only for a device with a device template that has tables (admin) */}
+              {isAdmin && <TemplateSyncCard deviceId={d.id} />}
+              <Card title={t('devices.recentEvents')} bodyClassName="p-0">
+                {events.data ? <EventsTable events={events.data.items} /> : <Loading />}
+              </Card>
+            </>
+          )}
         </>
       )}
 

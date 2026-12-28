@@ -16,7 +16,13 @@ from netmon.db.engine import make_engine
 from netmon.db.migrate import migration_head, run_migrations
 from netmon.runtime import LockHeldError, Runtime
 from netmon.services import retention
-from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, make_settings, requires_db
+from tests.conftest import (
+    TEST_DATABASE_URL,
+    _plain,
+    db_url_for,
+    make_settings,
+    requires_db,
+)
 from tests.test_poller import _check_history
 
 pytestmark = requires_db

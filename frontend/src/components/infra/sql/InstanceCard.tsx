@@ -43,6 +43,7 @@ import { SqlAboutText } from '../credentials/DbTestDialog';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
 import { limitAnchor } from '../settings/InfraLimits';
 import { AgDialog, type AgOffer } from './AgDialog';
+import { NetCause } from '../../NetCause';
 
 /** The device's `mssql_instance` binding ids (from its bindings; none while the feature is OFF). */
 export function useSqlBindingIds(deviceId: number): number[] {
@@ -83,6 +84,7 @@ function CollectionLine({ s }: { s: SqlSource }) {
           {ti('s3.card.failed', { step: c.error_step ?? '—' })}{' '}
           {serverText(c.error, c.error_l10n, i18n.language)}
         </span>
+        <NetCause cause={c.cause} hints={c.hints} className="mt-1" />
       </Notice>
     );
   if (s.stale)
@@ -232,15 +234,14 @@ function SqlPrivileges({ s }: { s: SqlSource }) {
         </Banner>
       )}
       {/* the skip-rule count is the card's own line below (with the setting's link) */}
-      <PrivilegeReportView
-        report={p}
-        title={false}
-        source="db"
-        omitNotes={['databases_skipped']}
-      />
+      <PrivilegeReportView report={p} title={false} source="db" omitNotes={['databases_skipped']} />
       {/* [infra-S5] owner item 40: databases the skip rule kept the check out of (a count only) */}
       {databasesSkippedOf(p) !== null && (
-        <p className="m-0 text-[13px] text-ink-muted" data-testid="sql-dbs-skipped" data-n={databasesSkippedOf(p)}>
+        <p
+          className="m-0 text-[13px] text-ink-muted"
+          data-testid="sql-dbs-skipped"
+          data-n={databasesSkippedOf(p)}
+        >
           {ti('s5.card.dbsSkipped', {
             count: databasesSkippedOf(p)!,
             n: formatNumber(databasesSkippedOf(p)!, 0),

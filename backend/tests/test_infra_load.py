@@ -38,6 +38,9 @@ INFRA_KEYS = {
     "stretched_sensors",
     "slowest",
     "since",
+    # [1.10.0] ש7 (api.md § [1.10.0] Poll robustness): additive, next to the waiting runs
+    "stuck_runs",
+    "poll_write_timeouts",
 }
 
 

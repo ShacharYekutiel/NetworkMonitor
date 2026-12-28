@@ -7,7 +7,8 @@ import i18n from '../i18n';
 import type { ExistingProblemsPreview, NotificationChannel } from '../api/types';
 import { settle, stubFetch } from '../test/mutationRace';
 import { authRoutes, Wrap } from '../test/v13';
-import { RuleModal } from './NotificationsPage';
+import { ChannelModal, RuleModal } from './NotificationsPage';
+import { expectEveryFieldHasHelp, HelpOn } from '../test/help';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -117,4 +118,52 @@ describe('alert rule dialog: existing problems choice', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url === '/api/alert-rules')).toBe(true);
     expect(onCreated.mock.calls[0][1]).toBe('summary');
   });
+});
+
+describe('[help] alert rule and channel dialogs: every field has its (i) help', () => {
+  it('rule: selected scope, escalation and reminders, existing problems', async () => {
+    stubFetch((method, url) => {
+      if (method === 'POST' && url.startsWith('/api/alert-rules/existing-problems/preview'))
+        return { status: 200, body: preview({ rule_id: null }) };
+      return authRoutes(method, url);
+    });
+    render(
+      <Wrap auth>
+        <HelpOn>
+          <RuleModal open onClose={() => {}} channels={channels} />
+        </HelpOn>
+      </Wrap>,
+    );
+    await settle();
+    fireEvent.click(screen.getByRole('checkbox', { name: /^mail/ }));
+    await screen.findByTestId('existing-choice-summary', {}, { timeout: 3000 });
+    fireEvent.click(screen.getByRole('radio', { name: /Selected sensors/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Escalation and reminders/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Escalate if not acknowledged' }));
+    fireEvent.click(
+      screen.getByRole('checkbox', { name: 'Remind until acknowledged or recovered' }),
+    );
+    const r = expectEveryFieldHasHelp(screen.getByRole('dialog'));
+    expect(r.covered).toBe(r.fields);
+    expect(r.fields).toBeGreaterThan(15);
+  });
+
+  for (const type of ['email', 'webhook', 'telegram', 'teams'] as const) {
+    it(`channel: ${type}`, async () => {
+      stubFetch((method, url) => authRoutes(method, url));
+      render(
+        <Wrap auth>
+          <HelpOn>
+            <ChannelModal open onClose={() => {}} offerDefaultRule />
+          </HelpOn>
+        </Wrap>,
+      );
+      await settle();
+      fireEvent.change(screen.getByRole('combobox', { name: /Type/ }), {
+        target: { value: type },
+      });
+      const r = expectEveryFieldHasHelp(screen.getByRole('dialog'));
+      expect(r.covered).toBe(r.fields);
+    });
+  }
 });

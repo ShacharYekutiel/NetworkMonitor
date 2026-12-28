@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid, WEBHOOK_URL } from '../lib/helpers';
+import { Api, apiAs, BASE_URL, loginViaApi, SCREENSHOT_DIR, uid, WEBHOOK_URL, lbl } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
 
 // [default-rule] 90 — the system never creates an alert rule by itself, so the notifications page offers one:
@@ -86,7 +86,7 @@ async function fillChannel(page: Page, name: string, lang: 'en' | 'he' = 'en') {
   const dlg = page.getByRole('dialog', { name: T('channels.add', {}, lang), exact: true });
   await expect(dlg).toBeVisible();
   await dlg.getByLabel(new RegExp(`^${T('common.name', {}, lang)}`)).fill(name);
-  await dlg.getByLabel(T('channels.type', {}, lang)).selectOption('webhook');
+  await dlg.getByLabel(lbl(T('channels.type', {}, lang))).selectOption('webhook');
   await dlg.getByRole('textbox', { name: new RegExp(`^${T('channels.url', {}, lang)}`) }).fill(`${WEBHOOK_URL}/hook`);
   return dlg;
 }

@@ -71,7 +71,7 @@ describe('[if-noise] important ports card', () => {
       />,
     );
     expect(screen.getByTestId('important-legacy-notice')).toBeTruthy();
-    fireEvent.click(screen.getByLabelText(/critical interface sensor/));
+    fireEvent.click(screen.getByRole('checkbox', { name: /critical interface sensor/ }));
     fireEvent.change(screen.getByTestId('important-pattern'), { target: { value: '(a)\\1' } });
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);

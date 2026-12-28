@@ -1,0 +1,69 @@
+Current configuration:
+!
+version "8.4.11"
+switch-type "Lenovo ThinkSystem NE2572 RackSwitch"
+iscli-new
+!
+hostname "enos-sw1"
+!
+access user administrator-password "XSECRETXadm0fake"
+access user operator-password XSECRETXop0fake
+access user user-password "XSECRETXusr0fake"
+access user 1 name "backup"
+access user 1 level operator
+access user 1 password "XSECRETXu1fake"
+access user 1 enable
+!
+snmp-server read-community "XSECRETXro0fake"
+snmp-server read-community-additional "XSECRETXro1fake"
+snmp-server write-community "XSECRETXrw0fake"
+snmp-server write-community-additional XSECRETXrw1fake
+snmp-server host 10.0.0.9 "XSECRETXtrap0fake"
+snmp-server user 1 name "mon"
+snmp-server user 1 authentication-protocol sha authentication-password "XSECRETXauth0fake"
+snmp-server user 1 privacy-protocol aes privacy-password "XSECRETXpriv0fake"
+snmp-server community 1 index "idx1"
+snmp-server community 1 name "XSECRETXcomm0fake"
+snmp-server community 1 user-name "XSECRETXcomm1fake"
+!
+radius-server enable
+radius-server primary-host 10.0.0.21 key "XSECRETXrad0fake"
+radius-server secondary-host 10.0.0.22 key XSECRETXrad1fake
+radius-server key "XSECRETXrad2fake"
+radius-server secondary-key "XSECRETXrad3fake"
+tacacs-server primary-host 10.0.0.31 key "XSECRETXtac0fake"
+tacacs-server secondary-host 10.0.0.32 key XSECRETXtac1fake
+tacacs-server key encrypted "XSECRETXtac2fake"
+!
+ntp enable
+ntp primary-server 10.0.0.41 MGT
+ntp primary-key 1
+ntp trusted-key 1
+ntp message-digest-key 1 md5-key "XSECRETXntp0fake"
+ntp message-digest-key 2 md5-ekey "XSECRETXntp1fake"
+ntp authentication-key 3 md5 XSECRETXntp2fake
+!
+interface port 1
+	description "uplink"
+	exit
+!
+portchannel 53 lacp key 1000
+vlag adminkey 1000 enable
+!
+router ospf
+	area 0 enable
+	message-digest-key 1 md5-key "XSECRETXospf0fake"
+	exit
+!
+router bgp
+	as 65001
+	neighbor 1 remote-address 10.0.0.51
+	neighbor 1 password "XSECRETXbgp0fake"
+	exit
+!
+router vrrp
+	interface 1 authentication password
+	interface 1 password "XSECRETXvrrp0fake"
+	exit
+!
+end

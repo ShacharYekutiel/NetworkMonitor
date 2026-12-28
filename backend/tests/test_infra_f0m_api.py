@@ -10,7 +10,7 @@ import asyncpg
 import httpx
 import pytest
 
-from netmon.poller.sensor_types import BINDING_ONLY_SOURCES, SENSOR_TYPES_ORDER
+from netmon.poller.sensor_types import BINDING_ONLY_SOURCES, FEATURE_TYPES, SENSOR_TYPES_ORDER
 from netmon.templates.library import TemplateError, validate_template
 from tests.conftest import _plain, make_device, requires_db
 
@@ -68,7 +68,7 @@ async def test_sensor_types_list(rt: Any, admin: httpx.AsyncClient) -> None:
     items = (await admin.get("/api/sensor-types")).json()["items"]
     # every infrastructure area OFF: exactly today's list
     assert [i["type"] for i in items] == [
-        t for t in SENSOR_TYPES_ORDER if t not in BINDING_ONLY_SOURCES
+        t for t in SENSOR_TYPES_ORDER if t not in BINDING_ONLY_SOURCES and t not in FEATURE_TYPES
     ]
     assert all("binding_only" not in i and "source" not in i for i in items)
     # an infrastructure area ON lists them with the flag (the add-sensor UI hides them)
@@ -78,7 +78,8 @@ async def test_sensor_types_list(rt: Any, admin: httpx.AsyncClient) -> None:
     finally:
         rt.features.values.pop("infra_servers", None)
     by = {i["type"]: i for i in items}
-    assert [i["type"] for i in items] == SENSOR_TYPES_ORDER
+    # [1.10] a feature-owned type stays hidden while its own feature is OFF
+    assert [i["type"] for i in items] == [t for t in SENSOR_TYPES_ORDER if t not in FEATURE_TYPES]
     assert by["win_query"]["binding_only"] is True and by["win_query"]["source"] == "winrm"
     assert by["app_probe"]["source"] == "http" and by["db_query"]["source"] == "db"
 

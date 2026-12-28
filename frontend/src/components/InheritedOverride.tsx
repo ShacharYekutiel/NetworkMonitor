@@ -38,6 +38,7 @@ export function OverrideModeSelect({
   keep,
   labels,
   ariaLabel,
+  id,
 }: {
   value: KeepMode;
   onChange: (v: KeepMode) => void;
@@ -46,10 +47,13 @@ export function OverrideModeSelect({
   /** i18n keys per mode (default "noiseOv.mode.*") */
   labels?: Partial<Record<KeepMode, string>>;
   ariaLabel?: string;
+  /** [help] set by <Field help> while the help is on */
+  id?: string;
 }) {
   const { t } = useTranslation();
   return (
     <Select
+      id={id}
       value={value}
       data-testid={testId}
       aria-label={ariaLabel}
@@ -100,6 +104,7 @@ export function OverrideNumberInput({
   testId,
   ariaLabel,
   invalid,
+  id,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -109,9 +114,12 @@ export function OverrideNumberInput({
   testId?: string;
   ariaLabel?: string;
   invalid?: boolean;
+  /** [help] set by <Field help> while the help is on */
+  id?: string;
 }) {
   return (
     <Input
+      id={id}
       type="number"
       min={min}
       max={max}

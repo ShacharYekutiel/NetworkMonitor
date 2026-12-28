@@ -162,6 +162,13 @@ export const GlobeIcon = (p: P) => (
   </Svg>
 );
 
+// [1.10] the AWS cloud map
+export const CloudIcon = (p: P) => (
+  <Svg {...p}>
+    <path d="M7 18a4.5 4.5 0 01-.6-8.96A6 6 0 0118 8.5a4.75 4.75 0 01-.5 9.5H7z" />
+  </Svg>
+);
+
 // [2a] discovery / device classes
 export const RadarIcon = (p: P) => (
   <Svg {...p}>
@@ -219,6 +226,13 @@ export const QuestionIcon = (p: P) => (
   <Svg {...p}>
     <circle cx="12" cy="12" r="9" />
     <path d="M9.5 9.5a2.5 2.5 0 015 .5c0 1.5-2.5 2-2.5 3.5M12 17h.01" />
+  </Svg>
+);
+/** (i): the help button next to a setting (HelpTip) */
+export const InfoIcon = (p: P) => (
+  <Svg {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5M12 8h.01" />
   </Svg>
 );
 export const CheckIcon = (p: P) => (

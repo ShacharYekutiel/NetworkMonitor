@@ -34,6 +34,7 @@ import { ChatAccountsCard } from '../components/chatack/ChatAccounts';
 import { OperationsPrefsCard } from '../components/operations/OperationsPrefs';
 import { useReportButtonPref } from '../components/shell/ReportButton';
 import { RevokeTokensCheckbox, activeTokenCount } from '../components/RevokeTokens';
+import { LabelWithHelp, useHelpFieldId } from '../components/HelpTip';
 
 /** Theme and language of this browser / user (prototype: segmented control + language in the profile card). */
 function Preferences() {
@@ -41,6 +42,8 @@ function Preferences() {
   const { choice, setChoice } = useTheme();
   const { user, setUser } = useAuth();
   const [reportShown, setReportShown] = useReportButtonPref();
+  const themeId = useHelpFieldId();
+  const langId = useHelpFieldId();
   const lang = (i18n.language === 'he' ? 'he' : 'en') as Language;
   const chooseLang = (l: Language) => {
     if (l === lang) return;
@@ -54,8 +57,11 @@ function Preferences() {
   return (
     <div className="grid w-full gap-4">
       <div className="grid gap-1.5">
-        <span className="text-[13.5px] text-ink-muted">{t('theme.label')}</span>
+        <LabelWithHelp helpKey="help.account.theme" fieldId={themeId}>
+          <span className="text-[13.5px] text-ink-muted">{t('theme.label')}</span>
+        </LabelWithHelp>
         <SegmentedControl<ThemeChoice>
+          id={themeId}
           label={t('theme.label')}
           value={choice}
           onChange={setChoice}
@@ -67,8 +73,11 @@ function Preferences() {
         />
       </div>
       <div className="grid gap-1.5">
-        <span className="text-[13.5px] text-ink-muted">{t('common.language')}</span>
+        <LabelWithHelp helpKey="help.account.language" fieldId={langId}>
+          <span className="text-[13.5px] text-ink-muted">{t('common.language')}</span>
+        </LabelWithHelp>
         <SegmentedControl<Language>
+          id={langId}
           label={t('common.language')}
           value={lang}
           onChange={chooseLang}
@@ -86,7 +95,12 @@ function Preferences() {
           <span className="text-[14px] text-ink">{t('account.reportButton')}</span>
           <span className="text-xs text-ink-subtle">{t('account.reportButtonHint')}</span>
         </div>
-        <Switch checked={reportShown} onChange={setReportShown} label={t('account.reportButton')} />
+        <Switch
+          checked={reportShown}
+          onChange={setReportShown}
+          label={t('account.reportButton')}
+          help="help.account.reportButton"
+        />
       </div>
     </div>
   );
@@ -336,7 +350,7 @@ export function AccountPage() {
               }}
               className="grid gap-3"
             >
-              <Field label={t('users.email')}>
+              <Field label={t('users.email')} help="help.account.email">
                 <Input
                   type="email"
                   value={email}
@@ -375,7 +389,11 @@ export function AccountPage() {
           {!ldap && (
             <Card title={t('account.changePassword')}>
               <form onSubmit={submitPw} className="grid gap-3">
-                <Field label={t('account.currentPassword')} required>
+                <Field
+                  label={t('account.currentPassword')}
+                  required
+                  help="help.account.currentPassword"
+                >
                   <Input
                     type="password"
                     autoComplete="current-password"
@@ -388,6 +406,7 @@ export function AccountPage() {
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field
                     label={t('account.newPassword')}
+                    help="help.account.newPassword"
                     hint={t('validation.passwordLength')}
                     required
                   >
@@ -404,6 +423,7 @@ export function AccountPage() {
                   </Field>
                   <Field
                     label={t('account.confirmPassword')}
+                    help="help.account.confirmPassword"
                     hint={
                       confirm && confirm !== next ? (
                         <span className="text-status-down">{t('validation.passwordMismatch')}</span>

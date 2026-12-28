@@ -13,6 +13,7 @@ from netmon.api.errors import ApiError
 from netmon.auth import ldap_config, ldap_pure
 from netmon.auth.ldap_config import LdapSettingsIn
 from netmon.services import settings as settings_svc
+from netmon.util import netcause
 
 router = APIRouter()
 
@@ -63,7 +64,39 @@ def _check_secret_target(stored: Any, merged: dict[str, Any], partial: Any) -> N
 @router.post("/api/ldap/test")
 async def ldap_test(body: LdapTestIn, request: Request, _: Admin, rt: RT, session: DB) -> dict:
     cfg = await _config(session, rt, body.ldap)
-    return await request.app.state.directory.test_connection(cfg)
+    return _with_causes(await request.app.state.directory.test_connection(cfg))
+
+
+def _label_host(label: Any) -> str | None:
+    """`ldaps://dc1.example:636` / `dc1.example:389` → `dc1.example`."""
+    if not isinstance(label, str) or not label:
+        return None
+    h = netcause.host_of_url(label) if "://" in label else label.rsplit(":", 1)[0]
+    return (h or "").strip("[]") or None
+
+
+def _with_causes(out: dict[str, Any]) -> dict[str, Any]:
+    """[1.10.0] owner item 3: each failed server row gains `cause` / `hints` (a connection
+    failure only), and the answer gains `cause` / `hints` (the first such row's, while no
+    server answered). Every existing member unchanged."""
+    first: dict[str, Any] | None = None
+    for row in out.get("servers") or []:
+        if not isinstance(row, dict) or row.get("ok") or not row.get("error"):
+            continue
+        d = netcause.describe(str(row["error"]), host=_label_host(row.get("server")))
+        if d is not None:
+            row["cause"], row["hints"] = d["cause"], d["hints"]
+            first = first or row
+    if not any(isinstance(r, dict) and r.get("ok") for r in out.get("servers") or []):
+        src = first or {}
+        if first is None and not out.get("ok"):
+            d = netcause.describe(str(out.get("message") or ""))
+            src = d or {}
+        out["cause"] = src.get("cause")
+        out["hints"] = src.get("hints") or []
+    else:
+        out["cause"], out["hints"] = None, []
+    return out
 
 
 @router.post("/api/ldap/test-user")
@@ -79,9 +112,15 @@ async def ldap_test_user(
     outcome = await directory.authenticate(cfg, body.username, body.password, now=rt.clock.now())
     if not outcome.ok and not outcome.unavailable and outcome.reason != "empty_password":
         directory.guard.fail(key)
+    steps = [s.out() for s in outcome.steps]
+    failed = netcause.annotate_steps(  # [1.10.0] owner item 3
+        steps, host=_label_host(next((s.get("server") for s in steps if not s["ok"]), None))
+    )
     return {
         "ok": outcome.ok,
-        "steps": [s.out() for s in outcome.steps],
+        "steps": steps,
+        "cause": failed["cause"] if failed else None,
+        "hints": failed["hints"] if failed else [],
         "user": outcome.user.out() if outcome.user else None,
         "role": outcome.role,
         "reason": outcome.reason,

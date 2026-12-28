@@ -16,7 +16,16 @@ import {
   type SettingsInput,
   type Settings3b,
 } from '../../api/types';
-import { compactTokens, formatCost, kbReentry, parseCidrs, pctTone } from '../../lib/assistant';
+import {
+  compactTokens,
+  formatCost,
+  kbReentry,
+  parseCidrs,
+  pctTone,
+  resolveConnection,
+  type ReentrySource,
+} from '../../lib/assistant';
+import { endpoints4, qk4 } from '../../api/endpoints4';
 import { featureHints, featuresFromSettings } from '../../lib/features';
 import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
@@ -60,6 +69,7 @@ import {
 import { useAssistantErrorText, useAssistantStatus, useStatusLineText } from './common';
 import { ChatModelsCard } from './ChatModelsCard';
 import { ConnectionSettings } from './ConnectionSettings';
+import { keyCanConfirm, PrivateKeyInput } from '../aws/ReentryFields';
 
 // ---------------------------------------------------------------------------
 // Scalar settings (PUT /api/settings)
@@ -929,8 +939,15 @@ function StatusHero({ s, on }: { s: AssistantSettings; on: boolean }) {
           <bdi dir="ltr" className="font-display">
             {s.model_id}
           </bdi>
-          {' · '}
-          {t(`assistant.settings.auth.${s.auth_mode}`, { defaultValue: s.auth_mode })}
+          {s.connection?.name && (
+            <>
+              {' · '}
+              {t('aws.access.current', {
+                name: s.connection.name,
+                mode: t(`aws.access.mode.${s.access.mode}`),
+              })}
+            </>
+          )}
         </span>
         {s.state_error && <span className="text-sm text-status-down">{err(s.state_error)}</span>}
       </span>
@@ -980,8 +997,8 @@ export function KnowledgeCard({
   conn,
 }: {
   assistantKey: string;
-  /** the assistant connection (its stored credentials sign the KB calls) */
-  conn?: AssistantSettings;
+  /** [1.10] the AWS connection the assistant uses (its stored credentials sign the KB calls) */
+  conn?: ReentrySource | null;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -996,11 +1013,17 @@ export function KnowledgeCard({
   // owner decision: a new or changed KB endpoint needs the connection's stored secret again
   const [secret, setSecret] = form.field('secret');
   const [token, setToken] = form.field('token');
+  // [1.10.0] an uploaded certificate: its private key (proof of possession), kept only until the
+  // request that carries it is sent; compared by the server, never stored
+  const [certKey, setCertKey] = useState('');
+  const dropKey = () => setCertKey('');
   const [, force] = useState(0);
   const reentry = kbReentry(q.data?.endpoint_url, f.endpoint, conn);
+  const askKey = keyCanConfirm(reentry, conn?.certificate_key_source);
+  const keyBody = () => (askKey && certKey.trim() ? { certificate_private_key: certKey } : {});
   const tokenValue = token.replace(/\s+/g, '');
   const reentryBlocked =
-    reentry.includes('certificate') ||
+    (reentry.includes('certificate') && (!askKey || !certKey.trim())) ||
     reentry.includes('csr') ||
     (reentry.includes('secret_access_key') && !secret) ||
     (reentry.includes('session_token') && !tokenValue);
@@ -1017,7 +1040,7 @@ export function KnowledgeCard({
       ...(reentry.includes('session_token') && tok ? { session_token: tok } : {}),
     };
   };
-  const input = () => inputOf(form.values);
+  const input = (): KnowledgeInput => ({ ...inputOf(form.values), ...keyBody() });
   const errs = {
     id: !/^[0-9A-Z]{10}$/.test(f.id.trim()),
     region: !!f.region.trim() && !/^[a-z]{2}(-gov)?-[a-z]+-\d$/.test(f.region.trim()),
@@ -1055,6 +1078,7 @@ export function KnowledgeCard({
       onSaved();
       toast.push('success', t('common.saved'));
     },
+    onSettled: dropKey,
   });
   const test = useMutation({
     mutationFn: (v: { input: KnowledgeInput; key: string }) => endpoints3b.testKnowledge(v.input),
@@ -1070,6 +1094,7 @@ export function KnowledgeCard({
         force((n) => n + 1);
       }
     },
+    onSettled: dropKey,
   });
   const toggle = useMutation({
     mutationFn: (body: KnowledgeBody) => endpoints3b.updateKnowledge(body),
@@ -1077,6 +1102,7 @@ export function KnowledgeCard({
       form.reset(kbForm(r));
       onSaved();
     },
+    onSettled: dropKey,
   });
   const enabled = !!q.data?.enabled;
   const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
@@ -1194,19 +1220,32 @@ export function KnowledgeCard({
           <Notice tone="warning" className="text-[13.5px]">
             <span data-testid="kb-reentry-certificate">
               {t(
-                reentry.includes('certificate')
-                  ? 'assistant.kb.reentry.certificate'
-                  : 'assistant.kb.reentry.csr',
+                reentry.includes('csr')
+                  ? 'assistant.kb.reentry.csr'
+                  : conn?.certificate_key_source === 'csr'
+                    ? 'assistant.kb.reentry.certificateCsr'
+                    : 'assistant.kb.reentry.certificate',
               )}
             </span>
           </Notice>
+        )}
+        {askKey && (
+          <PrivateKeyInput
+            label={t('aws.reentry.privateKeyStored')}
+            value={certKey}
+            onChange={setCertKey}
+          />
         )}
         <ErrorBox error={save.error} />
         <div className="flex justify-end">
           <Button
             onClick={() =>
               // only the changed fields (another admin's change to the others is kept)
-              save.mutate({ ...form.diff(inputOf), ...(testId ? { test_id: testId } : {}) })
+              save.mutate({
+                ...form.diff(inputOf),
+                ...keyBody(),
+                ...(testId ? { test_id: testId } : {}),
+              })
             }
             busy={save.isPending}
             disabled={invalid || reentryBlocked}
@@ -1293,6 +1332,8 @@ export function KnowledgeCard({
 export function AssistantSettingsTab({ settings }: { settings: Settings }) {
   const { t } = useTranslation();
   const q = useQuery({ queryKey: qk3b.settings, queryFn: endpoints3b.settings });
+  // [1.10] the AWS connection the assistant resolves to (its material signs the KB calls)
+  const conns = useQuery({ queryKey: qk4.connections, queryFn: endpoints4.connections });
   const f = featuresFromSettings(settings);
   if (q.isLoading) return <Loading />;
   if (q.error || !q.data) return <ErrorBox error={q.error} />;
@@ -1340,8 +1381,8 @@ export function AssistantSettingsTab({ settings }: { settings: Settings }) {
       </div>
       <div id="as-kb">
         <KnowledgeCard
-          assistantKey={`${s.auth_mode}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
-          conn={s}
+          assistantKey={`${s.connection_id ?? ''}|${JSON.stringify(s.access)}|${s.region}|${s.model_id}|${s.endpoint_url ?? ''}`}
+          conn={resolveConnection(s.connection_id, conns.data)}
         />
       </div>
     </div>

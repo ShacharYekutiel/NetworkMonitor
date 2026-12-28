@@ -124,6 +124,26 @@ async def test_old_ops_revision_is_refused_and_left_unchanged() -> None:
         assert await _shape(url) == before
 
 
+async def test_phase4_0a_aws_revision_is_refused_and_left_unchanged() -> None:
+    """[1.10.0] A phase4-0a test build stamped `0013` (its `0013_phase4_aws_connections` on
+    1.4.2's `0012`) has `aws_connections`; this chain's `0013` is `premium` and the AWS
+    connections are `0043_aws_connections` after the 1.9.0 head: refused, unchanged."""
+    aws = migration_module("aws_connections")
+    assert aws.down_revision == revision_of("operations")  # after the 1.9.0 head
+    assert revision_of("v142") == "0012" and revision_of("premium") == "0013"
+    async with scratch_database("lineage_p4_0a") as (engine, url):
+        await run_migrations(engine, target="0012")  # 1.4.2's head (same id on both lines)
+        await _sql(url, *aws.UPGRADE)  # what phase4-0a's 0013 created
+        await _sql(url, "UPDATE alembic_version SET version_num = '0013'")
+        before = await _shape(url)
+        with pytest.raises(SchemaRevisionMismatch) as err:
+            await run_migrations(engine)
+        msg = str(err.value)
+        assert "schema revision 0013 is unknown" in msg
+        assert "table aws_connections present (migration 0043_aws_connections)" in msg
+        assert await _shape(url) == before
+
+
 async def test_databases_of_this_chain_pass() -> None:
     """Fresh, at main's head, at the head, and after a downgrade to main's head: no refusal."""
     main_head = down_revision_of("infra_teams")  # main's head under the infra chain

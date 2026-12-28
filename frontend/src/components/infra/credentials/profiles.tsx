@@ -74,6 +74,15 @@ import {
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
+import {
+  useAccountLogin,
+  withAccount,
+  withoutLoginErrors,
+  type AccountLogin,
+} from './accountLogin';
+
+/** A profile as the forms read it ([idea-S9] `account_id` when it uses a shared account). */
+type ProfileLike = { id: number; kind: string; credentials: unknown; account_id?: number };
 
 export type HttpApiProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
   kind: 'http_api';
@@ -239,10 +248,7 @@ export function useProfileKinds(): ProfileKind[] {
  * The `http_api` part of the profile form: fields, validity, the request value and the test dialog.
  * `profile` = the edited profile when it is an `http_api` one (its stored object), else null.
  */
-export function useHttpApiProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function useHttpApiProfileForm(profile: ProfileLike | undefined, open: boolean) {
   const stored =
     profile && isHttpApiProfile(profile) ? (profile.credentials as HttpApiCredentials) : null;
   const [form, setForm] = useState<HttpApiForm>(httpFormFrom(stored));
@@ -291,10 +297,7 @@ export function useHttpApiProfileForm(
 }
 
 /** [infra-S1] The `vsphere` part of the profile form (same shape as `useHttpApiProfileForm`). */
-export function useVsphereProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function useVsphereProfileForm(profile: ProfileLike | undefined, open: boolean) {
   const stored = profile?.kind === 'vsphere' ? (profile.credentials as VsphereCredentials) : null;
   const [form, setForm] = useState<VsphereForm>(vsphereFormFrom(stored));
   const [touched, setTouched] = useState(false);
@@ -344,10 +347,7 @@ export function useVsphereProfileForm(
 }
 
 /** [infra-S2] The `storage_api` part of the profile form (same shape as `useVsphereProfileForm`). */
-export function useStorageProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function useStorageProfileForm(profile: ProfileLike | undefined, open: boolean) {
   const stored =
     profile?.kind === 'storage_api' ? (profile.credentials as StorageCredentials) : null;
   const [form, setForm] = useState<StorageForm>(storageFormFrom(stored));
@@ -398,10 +398,7 @@ export function useStorageProfileForm(
 }
 
 /** [infra-S3] The `winrm` part of the profile form (same shape as `useStorageProfileForm`). */
-export function useWinrmProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function useWinrmProfileForm(profile: ProfileLike | undefined, open: boolean) {
   const stored = profile?.kind === 'winrm' ? (profile.credentials as WinrmCredentials) : null;
   const [form, setForm] = useState<WinrmForm>(winrmFormFrom(stored));
   const [touched, setTouched] = useState(false);
@@ -409,16 +406,21 @@ export function useWinrmProfileForm(
   // b7346f3: a test said the KDC must be entered (SSO Kerberos is on)
   const [kdcRequired, setKdcRequired] = useState(false);
   const protections = useWinrmProtections(open);
+  const account = useAccountLogin(profile?.kind === 'winrm' ? profile : undefined, open, () =>
+    setTouched(true),
+  );
   useEffect(() => {
     if (!open) return;
     setForm(winrmFormFrom(stored));
     setTouched(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
   }, [open, profile?.id]);
-  const errors = winrmFormErrors(form, stored, protections);
-  const input = (): WinrmCredentialsInput => winrmFormToInput(form);
+  const errors = withoutLoginErrors(winrmFormErrors(form, stored, protections), account.on);
+  const input = (): WinrmCredentialsInput =>
+    withAccount(winrmFormToInput(form), account.accountId, account.hadAccount);
   const fields: ReactNode = (
     <WinrmFields
+      account={account}
       value={form}
       onChange={(f) => {
         setForm(f);
@@ -457,10 +459,7 @@ export function useWinrmProfileForm(
 }
 
 /** [infra-S5] The `db` part of the profile form (same shape as `useWinrmProfileForm`). */
-export function useDbProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function useDbProfileForm(profile: ProfileLike | undefined, open: boolean) {
   const stored = profile?.kind === 'db' ? (profile.credentials as DbCredentials) : null;
   const [form, setForm] = useState<DbForm>(dbFormFrom(stored));
   const [touched, setTouched] = useState(false);
@@ -468,16 +467,21 @@ export function useDbProfileForm(
   // a test said the KDC must be entered (SSO Kerberos is on)
   const [kdcRequired, setKdcRequired] = useState(false);
   const protections = useDbProtections(open);
+  const account = useAccountLogin(profile?.kind === 'db' ? profile : undefined, open, () =>
+    setTouched(true),
+  );
   useEffect(() => {
     if (!open) return;
     setForm(dbFormFrom(stored));
     setTouched(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
   }, [open, profile?.id]);
-  const errors = dbFormErrors(form, stored, protections);
-  const input = (): DbCredentialsInput => dbFormToInput(form);
+  const errors = withoutLoginErrors(dbFormErrors(form, stored, protections), account.on);
+  const input = (): DbCredentialsInput =>
+    withAccount(dbFormToInput(form), account.accountId, account.hadAccount);
   const fields: ReactNode = (
     <DbFields
+      account={account}
       value={form}
       onChange={(f) => {
         setForm(f);
@@ -518,14 +522,20 @@ export function useDbProfileForm(
 /** [infra-S6] The `ldap` / `psrp` part of the profile form (same shape as `useDbProfileForm`). */
 function useExProfileForm<F extends { verify_tls: boolean; pinned_sha256: string }, C>(
   kind: 'ldap' | 'psrp',
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  profile: ProfileLike | undefined,
   open: boolean,
   spec: {
     from: (c: C | null) => F;
     errors: (f: F, c: C | null) => string[];
     toInput: (f: F) => unknown;
     unused: (f: F, c: C | null) => boolean;
-    fields: (f: F, onChange: (f: F) => void, c: C | null, kdcRequired: boolean) => ReactNode;
+    fields: (
+      f: F,
+      onChange: (f: F) => void,
+      c: C | null,
+      kdcRequired: boolean,
+      account: AccountLogin,
+    ) => ReactNode;
   },
 ) {
   const stored = profile?.kind === kind ? (profile.credentials as C) : null;
@@ -533,14 +543,18 @@ function useExProfileForm<F extends { verify_tls: boolean; pinned_sha256: string
   const [touched, setTouched] = useState(false);
   const [testing, setTesting] = useState(false);
   const [kdcRequired, setKdcRequired] = useState(false);
+  const account = useAccountLogin(profile?.kind === kind ? profile : undefined, open, () =>
+    setTouched(true),
+  );
   useEffect(() => {
     if (!open) return;
     setForm(spec.from(stored));
     setTouched(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
   }, [open, profile?.id]);
-  const errors = spec.errors(form, stored);
-  const input = () => spec.toInput(form);
+  const errors = withoutLoginErrors(spec.errors(form, stored), account.on);
+  const input = () =>
+    withAccount(spec.toInput(form) as object, account.accountId, account.hadAccount);
   const fields = spec.fields(
     form,
     (f) => {
@@ -549,6 +563,7 @@ function useExProfileForm<F extends { verify_tls: boolean; pinned_sha256: string
     },
     stored,
     kdcRequired,
+    account,
   );
   const testDialog = (name: string): ReactNode =>
     testing ? (
@@ -578,36 +593,33 @@ function useExProfileForm<F extends { verify_tls: boolean; pinned_sha256: string
   };
 }
 
-export function useLdapProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function useLdapProfileForm(profile: ProfileLike | undefined, open: boolean) {
   return useExProfileForm<LdapForm, LdapCredentials>('ldap', profile, open, {
     from: ldapFormFrom,
     errors: ldapFormErrors,
     toInput: (f): LdapCredentialsInput => ldapFormToInput(f),
     unused: ldapStoredSecretsUnused,
-    fields: (f, onChange, c) => <LdapFields value={f} onChange={onChange} existing={c} />,
+    fields: (f, onChange, c, _kdc, account) => (
+      <LdapFields value={f} onChange={onChange} existing={c} account={account} />
+    ),
   });
 }
 
-export function usePsrpProfileForm(
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
-  open: boolean,
-) {
+export function usePsrpProfileForm(profile: ProfileLike | undefined, open: boolean) {
   const httpsOnly = usePsrpHttpsOnly(open);
   return useExProfileForm<PsrpForm, PsrpCredentials>('psrp', profile, open, {
     from: psrpFormFrom,
     errors: (f, c) => psrpFormErrors(f, c, httpsOnly),
     toInput: (f): PsrpCredentialsInput => psrpFormToInput(f),
     unused: psrpStoredSecretsUnused,
-    fields: (f, onChange, c, kdcRequired) => (
+    fields: (f, onChange, c, kdcRequired, account) => (
       <PsrpFields
         value={f}
         onChange={onChange}
         existing={c}
         httpsOnly={httpsOnly}
         kdcRequired={kdcRequired}
+        account={account}
       />
     ),
   });
@@ -620,7 +632,7 @@ export function usePsrpProfileForm(
  */
 export function useInfraProfileForm(
   kind: ProfileKind,
-  profile: { id: number; kind: string; credentials: unknown } | undefined,
+  profile: ProfileLike | undefined,
   open: boolean,
 ) {
   const ti = useInfraT();

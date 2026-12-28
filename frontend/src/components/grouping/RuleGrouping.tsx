@@ -28,6 +28,7 @@ export function RuleGroupingField({
   return (
     <Field
       label={t('groupingRule.label')}
+      help="help.alertRule.grouping"
       hint={
         <span className="grid gap-0.5" data-testid="rule-grouping-sentence">
           <span className="font-medium text-ink">{sentence}</span>

@@ -1,0 +1,69 @@
+Current configuration:
+!
+version "8.4.11"
+switch-type "Lenovo ThinkSystem NE2572 RackSwitch"
+iscli-new
+!
+hostname "enos-sw1"
+!
+access user administrator-password "<secret removed>"
+access user operator-password <secret removed>
+access user user-password "<secret removed>"
+access user 1 name "backup"
+access user 1 level operator
+access user 1 password "<secret removed>"
+access user 1 enable
+!
+snmp-server read-community "<secret removed>"
+snmp-server read-community-additional "<secret removed>"
+snmp-server write-community "<secret removed>"
+snmp-server write-community-additional <secret removed>
+snmp-server host 10.0.0.9 "<secret removed>"
+snmp-server user 1 name "mon"
+snmp-server user 1 authentication-protocol sha authentication-password "<secret removed>"
+snmp-server user 1 privacy-protocol aes privacy-password "<secret removed>"
+snmp-server community 1 index "idx1"
+snmp-server community 1 name "<secret removed>"
+snmp-server community 1 user-name "<secret removed>"
+!
+radius-server enable
+radius-server primary-host 10.0.0.21 key "<secret removed>"
+radius-server secondary-host 10.0.0.22 key <secret removed>
+radius-server key "<secret removed>"
+radius-server secondary-key "<secret removed>"
+tacacs-server primary-host 10.0.0.31 key "<secret removed>"
+tacacs-server secondary-host 10.0.0.32 key <secret removed>
+tacacs-server key encrypted "<secret removed>"
+!
+ntp enable
+ntp primary-server 10.0.0.41 MGT
+ntp primary-key 1
+ntp trusted-key 1
+ntp message-digest-key 1 md5-key "<secret removed>"
+ntp message-digest-key 2 md5-ekey "<secret removed>"
+ntp authentication-key 3 md5 <secret removed>
+!
+interface port 1
+	description "uplink"
+	exit
+!
+portchannel 53 lacp key 1000
+vlag adminkey 1000 enable
+!
+router ospf
+	area 0 enable
+	message-digest-key 1 md5-key "<secret removed>"
+	exit
+!
+router bgp
+	as 65001
+	neighbor 1 remote-address 10.0.0.51
+	neighbor 1 password "<secret removed>"
+	exit
+!
+router vrrp
+	interface 1 authentication password
+	interface 1 password "<secret removed>"
+	exit
+!
+end

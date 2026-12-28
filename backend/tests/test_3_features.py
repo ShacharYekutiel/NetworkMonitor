@@ -18,7 +18,7 @@ P3 = ("config_backup", "flows", "new_device_alerts", "sso_kerberos", "sso_oidc",
 
 def test_registry() -> None:
     network = [f for f in FEATURES if f not in INFRA_FEATURES]  # infra: test_infra_features.py
-    assert PHASE3_FEATURES == P3 and len(network) == 29  # [3b] +11, [severity] +1
+    assert PHASE3_FEATURES == P3 and len(network) == 30  # [3b] +11, [severity] +1, [1.10.0] +1
 
 
 async def test_defaults_and_toggle(rt: Runtime, admin: httpx.AsyncClient) -> None:

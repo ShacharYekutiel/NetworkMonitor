@@ -44,6 +44,7 @@ import {
 import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { PrivilegeReportView } from '../vsphere/PrivilegeReport';
+import { NetCause } from '../../NetCause';
 
 /** The device's `exchange_org` binding ids (none while the feature is OFF: no request). */
 export function useExchangeBindingIds(deviceId: number): number[] {
@@ -570,6 +571,7 @@ export function OrgCard({ org }: { org: ExchangeOrg }) {
                 {ti('s3.card.failed', { step: c.error_step ?? '—' })}{' '}
                 {serverText(c.error, c.error_l10n, i18n.language)}
               </span>
+              <NetCause cause={c.cause} hints={c.hints} className="mt-1" />
             </Notice>
           )}
           {org.stale && (

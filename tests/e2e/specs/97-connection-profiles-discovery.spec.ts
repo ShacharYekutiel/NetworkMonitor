@@ -8,7 +8,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { SCREENSHOT_DIR, apiAs, loginViaApi, uid, type Api } from '../lib/helpers';
+import { SCREENSHOT_DIR, apiAs, loginViaApi, uid, type Api, lbl } from '../lib/helpers';
 import { raw, waitForScan, waitNoRunningScan } from '../lib/lab';
 import { features, setFeatures, waitBackup } from '../lib/lab3';
 import {
@@ -76,32 +76,32 @@ test('8a: scan options: SNMP profile, opt-in SSH check (warning, SSH profile, ty
   await waitNoRunningScan(admin);
   await clearSimLog(sims);
   await loginViaApi(page, undefined, '/discovery');
-  await page.getByLabel('Targets').fill(`${H1}-${H3}`);
-  const ping = page.getByLabel('Ping (ICMP)');
+  await page.getByLabel(lbl('Targets')).fill(`${H1}-${H3}`);
+  const ping = page.getByLabel(lbl('Ping (ICMP)'));
   if (await ping.isChecked()) await ping.uncheck();
-  const tcp = page.getByLabel('TCP ports');
+  const tcp = page.getByLabel(lbl('TCP ports'));
   for (let i = 0; i < (await tcp.count()); i++) {
     const el = tcp.nth(i);
     if ((await el.getAttribute('type')) === 'checkbox') {
       if (!(await el.isChecked())) await el.check();
     }
   }
-  await page.getByLabel('TCP ports').and(page.locator('input:not([type=checkbox])')).fill('8022');
+  await page.getByLabel(lbl('TCP ports')).and(page.locator('input:not([type=checkbox])')).fill('8022');
   await page.getByTestId('scan-snmp-profiles').locator('select').selectOption({ label: P.snmp.name });
 
   const ssh = page.getByTestId('scan-ssh-check');
   await expect(ssh.getByTestId('scan-ssh-warning')).toHaveCount(0); // off by default
-  await ssh.getByLabel('Try to log in with SSH on the hosts found').check();
+  await ssh.getByLabel(lbl('Try to log in with SSH on the hosts found')).check();
   await expect(ssh.getByTestId('scan-ssh-warning')).toContainText('Failed SSH logins may lock accounts');
   await expect(ssh.getByTestId('scan-ssh-warning')).toContainText('it sends no command');
   await ssh.getByTestId('scan-ssh-profiles').locator('select').selectOption({ label: P.ssh.name });
-  await ssh.getByLabel('Also try typed SSH credentials').check();
-  await ssh.getByLabel('Username').fill(SSH_USER);
-  await ssh.getByLabel('Port').fill('8022');
+  await ssh.getByLabel(lbl('Also try typed SSH credentials')).check();
+  await ssh.getByLabel(lbl('Username')).fill(SSH_USER);
+  await ssh.getByLabel(lbl('Port')).fill('8022');
   await ssh.getByLabel(/^Password/).first().fill(TYPED_PASS);
-  await page.getByLabel('Target group').selectOption({ label: `${tag} Discovery` });
+  await page.getByLabel(lbl('Target group')).selectOption({ label: `${tag} Discovery` });
   await page.getByRole('button', { name: /Advanced/ }).click();
-  await page.getByLabel('SNMP timeout (s)').fill('1');
+  await page.getByLabel(lbl('SNMP timeout (s)')).fill('1');
   await shot(page, '97-08-scan-options-en');
 
   const req = page.waitForRequest((r) => r.url().endsWith('/api/discovery/scans') && r.method() === 'POST');
@@ -154,7 +154,7 @@ test('8b: import with "save SNMP" / "save SSH" per host and select-all; the devi
   const snmpAll = vis(page, 'save-snmp-all');
   const sshAll = vis(page, 'save-ssh-all');
   const hint = (kind: string, ip: string) => vis(page, `inherit-${kind}-${rid(ip)}`);
-  const importGroup = page.getByLabel('Import into group');
+  const importGroup = page.getByLabel(lbl('Import into group'));
   await importGroup.selectOption(String(G.disc));
   // defaults (owner decision 1.6.0): nothing ticked; disabled where nothing worked
   await expect(snmpAll).not.toBeChecked();

@@ -53,8 +53,8 @@ test('feature ON, SSH credentials on a group (write-only secrets), devices inher
   expect(bad.status, bad.text).toBe(422);
   const st = await api.get('/api/config-backups/status');
   expect(st.drivers.map((x: any) => x.id).sort()).toEqual(
-    ['aruba_cx', 'checkpoint_gaia', 'cisco_ios', 'fortigate', 'hpe_arubaos_switch', 'hpe_comware', 'mellanox_onyx',
-      'mikrotik_routeros', 'nvidia_cumulus', 'sonic']); // [1.8.1] + Mellanox Onyx, Cumulus Linux, SONiC
+    ['aruba_cx', 'checkpoint_gaia', 'cisco_ios', 'fortigate', 'hpe_arubaos_switch', 'hpe_comware', 'lenovo_enos',
+      'mellanox_onyx', 'mikrotik_routeros', 'nvidia_cumulus', 'sonic']); // [1.8.1] + Mellanox Onyx, Cumulus Linux, SONiC; [1.10.0] + Lenovo ENOS
   expect(st.driver_errors).toEqual([]);
 });
 

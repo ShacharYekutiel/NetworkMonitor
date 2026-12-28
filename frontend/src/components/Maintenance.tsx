@@ -16,6 +16,7 @@ import {
   weekdayNames,
   type MaintenanceErrors,
   type MaintenanceForm,
+  MW_DURATION_MIN,
 } from '../lib/maintenance';
 import { DevicePicker } from './Dependency';
 import { GroupSelect } from './EntityForms';
@@ -310,7 +311,12 @@ export function MaintenanceWindowModal({
     >
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t('common.name')} required hint={<Err k={errors.name} />}>
+          <Field
+            label={t('common.name')}
+            required
+            hint={<Err k={errors.name} />}
+            help="help.maintenance.name"
+          >
             <Input
               value={f.name}
               onChange={(e) => set('name', e.target.value)}
@@ -324,9 +330,14 @@ export function MaintenanceWindowModal({
               label={t('common.enabled')}
               checked={f.enabled}
               onChange={(v) => set('enabled', v)}
+              help="help.maintenance.enabled"
             />
           </div>
-          <FieldGroup label={t('maintenance.scope')} className="sm:col-span-2">
+          <FieldGroup
+            label={t('maintenance.scope')}
+            className="sm:col-span-2"
+            help="help.maintenance.scope"
+          >
             <div className="flex flex-wrap gap-x-5 gap-y-1">
               {MAINTENANCE_SCOPES.map((s) => (
                 <label key={s} className="inline-flex items-center gap-2 text-sm">
@@ -344,6 +355,7 @@ export function MaintenanceWindowModal({
           {f.scope === 'group' && (
             <Field
               label={t('maintenance.group')}
+              help="help.maintenance.group"
               required
               hint={<Err k={errors.target} />}
               className="sm:col-span-2"
@@ -354,6 +366,7 @@ export function MaintenanceWindowModal({
           {f.scope === 'device' && (
             <Field
               label={t('maintenance.device')}
+              help="help.maintenance.device"
               required
               hint={<Err k={errors.target} />}
               className="sm:col-span-2"
@@ -365,7 +378,11 @@ export function MaintenanceWindowModal({
               />
             </Field>
           )}
-          <FieldGroup label={t('maintenance.kind')} className="sm:col-span-2">
+          <FieldGroup
+            label={t('maintenance.kind')}
+            className="sm:col-span-2"
+            help="help.maintenance.kind"
+          >
             <div className="inline-flex gap-0.5 rounded-[11px] bg-chip p-[3px]" role="group">
               {(['once', 'weekly'] as const).map((k) => (
                 <button
@@ -387,7 +404,12 @@ export function MaintenanceWindowModal({
           </FieldGroup>
           {f.kind === 'once' ? (
             <>
-              <Field label={t('maintenance.starts')} required hint={<Err k={errors.starts} />}>
+              <Field
+                label={t('maintenance.starts')}
+                required
+                hint={<Err k={errors.starts} />}
+                help="help.maintenance.starts"
+              >
                 <Input
                   type="datetime-local"
                   value={f.starts_local}
@@ -395,7 +417,12 @@ export function MaintenanceWindowModal({
                   dir="ltr"
                 />
               </Field>
-              <Field label={t('maintenance.ends')} required hint={<Err k={errors.ends} />}>
+              <Field
+                label={t('maintenance.ends')}
+                required
+                hint={<Err k={errors.ends} />}
+                help="help.maintenance.ends"
+              >
                 <Input
                   type="datetime-local"
                   value={f.ends_local}
@@ -408,6 +435,7 @@ export function MaintenanceWindowModal({
             <>
               <FieldGroup
                 label={t('maintenance.weekdays')}
+                help="help.maintenance.weekdays"
                 required
                 hint={<Err k={errors.weekdays} />}
                 className="sm:col-span-2"
@@ -416,6 +444,7 @@ export function MaintenanceWindowModal({
               </FieldGroup>
               <Field
                 label={t('maintenance.startTime')}
+                help="help.maintenance.startTime"
                 required
                 hint={<Err k={errors.start_time} />}
               >
@@ -428,6 +457,7 @@ export function MaintenanceWindowModal({
               </Field>
               <Field
                 label={t('maintenance.durationMin')}
+                help="help.maintenance.durationMin"
                 required
                 hint={
                   errors.duration ? (
@@ -439,8 +469,8 @@ export function MaintenanceWindowModal({
               >
                 <Input
                   type="number"
-                  min={1}
-                  max={10080}
+                  min={MW_DURATION_MIN.min}
+                  max={MW_DURATION_MIN.max}
                   value={f.duration_min}
                   onChange={(e) => set('duration_min', e.target.value)}
                   dir="ltr"
@@ -451,7 +481,11 @@ export function MaintenanceWindowModal({
           <p className="text-xs text-ink-subtle sm:col-span-2">
             {t('maintenance.tzNote')} <Ltr className="font-medium">{tz}</Ltr>
           </p>
-          <Field label={t('maintenance.comment')} className="sm:col-span-2">
+          <Field
+            label={t('maintenance.comment')}
+            className="sm:col-span-2"
+            help="help.maintenance.comment"
+          >
             <Textarea
               rows={2}
               maxLength={1000}

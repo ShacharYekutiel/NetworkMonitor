@@ -5,6 +5,8 @@ import type { ConnectionProfile } from '../../api/types';
 import { authRoutes, mockFetch, Wrap, type Call } from '../../test/v13';
 import { ConnectionProfilesTab, filterProfiles, usageTotal } from './ConnectionProfilesTab';
 import { testTarget } from './ProfileTestDialog';
+import { ProfileForm } from './ProfileForm';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -241,4 +243,22 @@ describe('"used by" counts', () => {
     expect(i18n.t('profiles.usedDiscovery', { count: 1 })).toBe('פרופיל גילוי אחד');
     expect(i18n.t('profiles.usedGroups', { count: 2 })).toBe('2 קבוצות');
   });
+});
+
+describe('[help] connection profile form: every field has its (i) help', () => {
+  for (const kind of ['snmp', 'ssh'] as const) {
+    it(kind, () => {
+      mockFetch(() => undefined);
+      render(
+        <Wrap>
+          <HelpOn>
+            <ProfileForm open onClose={() => undefined} defaultKind={kind} />
+          </HelpOn>
+        </Wrap>,
+      );
+      const r = expectEveryFieldHasHelp(screen.getByRole('dialog'));
+      expect(r.covered).toBe(r.fields);
+      expect(r.fields).toBeGreaterThan(5);
+    });
+  }
 });

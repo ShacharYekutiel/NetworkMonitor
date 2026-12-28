@@ -5,7 +5,7 @@
 // survives. Restores the settings it changes.
 import { randomUUID } from 'node:crypto';
 import { expect, test, type Browser, type Page } from '@playwright/test';
-import { ADMIN, BASE_URL, apiAs, loginViaApi, type Api } from '../lib/helpers';
+import { ADMIN, BASE_URL, apiAs, loginViaApi, type Api, lbl } from '../lib/helpers';
 import { T } from '../lib/lab2b2';
 
 test.describe.configure({ mode: 'serial' });
@@ -33,8 +33,8 @@ async function openAs(
 }
 
 const general = (page: Page) => page.getByTestId('general-settings');
-const retention = (page: Page) => general(page).getByLabel(T('settings.retentionDays'));
-const interval = (page: Page) => general(page).getByLabel(T('settings.defaultInterval'));
+const retention = (page: Page) => general(page).getByLabel(lbl(T('settings.retentionDays')));
+const interval = (page: Page) => general(page).getByLabel(lbl(T('settings.defaultInterval')));
 const notice = (page: Page) => general(page).getByTestId('server-change-notice');
 
 test.beforeAll(async () => {

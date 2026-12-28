@@ -19,7 +19,13 @@ from netmon.db import timescale
 from netmon.db.engine import make_engine
 from netmon.db.migrate import migration_head, run_migrations
 from netmon.runtime import Runtime
-from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, make_device, make_sensor
+from tests.conftest import (
+    TEST_DATABASE_URL,
+    _plain,
+    db_url_for,
+    make_device,
+    make_sensor,
+)
 from tests.conftest import requires_db as _requires_db
 from tests.ingest_helpers import send_udp, src, v2c_trap, wait_for
 from tests.test_2b3_ingest import features, has, ports

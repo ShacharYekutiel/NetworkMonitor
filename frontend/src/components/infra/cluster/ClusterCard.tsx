@@ -45,6 +45,7 @@ import {
 import { SupportText } from '../bindings/SupportText';
 import { VersionBadge } from '../bindings/VersionBadge';
 import { NodeOrder } from './NodeOrder';
+import { NetCause } from '../../NetCause';
 
 /** Every cluster binding of this device (one card each). */
 export function FailoverClusterCards({ deviceId }: { deviceId: number }) {
@@ -88,6 +89,7 @@ export function ViaNodeLine({ s }: { s: ClusterSource }) {
             {serverText(c.error, c.error_l10n, i18n.language)}
           </span>
         </span>
+        <NetCause cause={c.cause} hints={c.hints} className="mt-1" />
       </Notice>
     );
   if (s.stale)

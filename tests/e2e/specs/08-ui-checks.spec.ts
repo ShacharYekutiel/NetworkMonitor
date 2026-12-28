@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { apiAs, defaultGroupId, loginViaApi, uid, menuGo } from '../lib/helpers';
+import { apiAs, defaultGroupId, loginViaApi, uid, menuGo, lbl } from '../lib/helpers';
 
 // Cross-cutting UI checks against the real backend (each test is independent).
 
@@ -43,7 +43,7 @@ test('a validation error from the API is shown with its details', async ({ page 
   await loginViaApi(page, undefined, `/devices/${d.id}`);
   await page.getByRole('button', { name: 'Add sensor' }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('Type').selectOption('http');
+  await dlg.getByLabel(lbl('Type')).selectOption('http');
   await dlg.getByRole('textbox', { name: /^URL/ }).fill('http://{host}/');
   // 99 passes the client's int-list check but violates the API's 100..599 range -> 422.
   await dlg.getByRole('textbox', { name: /^Expected status/ }).fill('99');
@@ -74,7 +74,7 @@ test('SNMP interface picker shows the snmp_error reason when the agent does not 
   await loginViaApi(page, undefined, `/devices/${d.id}`);
   await page.getByRole('button', { name: 'Add sensor' }).click();
   const dlg = page.getByRole('dialog');
-  await dlg.getByLabel('Type').selectOption('snmp_interface');
+  await dlg.getByLabel(lbl('Type')).selectOption('snmp_interface');
   await expect(dlg.getByRole('alert')).toContainText('SNMP request failed:');
   await expect(dlg.getByRole('button', { name: 'Retry' })).toBeVisible();
 });
