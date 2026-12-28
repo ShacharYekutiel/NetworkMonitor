@@ -151,6 +151,8 @@ function SkipMessage({ message }: { message: string }) {
   const { t } = useTranslation();
   if (message === 'Renamed') return <>{t('templates.renamed')}</>;
   if (message === 'Followed its row') return <>{t('templates.followedRow')}</>;
+  if (message === 'No longer present on the device: paused') return <>{t('templates.rowGone')}</>;
+  if (message === 'Present on the device again: resumed') return <>{t('templates.rowBack')}</>;
   if (message.startsWith('Its row is at another index now')) {
     return <>{t('templates.notFollowed')}</>;
   }
