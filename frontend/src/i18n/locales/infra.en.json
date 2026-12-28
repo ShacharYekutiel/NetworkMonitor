@@ -3237,6 +3237,8 @@
     "turnedOn": "Keep in sync is on",
     "last": "Last sync {{when}}: {{added}} added, {{missing}} gone",
     "lastError": "Last sync {{when}} failed; it runs again later",
+    "stuck_one": "{{count}} sensor could not follow its row: another sensor keeps the row's new place. Apply the template again to repair it.",
+    "stuck_other": "{{count}} sensors could not follow their row: another sensor keeps the row's new place. Apply the template again to repair them.",
     "cause": {
       "noAnswer": "The device did not answer SNMP for any table of the template; nothing was changed.",
       "other": "Nothing was changed."

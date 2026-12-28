@@ -19,6 +19,8 @@ export type TemplateSyncItem = {
     present?: number;
     failed_entries?: string[]; // walked columns (walk OIDs)
     error?: string;
+    /** [1.10 fix] sensors whose row moved that could not follow it (another sensor keeps it) */
+    stuck?: number;
   } | null;
   ignored: number;
   new: SyncSensorRef[];
