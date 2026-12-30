@@ -120,6 +120,7 @@ function setup(
     on?: boolean;
     preview?: AdImportPreview;
     login?: Partial<AdImportSources['login_settings']>;
+    ldapProfiles?: AdImportSources['ldap_profiles'];
   } = {},
   over?: Over,
 ): Call[] {
@@ -140,6 +141,7 @@ function setup(
             tls_verify: true,
             ...o.login,
           },
+          ...(o.ldapProfiles ? { ldap_profiles: o.ldapProfiles } : {}),
         },
       };
     if (url.startsWith('/api/connection-profiles?')) return { status: 200, body: PROFILES };
@@ -852,5 +854,95 @@ describe('[infra-S3] S3-F5 settings rows', () => {
     expect(limitRow('infra_ad_import_max')).toHaveTextContent('מגבלת התצוגה המקדימה של ייבוא מ-AD');
     for (const l of S3_LIMITS)
       expect(limitRow(l.key)!.textContent).not.toMatch(/limits\.(name|why)\./);
+  });
+});
+
+describe('[1.11 stage G] an LDAP connection of the one list as the source', () => {
+  const LP = [
+    {
+      id: 21,
+      name: 'Example directory',
+      source: 'credential' as const,
+      hosts: ['dc01.example.test'],
+      domain: null,
+      security: 'ldaps',
+    },
+    {
+      id: 22,
+      name: 'By DNS',
+      source: 'credential' as const,
+      hosts: [],
+      domain: 'example.test',
+      security: 'starttls',
+    },
+  ];
+
+  it('pure: only the profile, base_dn and filter are sent; the profile is the only source error', () => {
+    const f = {
+      ...AD_FORM_DEFAULT,
+      source: 'ldap_profile' as const,
+      ldapProfileId: 21,
+      baseDn: 'OU=S,DC=x',
+      dcHost: 'typed',
+      profileId: 5,
+      caPem: CA,
+      pin: 'a'.repeat(64),
+    };
+    expect(adSource(f, PW)).toEqual({
+      source: 'ldap_profile',
+      credential: { profile_id: 21 },
+      base_dn: 'OU=S,DC=x',
+    });
+    expect(adSource(f, PW, false)).toEqual({
+      source: 'ldap_profile',
+      credential: { profile_id: 21 },
+    });
+    expect(adSourceErrors({ ...f, dcHost: '' })).toEqual([]);
+    expect(adSourceErrors({ ...f, ldapProfileId: null })).toEqual(['credential']);
+  });
+
+  it('offered first and picked when one exists; no connection field; the body names the profile only', async () => {
+    const calls = setup({ ldapProfiles: LP }, (m, url) =>
+      m === 'POST' && url === '/api/discovery/ad-import/ou-tree'
+        ? { status: 200, body: { root_dn: 'DC=example,DC=test', items: ROOT_OUS } }
+        : undefined,
+    );
+    show();
+    fireEvent.click(await screen.findByTestId('ad-import-open'));
+    const radio = (await screen.findByTestId('ad-source-profile')) as HTMLInputElement;
+    await waitFor(() => expect(radio.checked).toBe(true));
+    for (const id of ['ad-dc-host', 'ad-port', 'ad-profile', 'ad-pin', 'ad-ca', 'ad-password'])
+      expect(screen.queryByTestId(id)).toBeNull();
+    expect(screen.getByTestId('ad-ldap-profile-servers')).toHaveTextContent('dc01.example.test');
+    fireEvent.change(screen.getByTestId('ad-ldap-profile-select'), { target: { value: '22' } });
+    expect(screen.getByTestId('ad-ldap-profile-servers')).toHaveTextContent('example.test');
+    fireEvent.click(screen.getByTestId('ad-next'));
+    await waitFor(() => expect(posts(calls, '/api/discovery/ad-import/ou-tree')).toHaveLength(1));
+    expect(posts(calls, '/api/discovery/ad-import/ou-tree')[0].body).toEqual({
+      source: 'ldap_profile',
+      credential: { profile_id: 22 },
+    });
+  });
+
+  it('none in the list: the choice is disabled and says where to add one; the 1.10 choice is the start', async () => {
+    setup({ ldapProfiles: [] });
+    show();
+    fireEvent.click(await screen.findByTestId('ad-import-open'));
+    const radio = (await screen.findByTestId('ad-source-profile')) as HTMLInputElement;
+    expect(radio.disabled).toBe(true);
+    expect(screen.getByTestId('ad-source-profile-none')).toHaveTextContent(
+      'Settings › Connection profiles',
+    );
+    expect((screen.getByTestId('ad-source-credential') as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByTestId('ad-dc-host')).toBeInTheDocument();
+  });
+
+  it('an older server (no ldap_profiles): the 1.10 choices, unchanged', async () => {
+    setup();
+    show();
+    fireEvent.click(await screen.findByTestId('ad-import-open'));
+    await screen.findByTestId('ad-source-credential');
+    expect(screen.queryByTestId('ad-source-profile')).toBeNull();
+    expect(screen.getByTestId('ad-source')).toHaveTextContent("The AD login settings' connection");
   });
 });

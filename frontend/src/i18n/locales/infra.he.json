@@ -2154,7 +2154,14 @@
         "tls": "החיבור המאובטח עם הגדרות הכניסה ל-AD נכשל: יש לתקן את הגדרות ה-TLS שלהן.",
         "settingsLink": "הגדרות › Active Directory",
         "unavailable": "לא ניתן להשתמש בהגדרות הכניסה ל-AD: {{reason}}",
-        "notAvailable": "לא זמין: {{reason}}"
+        "notAvailable": "לא זמין: {{reason}}",
+        "profile": "חיבור LDAP מתוך הגדרות › פרופילי חיבור",
+        "profilePick": "חיבור LDAP",
+        "profileNone": "עדיין אין חיבור LDAP: הוסיפו אחד בהגדרות › פרופילי חיבור (סוג LDAP).",
+        "profileHint": "משתמש בשרתים, בהצפנה ובחשבון של החיבור עצמו; הסיסמה שלו נשלחת רק לשרתים האלה.",
+        "profileServers": "שרתים",
+        "other": "אחר: בקר תחום ופרטי התחברות WinRM (כמו לפני 1.11)",
+        "signin": "ספריית ההתחברות (הגדרות › Active Directory)"
       }
     },
     "bind": {

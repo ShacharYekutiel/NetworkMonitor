@@ -313,7 +313,8 @@ export type AdImportFilter = {
   name_regex: string | null;
 };
 /** [18fe6ab] absent / "winrm_credential" = the shape below; "login_settings" = the AD login's connection */
-export type AdSourceKind = 'winrm_credential' | 'login_settings';
+/** [1.11 stage G] `ldap_profile`: an LDAP connection of the one list; `winrm_credential` is deprecated */
+export type AdSourceKind = 'winrm_credential' | 'login_settings' | 'ldap_profile';
 export type AdImportRequest = {
   source?: AdSourceKind;
   dc_host: string;
@@ -337,8 +338,26 @@ export type AdImportByLoginSettings = {
   base_dn?: string | null;
   filter: AdImportFilter;
 };
+/** [1.11 stage G] the connection is an LDAP connection profile; no connection field may be sent */
+export type AdImportByLdapProfile = {
+  source: 'ldap_profile';
+  credential: { profile_id: number };
+  base_dn?: string | null;
+  filter: AdImportFilter;
+};
+/** [1.11 stage G] an LDAP connection of the one list (never its login) */
+export type AdLdapProfile = {
+  id: number;
+  name: string;
+  source: 'credential' | 'login_settings';
+  hosts: string[];
+  domain: string | null;
+  security: 'ldaps' | 'starttls' | string;
+};
 /** `GET /api/discovery/ad-import/sources` (never the bind DN, the password or `*_set` flags) */
 export type AdImportSources = {
+  /** [1.11 stage G] absent from an older server */
+  ldap_profiles?: AdLdapProfile[];
   login_settings: {
     available: boolean;
     reason: 'not_configured' | 'password_unreadable' | string | null;
@@ -395,11 +414,15 @@ export type AdLdapFailure = {
   certificate_sha256?: string | null;
 };
 
-export type AdAnyRequest = AdImportRequest | AdImportByLoginSettings;
+export type AdAnyRequest = AdImportRequest | AdImportByLoginSettings | AdImportByLdapProfile;
 export const adImportApi = {
   sources: () => api.get<AdImportSources>('/discovery/ad-import/sources'),
   ouTree: (
-    body: (Omit<AdImportRequest, 'filter'> | Omit<AdImportByLoginSettings, 'filter'>) & {
+    body: (
+      | Omit<AdImportRequest, 'filter'>
+      | Omit<AdImportByLoginSettings, 'filter'>
+      | Omit<AdImportByLdapProfile, 'filter'>
+    ) & {
       parent_dn?: string;
     },
   ) => api.post<{ root_dn: string; items: AdOu[] }>('/discovery/ad-import/ou-tree', body),

@@ -46,7 +46,9 @@ class AdConnectionIn(BaseModel):
     """`AdImportRequest` without `filter` (api.md): the source and its connection fields."""
 
     model_config = ConfigDict(extra="forbid")
-    source: Literal["winrm_credential", "login_settings"] = "winrm_credential"
+    # [1.11 stage G] `ldap_profile`: an LDAP connection of the one list (`credential:
+    # {profile_id}`); `winrm_credential` (a typed DC + a WinRM login) is deprecated, still served
+    source: Literal["winrm_credential", "login_settings", "ldap_profile"] = "winrm_credential"
     dc_host: str | None = Field(default=None, min_length=1, max_length=253)
     port: int | None = Field(default=None, ge=1, le=65535, strict=True)
     tls: Literal["ldaps", "starttls"] | None = None

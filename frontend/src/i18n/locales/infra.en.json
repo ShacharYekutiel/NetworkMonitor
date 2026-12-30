@@ -2109,7 +2109,14 @@
         "tls": "The secure connection with the AD login settings failed: fix their TLS settings.",
         "settingsLink": "Settings › Active Directory",
         "unavailable": "The AD login settings cannot be used: {{reason}}",
-        "notAvailable": "Not available: {{reason}}"
+        "notAvailable": "Not available: {{reason}}",
+        "profile": "An LDAP connection from Settings › Connection profiles",
+        "profilePick": "LDAP connection",
+        "profileNone": "No LDAP connection yet: add one in Settings › Connection profiles (kind LDAP).",
+        "profileHint": "Uses the connection's own servers, encryption and account; its password is sent only to those servers.",
+        "profileServers": "Servers",
+        "other": "Other: a domain controller and a WinRM credential (as before 1.11)",
+        "signin": "Sign-in directory (Settings › Active Directory)"
       }
     },
     "bind": {

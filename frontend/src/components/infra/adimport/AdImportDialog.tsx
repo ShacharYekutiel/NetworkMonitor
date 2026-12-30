@@ -35,6 +35,7 @@ import {
   type AdImportPreview,
   type AdAnyRequest,
   type AdImportSources,
+  type AdLdapProfile,
   type AdImportResult,
   type AdOu,
   type AdTls,
@@ -160,7 +161,12 @@ function LdapError({
   return <ErrorBox error={error} />;
 }
 
-/** [18fe6ab] the connection: a winrm credential, or the AD login settings' own (when available). */
+/**
+ * [18fe6ab] the connection. [1.11 stage G] LDAP connections in one list: first an LDAP connection
+ * profile of Settings › Connection profiles (`ldap_profile`), then the sign-in directory (the AD
+ * login settings' own, when available), then — as before 1.11 — a domain controller typed here
+ * with a WinRM credential (deprecated, still served).
+ */
 function SourceChoice({
   value,
   onChange,
@@ -175,6 +181,7 @@ function SourceChoice({
   const ti = useInfraT();
   const ls = sources?.login_settings;
   const lsOk = ls?.available === true;
+  const profiles = sources?.ldap_profiles ?? [];
   return (
     <div
       role="radiogroup"
@@ -183,44 +190,166 @@ function SourceChoice({
       data-testid="ad-source"
     >
       <span className="text-[13.5px] text-ink-muted">{ti('s3.ad.ls.choose')}</span>
-      <label className="flex items-start gap-2">
-        <input
-          type="radio"
-          className={RADIO}
-          name="ad-source"
-          checked={value === 'winrm_credential'}
-          onChange={() => onChange('winrm_credential')}
-          data-testid="ad-source-credential"
-        />
-        <span>{ti('s3.ad.ls.credential')}</span>
-      </label>
-      <label className={cx('flex items-start gap-2', !lsOk && 'opacity-60')}>
-        <input
-          type="radio"
-          className={RADIO}
-          name="ad-source"
-          disabled={!lsOk}
-          checked={value === 'login_settings'}
-          onChange={() => onChange('login_settings')}
-          data-testid="ad-source-login"
-        />
-        <span>
-          {ti('s3.ad.ls.login')}
-          {!loading && ls && !lsOk && (
-            <span
-              className="block text-xs text-ink-muted"
-              data-testid="ad-source-login-reason"
-              data-reason={ls.reason ?? ''}
-            >
-              {ti('s3.ad.ls.notAvailable', {
-                reason: ti(`s3.ad.ls.reason.${ls.reason ?? 'not_configured'}`, {
-                  defaultValue: ls.reason ?? '',
-                }),
-              })}
+      {sources?.ldap_profiles !== undefined && (
+        <label className={cx('flex items-start gap-2', !profiles.length && 'opacity-60')}>
+          <input
+            type="radio"
+            className={RADIO}
+            name="ad-source"
+            disabled={!profiles.length}
+            checked={value === 'ldap_profile'}
+            onChange={() => onChange('ldap_profile')}
+            data-testid="ad-source-profile"
+          />
+          <span>
+            {ti('s3.ad.ls.profile')}
+            {!loading && !profiles.length && (
+              <span className="block text-xs text-ink-muted" data-testid="ad-source-profile-none">
+                {ti('s3.ad.ls.profileNone')}
+              </span>
+            )}
+          </span>
+        </label>
+      )}
+      {sources?.ldap_profiles !== undefined && (
+        <>
+          <label className={cx('flex items-start gap-2', !lsOk && 'opacity-60')}>
+            <input
+              type="radio"
+              className={RADIO}
+              name="ad-source"
+              disabled={!lsOk}
+              checked={value === 'login_settings'}
+              onChange={() => onChange('login_settings')}
+              data-testid="ad-source-login"
+            />
+            <span>
+              {sources?.ldap_profiles !== undefined ? ti('s3.ad.ls.signin') : ti('s3.ad.ls.login')}
+              {!loading && ls && !lsOk && (
+                <span
+                  className="block text-xs text-ink-muted"
+                  data-testid="ad-source-login-reason"
+                  data-reason={ls.reason ?? ''}
+                >
+                  {ti('s3.ad.ls.notAvailable', {
+                    reason: ti(`s3.ad.ls.reason.${ls.reason ?? 'not_configured'}`, {
+                      defaultValue: ls.reason ?? '',
+                    }),
+                  })}
+                </span>
+              )}
             </span>
-          )}
-        </span>
-      </label>
+          </label>
+          <label className="flex items-start gap-2">
+            <input
+              type="radio"
+              className={RADIO}
+              name="ad-source"
+              checked={value === 'winrm_credential'}
+              onChange={() => onChange('winrm_credential')}
+              data-testid="ad-source-credential"
+            />
+            <span>
+              {sources?.ldap_profiles !== undefined
+                ? ti('s3.ad.ls.other')
+                : ti('s3.ad.ls.credential')}
+            </span>
+          </label>
+        </>
+      )}
+      {!(sources?.ldap_profiles !== undefined) && (
+        <>
+          <label className="flex items-start gap-2">
+            <input
+              type="radio"
+              className={RADIO}
+              name="ad-source"
+              checked={value === 'winrm_credential'}
+              onChange={() => onChange('winrm_credential')}
+              data-testid="ad-source-credential"
+            />
+            <span>
+              {sources?.ldap_profiles !== undefined
+                ? ti('s3.ad.ls.other')
+                : ti('s3.ad.ls.credential')}
+            </span>
+          </label>
+          <label className={cx('flex items-start gap-2', !lsOk && 'opacity-60')}>
+            <input
+              type="radio"
+              className={RADIO}
+              name="ad-source"
+              disabled={!lsOk}
+              checked={value === 'login_settings'}
+              onChange={() => onChange('login_settings')}
+              data-testid="ad-source-login"
+            />
+            <span>
+              {sources?.ldap_profiles !== undefined ? ti('s3.ad.ls.signin') : ti('s3.ad.ls.login')}
+              {!loading && ls && !lsOk && (
+                <span
+                  className="block text-xs text-ink-muted"
+                  data-testid="ad-source-login-reason"
+                  data-reason={ls.reason ?? ''}
+                >
+                  {ti('s3.ad.ls.notAvailable', {
+                    reason: ti(`s3.ad.ls.reason.${ls.reason ?? 'not_configured'}`, {
+                      defaultValue: ls.reason ?? '',
+                    }),
+                  })}
+                </span>
+              )}
+            </span>
+          </label>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** [1.11 stage G] which LDAP connection of the list, and where it goes (never its account). */
+function LdapProfilePick({
+  profiles,
+  value,
+  onChange,
+}: {
+  profiles: AdLdapProfile[];
+  value: number | null;
+  onChange: (id: number) => void;
+}) {
+  const ti = useInfraT();
+  const cur = profiles.find((p) => p.id === value);
+  return (
+    <div className="grid gap-2" data-testid="ad-ldap-profile">
+      <Field label={ti('s3.ad.ls.profilePick')} required>
+        <Select
+          value={value === null ? '' : String(value)}
+          onChange={(e) => onChange(Number(e.target.value))}
+          className="sm:max-w-sm"
+          data-testid="ad-ldap-profile-select"
+        >
+          {profiles.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      {cur && (
+        <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[13.5px]">
+          <dt className="text-ink-muted">{ti('s3.ad.ls.profileServers')}</dt>
+          <dd className="m-0" data-testid="ad-ldap-profile-servers">
+            {cur.source === 'login_settings' ? (
+              ti('s3.ad.ls.signin')
+            ) : cur.hosts.length ? (
+              <bdi dir="ltr">{cur.hosts.join(', ')}</bdi>
+            ) : (
+              ti('s3.ad.ls.fromDns', { domain: cur.domain ?? '' })
+            )}
+          </dd>
+          <dd className="col-span-2 m-0 text-xs text-ink-subtle">{ti('s3.ad.ls.profileHint')}</dd>
+        </dl>
+      )}
     </div>
   );
 }
@@ -573,8 +702,20 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
     enabled: step === 'import',
   });
 
+  // [1.11 stage G] the LDAP list first: with a connection there, it is the starting choice (once,
+  // before the user picked anything; a later pick is never changed)
+  const [picked, setPicked] = useState(false);
+  const firstProfile = sources.data?.ldap_profiles?.[0]?.id ?? null;
+  useEffect(() => {
+    if (!picked && firstProfile !== null)
+      setF((v) =>
+        v.source === 'winrm_credential' && !v.dcHost
+          ? { ...v, source: 'ldap_profile', ldapProfileId: firstProfile }
+          : v,
+      );
+  }, [picked, firstProfile]);
   // another DC or credential: a typed password never goes to it, and what was read no longer applies
-  const sourceKey = `${f.source}|${f.dcHost.trim()}|${f.tls}|${f.port}|${f.credKind}|${f.profileId}|${f.deviceId}`;
+  const sourceKey = `${f.source}|${f.dcHost.trim()}|${f.tls}|${f.port}|${f.credKind}|${f.profileId}|${f.deviceId}|${f.ldapProfileId}`;
   useEffect(() => {
     setPassword('');
     setNeedPassword(false);
@@ -772,12 +913,26 @@ export function AdImportDialog({ onClose }: { onClose: () => void }) {
           <Section title={ti('s3.ad.step.source')}>
             <SourceChoice
               value={f.source}
-              onChange={(v) => edit({ source: v })}
+              onChange={(v) => {
+                setPicked(true);
+                edit(
+                  v === 'ldap_profile' && f.ldapProfileId === null
+                    ? { source: v, ldapProfileId: firstProfile }
+                    : { source: v },
+                );
+              }}
               sources={sources.data}
               loading={sources.isLoading}
             />
             {f.source === 'login_settings' && sources.data && (
               <LoginSettingsInfo ls={sources.data.login_settings} />
+            )}
+            {f.source === 'ldap_profile' && sources.data?.ldap_profiles && (
+              <LdapProfilePick
+                profiles={sources.data.ldap_profiles}
+                value={f.ldapProfileId}
+                onChange={(id) => edit({ ldapProfileId: id })}
+              />
             )}
             {f.source === 'winrm_credential' && (
               <>

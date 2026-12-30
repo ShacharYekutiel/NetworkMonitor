@@ -9376,3 +9376,48 @@ carries a credential value: secrets stay write-only (`null` + `*_set`), as befor
   (`default`) or no SSH credential (`none`). Never a community, key, username or password.
 - `summary` counts the `snmp` and `ssh` rows with the other parts.
 
+
+### LDAP connections in one list (AD computer import)
+
+`POST /api/discovery/ad-import/ou-tree`, `POST /api/discovery/ad-import/preview` and `POST /api/discovery/ad-import`
+accept a third connection source:
+
+```json
+{"source": "ldap_profile", "credential": {"profile_id": 21}, "base_dn": "OU=Servers,DC=example,DC=test", "filter": {...}}
+```
+
+- The connection is the `ldap` connection profile `profile_id` (Settings › Connection profiles, kind LDAP): its
+  servers (`hosts`, or the DNS SRV result of `domain`), `port`, `security`, CA / pin and account. Its stored password
+  is sent **only** to those servers (the collector's LDAP session: `infra/ldap/session.py`), so no stored-secret rule
+  (`secret_required`) applies and no password is ever typed for it.
+- No other connection field is accepted: `dc_host`, `port`, `tls`, `password`, `ca_pem`, `verify_tls`,
+  `pinned_sha256` → `422` naming that field (as with `login_settings`). `credential` must be exactly
+  `{profile_id}` (`422` otherwise); a missing profile or one of another kind → `404`; a stored secret that
+  cannot be decrypted → `422`.
+- A profile with `source: "login_settings"` (the 1.10 "use the AD login settings" profile) reads through the
+  sign-in directory's connection, exactly as `source: "login_settings"`.
+- Errors are those of the other sources (`502` with `details[0].step` = `dns` / `connect` / `tls` / `bind` /
+  `search`, a certificate fingerprint where the TLS step offers one). The import's audit entry records
+  `source: "ldap_profile"` and the host only, never the bind identity.
+
+`GET /api/discovery/ad-import/sources` gains:
+
+```json
+"ldap_profiles": [{"id": 21, "name": "Example directory", "source": "credential", "hosts": ["dc01.example.test"], "domain": null, "security": "ldaps"}]
+```
+
+every `ldap` profile, ordered by name; **never** the username, the password or a `*_set` flag. An older client
+ignores the key.
+
+**Deprecated:** `source: "winrm_credential"` (a domain controller typed in the wizard with a WinRM credential). It
+keeps working unchanged in 1.11 (and is still the default when `source` is omitted); the wizard offers it last as
+"Other". The removal, if any, is a later decision.
+
+### Credentials in one list (Settings › Connection profiles)
+
+No API change. The Settings tab lists, in one table: the connection profiles (`GET /api/connection-profiles`), the
+shared logins (`GET /api/credential-accounts`, kind "Shared login" in the UI) and, while the LDAP kind is offered
+and Active Directory sign-in is configured, the sign-in directory as a read-only row (from `GET /api/settings`
+`ldap.servers` / `ldap.domain`; edited only in Settings › Active Directory). Shared logins are still created,
+edited and deleted through `/api/credential-accounts` (unchanged contract: write-only password, `password_set`
+only, `409 account_in_use`). The "LDAP (Exchange)" kind is labelled "LDAP": one kind for every LDAP directory.
