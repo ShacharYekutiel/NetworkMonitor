@@ -43,6 +43,7 @@ class Snapshot:
     fdb: list[FdbEntry] | None = None  # None = the FDB read failed (port_macs untouched)
     sources: dict[str, Any] = field(default_factory=dict)
     moves: dict[int, int] = field(default_factory=dict)  # [1.10 fix] set by the runner
+    reattached: bool = False  # [1.11] remembered ports re-attached this run (runner)
 
 
 def skipped_sources() -> dict[str, Any]:

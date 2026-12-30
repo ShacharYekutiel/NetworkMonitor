@@ -601,7 +601,9 @@ class TopologyRunner:
                         text(
                             "UPDATE topology_links SET a_device_id = :a, a_if_index = :ai, "
                             "a_port = :ap, b_device_id = :b, b_neighbor_id = NULL, "
-                            "b_if_index = :bi, b_port = :bp WHERE id = :id"
+                            "b_if_index = :bi, b_port = :bp, a_if_name = NULL, "
+                            "a_if_last_seen = NULL, b_if_name = NULL, b_if_last_seen = NULL "
+                            "WHERE id = :id"
                         ),
                         {
                             "a": a,
@@ -644,7 +646,19 @@ async def _upsert_link(session: Any, ln: dict[str, Any], nb_id: int | None) -> i
                                  (COALESCE(b_neighbor_id, 0)), b_port)
                     DO UPDATE SET last_seen = now(), missed_refreshes = 0, stale = false,
                         a_if_index = COALESCE(EXCLUDED.a_if_index, topology_links.a_if_index),
-                        b_if_index = COALESCE(EXCLUDED.b_if_index, topology_links.b_if_index)
+                        b_if_index = COALESCE(EXCLUDED.b_if_index, topology_links.b_if_index),
+                        a_if_name = CASE WHEN EXCLUDED.a_if_index IS DISTINCT FROM
+                            topology_links.a_if_index AND EXCLUDED.a_if_index IS NOT NULL
+                            THEN NULL ELSE topology_links.a_if_name END,
+                        a_if_last_seen = CASE WHEN EXCLUDED.a_if_index IS DISTINCT FROM
+                            topology_links.a_if_index AND EXCLUDED.a_if_index IS NOT NULL
+                            THEN NULL ELSE topology_links.a_if_last_seen END,
+                        b_if_name = CASE WHEN EXCLUDED.b_if_index IS DISTINCT FROM
+                            topology_links.b_if_index AND EXCLUDED.b_if_index IS NOT NULL
+                            THEN NULL ELSE topology_links.b_if_name END,
+                        b_if_last_seen = CASE WHEN EXCLUDED.b_if_index IS DISTINCT FROM
+                            topology_links.b_if_index AND EXCLUDED.b_if_index IS NOT NULL
+                            THEN NULL ELSE topology_links.b_if_last_seen END
                     RETURNING id
                     """
                 ),

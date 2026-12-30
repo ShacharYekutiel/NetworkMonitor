@@ -72,16 +72,48 @@ async def run(ctx: CheckContext) -> CheckResult:
     cfg = ctx.config
     oid = str(cfg["oid"]).lstrip(".")
     value_type = cfg.get("value_type") or "gauge"
-    label = str(cfg.get("label") or "")
-    unit = str(cfg.get("unit") or "")
-    multiplier = float(cfg.get("multiplier", 1.0) or 1.0)
     pct_oid = cfg.get("percent_of_oid") if value_type == "gauge" else None
     pct_oid = str(pct_oid).lstrip(".") if pct_oid else None
     oids = [oid] + ([pct_oid] if pct_oid else [])
+    # [1.11 NET-259] the row's label at its index, in the same request (not on SNMPv1: one
+    # varbind the agent does not have fails the whole v1 request)
+    guard = ctx.row_guard if ctx.snmp.get("version") != "v1" else None
+    extra = [o for o in (guard.label_oids if guard is not None else ()) if o not in oids]
     try:
-        vals = await snmp_get_typed(ctx.host, ctx.snmp, oids)
+        vals = await snmp_get_typed(ctx.host, ctx.snmp, oids + extra)
     except SnmpError as exc:
         return CheckResult(False, f"SNMP: {exc}")
+    res = _run(ctx, cfg, oid, pct_oid, oids, vals)
+    if guard is not None:
+        from netmon.services import row_follow
+
+        drift = row_follow.drifted(guard, vals)
+        if drift == "moved":  # another row's value: none is stored this poll
+            return CheckResult(
+                True,
+                row_follow.moved_message(guard),
+                {},
+                status_override="unknown",
+                row_drift=guard,
+                polled_oid=oid,
+            )
+        res.row_drift = guard if drift == "gone" else None
+        res.polled_oid = oid
+    return res
+
+
+def _run(
+    ctx: CheckContext,
+    cfg: dict[str, Any],
+    oid: str,
+    pct_oid: str | None,
+    oids: list[str],
+    vals: dict[str, Any],
+) -> CheckResult:
+    value_type = cfg.get("value_type") or "gauge"
+    label = str(cfg.get("label") or "")
+    unit = str(cfg.get("unit") or "")
+    multiplier = float(cfg.get("multiplier", 1.0) or 1.0)
     for o in oids:
         v, t = vals.get(o, (None, "NoSuchObject"))
         if v is None and (t in MISSING_TYPES or t == "Null"):

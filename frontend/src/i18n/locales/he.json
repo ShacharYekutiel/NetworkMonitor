@@ -1994,7 +1994,25 @@
       "down": "LAG למטה",
       "degraded": "LAG פגוע"
     },
-    "importantWhy": "חשוב בגלל"
+    "importantWhy": "חשוב בגלל",
+    "remembered": {
+      "title": "נשמר עבור פורטים שלא נראו מאז ריצת מלאי קודמת",
+      "intro": "ההגדרות האלה נשמרות ולא נמחקות. כשהפורט חוזר, גם תחת ifIndex אחר, הן עוברות אליו לפי השם שלו.",
+      "since": "{{name}}: לא נראה מאז {{when}}",
+      "sinceUnknown": "{{name}}: לא נראה בריצת המלאי האחרונה",
+      "kind": "ציוד מחובר: {{kind}}",
+      "important": "חשוב",
+      "notImportant": "אף פעם לא חשוב",
+      "keptAt": "נשמר ב-ifIndex {{index}}",
+      "keptAtOther": "נשמר ב-ifIndex {{index}}, שכעת שייך ל-{{other}} (חל שם עד ש-{{name}} חוזר)",
+      "parked": "לא חל על אף פורט עד שהוא חוזר",
+      "links_one": "קישור טופולוגיה אחד",
+      "links_two": "2 קישורי טופולוגיה",
+      "links_other": "{{count}} קישורי טופולוגיה",
+      "conditions_one": "מצב פורט פעיל אחד",
+      "conditions_two": "2 מצבי פורט פעילים",
+      "conditions_other": "{{count}} מצבי פורט פעילים"
+    }
   },
   "health": {
     "cpu": "מעבד",
@@ -8564,7 +8582,9 @@
           "infra_set_max_instances": "מספר אובייקטים מרבי ברשימה",
           "infra_instance_event_threshold": "מספר אובייקטים שהשתנו לפני כתיבת אירוע",
           "infra_query_max_rows": "מספר שורות מרבי שנקרא בכל שאילתה",
-          "infra_inventory_removed_retention_days": "מספר הימים שאובייקט שהוסר נשאר במלאי"
+          "infra_inventory_removed_retention_days": "מספר הימים שאובייקט שהוסר נשאר במלאי",
+          "template_row_follow_s": "שניות לפחות בין שתי קריאות של טבלה ששורה בה זזה (0 = כבוי)",
+          "template_row_follow_concurrency": "טבלאות שנקראות בו-זמנית כדי למצוא שורות שזזו"
         },
         "default": "ברירת מחדל {{value}}",
         "range": "{{min}}–{{max}}",

@@ -172,7 +172,7 @@ the device answer, so the kind is the form's kind field (empty = a network devic
 
 ### 11.4 Upgrade behaviour
 
-No migration (head stays 0053, or 0054 once port identity is merged). Nothing is paused, resumed, created or deleted. Shared logins, profiles, the sign-in settings and every manual credential are untouched; the API answers stay masked (`null` + `*_set`). The new connection-health rows carry codes, times, stored status texts (clipped, never a credential) and profile names only.
+No migration (the head stays 0054, port names). Nothing is paused, resumed, created or deleted. Shared logins, profiles, the sign-in settings and every manual credential are untouched; the API answers stay masked (`null` + `*_set`). The new connection-health rows carry codes, times, stored status texts (clipped, never a credential) and profile names only.
 
 ### 11.5 Tests
 

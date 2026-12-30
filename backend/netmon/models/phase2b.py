@@ -85,6 +85,11 @@ class TopologyLink(Base):
     )
     b_if_index: Mapped[int | None] = mapped_column(Integer)
     b_port: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    # [1.11] the port names of the ends (netmon.ports.renumber; NULL = not known)
+    a_if_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    a_if_last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    b_if_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    b_if_last_seen: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_seen: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

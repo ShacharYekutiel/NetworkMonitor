@@ -227,6 +227,18 @@ class PortSettings(_Out):
     uplink_mac_threshold: int
 
 
+class RememberedPort(_Out):
+    """[1.11] Settings kept for a port that is absent from the inventory now (renumber)."""
+
+    name: str
+    if_index: int | None  # the ifIndex they are kept at (None: parked, applied to no port)
+    last_seen: str | None  # the last inventory run that saw the port
+    connected_kind: str | None
+    important: bool | None
+    links: int
+    conditions: int
+
+
 class DevicePorts(_Out):
     device_id: int
     ports_effective: bool
@@ -238,6 +250,7 @@ class DevicePorts(_Out):
     settings: PortSettings
     health: list[HealthItem]
     ports: list[Port]
+    remembered: list[RememberedPort] = []  # [1.11]
 
 
 class MacLocation(_Out):

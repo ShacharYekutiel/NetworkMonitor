@@ -19,6 +19,9 @@ GROUP: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("infra_inventory_removed_retention_days", ("instance_set",)),
     # [1.11 stage C, D3/H3] the one key added in 1.11: the bound of `keep_days`
     ("discovery_keep_days_max", ("snmp_table", "snmp_interfaces", "instance_set")),
+    # [1.11 NET-259] a table sensor finds its row by name when polled
+    ("template_row_follow_s", ("snmp_table",)),
+    ("template_row_follow_concurrency", ("snmp_table",)),
 )
 REASONS = {
     "snmp_template_table_max_rows": "rows read per SNMP table column when a device template is "

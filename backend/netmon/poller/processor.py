@@ -124,6 +124,13 @@ async def _persist(
         if effective_paused(sensor, device):
             # paused while the check was running: discard
             return ev
+        if (
+            ev.polled_oid is not None
+            and str((sensor.config or {}).get("oid") or "").lstrip(".") != ev.polled_oid
+        ):
+            # [1.11 NET-259] re-pointed to its row while the check was running (its row was
+            # found by name): the value read is another row's, its counter baseline too
+            return None
         if (ev.config_update or {}).get("if_index") is not None:
             ev = await _interface_repoint(session, sensor, ev)
         if ev.status == "down":
@@ -202,6 +209,10 @@ async def _persist(
             "channels": [{"key": c.key, "value": c.value, "status": c.status} for c in ev.channels],
         }
     rt.hub.broadcast("sensor.update", update)
+    if ev.row_drift is not None and getattr(rt, "row_follow", None) is not None:
+        # [1.11 NET-259] its row moved or is gone at its index: find it by name (spaced walks)
+        g = ev.row_drift
+        await rt.row_follow.request(sensor.device_id, g.template_id, g.column)
     if flap is not None and getattr(rt, "flapping", None) is not None:
         rt.flapping.transition(flap[0], flap[1], flap[2], flap[3])
     for shown in confirmed:  # [if-noise] the row was hidden until now (alerts already had it)

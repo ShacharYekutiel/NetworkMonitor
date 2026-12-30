@@ -1953,7 +1953,23 @@
       "down": "LAG down",
       "degraded": "LAG degraded"
     },
-    "importantWhy": "Important because"
+    "importantWhy": "Important because",
+    "remembered": {
+      "title": "Remembered for ports not seen since an earlier inventory run",
+      "intro": "These settings are kept, not deleted. When the port is back, even under another ifIndex, they follow it by its name.",
+      "since": "{{name}}: not seen since {{when}}",
+      "sinceUnknown": "{{name}}: not seen in the latest inventory run",
+      "kind": "connected equipment: {{kind}}",
+      "important": "important",
+      "notImportant": "never important",
+      "keptAt": "kept at ifIndex {{index}}",
+      "keptAtOther": "kept at ifIndex {{index}}, which {{other}} has now (it applies there until {{name}} is back)",
+      "parked": "applied to no port until it is back",
+      "links_one": "{{count}} topology link",
+      "links_other": "{{count}} topology links",
+      "conditions_one": "{{count}} active port condition",
+      "conditions_other": "{{count}} active port conditions"
+    }
   },
   "health": {
     "cpu": "CPU",
@@ -8368,7 +8384,9 @@
           "infra_set_max_instances": "Objects per list, at most",
           "infra_instance_event_threshold": "Objects changed before an event is written",
           "infra_query_max_rows": "Rows read per query, at most",
-          "infra_inventory_removed_retention_days": "Days a removed object stays in the inventory"
+          "infra_inventory_removed_retention_days": "Days a removed object stays in the inventory",
+          "template_row_follow_s": "Seconds between two reads of a table whose row moved, at least (0 = off)",
+          "template_row_follow_concurrency": "Tables read at the same time to find moved rows"
         },
         "default": "default {{value}}",
         "range": "{{min}}–{{max}}",
