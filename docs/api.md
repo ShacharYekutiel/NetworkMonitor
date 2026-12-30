@@ -9619,7 +9619,7 @@ A collector is ON only when its switch **and** the parent are ON: `/api/settings
 then (the stored child value is kept while the parent is OFF, as with the other nested switches). While a collector
 is OFF:
 
-- `GET /api/templates` does not list its template; `POST /api/bindings` (and a companion of an apply) with it →
+- `GET /api/device-templates` does not list its template; `POST /api/bindings` (and a companion of an apply) with it →
   `409 feature_disabled`, `details: [{"feature": "server_collectors"}, {"feature": "<child>"}]` while the parent is
   OFF, `[{"feature": "<child>"}]` while only the child is.
 - an existing link is kept (nothing deleted); its sensors read `unknown` with the status message
