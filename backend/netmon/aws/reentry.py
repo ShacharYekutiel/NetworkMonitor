@@ -6,12 +6,13 @@ change re-entry").
 Two levels, both pure:
 
 - **Connection** (`PATCH /api/cloud/connections/{id}`, `POST /api/cloud/test` target
-  `connection` with `connection_id` and a draft `connection`): an endpoint override or the custom proxy URL of the
-  connection is added or changed, or the auth mode changes so that stored material it did not
-  use before is now used while any endpoint (the connection's own, or one of a consumer that
-  uses the connection) is configured → the stored material must be entered in the same request
-  (`secret_access_key`, `session_token`; `certificate`: the certificate's private key in
-  `certificate_private_key`, or delete, save, upload again; `csr`: delete, save, new CSR).
+  `connection` with `connection_id` and a draft `connection`): an endpoint override or the
+  custom proxy URL of the connection is added or changed, or the auth mode changes so that
+  stored material it did not use before is now used while any endpoint (the connection's own, or
+  one of a consumer that uses the connection) is configured → the stored material must be
+  entered in the same request (`secret_access_key`, `session_token`; `certificate`: the
+  certificate's private key in `certificate_private_key`, or delete, save, upload again; `csr`:
+  delete, save, new CSR).
 - **Consumer** (the assistant: `endpoint_url`, `control_endpoint_url`, the Knowledge Base
   `endpoint_url`; and `connection_id` / the default connection it resolves to): an endpoint is
   added or changed, or the consumer moves onto a connection whose stored material it did not use
