@@ -81,7 +81,7 @@ describe('[1.11 stage E] LinuxHostKeyCard', () => {
     const calls = setup({ server_collectors: true, linux_ssh: true });
     wrap();
     expect(await screen.findByTestId('linux-host-key')).toBeInTheDocument();
-    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(i18n.t('hostKey.changedTextLinux'));
     fireEvent.click(await screen.findByRole('button', { name: i18n.t('hostKey.accept') }));
     await waitFor(() =>
       expect(calls.find((c) => c.url.endsWith('/host-key/accept'))?.body).toEqual({

@@ -418,10 +418,13 @@ export function HostKeyCard({
   device,
   s,
   queryKey,
+  changedTextKey = 'hostKey.changedText',
 }: {
   device: Device;
   s: Pick<BackupStatus, 'host_key'>;
   queryKey?: readonly unknown[];
+  /** what stopped while the key is changed (config backup by default) */
+  changedTextKey?: string;
 }) {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
@@ -451,7 +454,7 @@ export function HostKeyCard({
       {changed && (
         <div role="alert" className="rounded-md bg-status-down-soft px-3 py-2 text-status-down">
           <p className="font-medium">{t('hostKey.changedTitle')}</p>
-          <p className="text-xs">{t('hostKey.changedText')}</p>
+          <p className="text-xs">{t(changedTextKey)}</p>
         </div>
       )}
       <DetailRows

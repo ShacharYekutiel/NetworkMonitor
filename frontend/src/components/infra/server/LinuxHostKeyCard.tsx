@@ -26,7 +26,12 @@ export function LinuxHostKeyCard({ device }: { device: Device }) {
   return (
     <div data-testid="linux-host-key">
       <Card title={t('hostKey.title')}>
-        <HostKeyCard device={device} s={q.data} queryKey={key} />
+        <HostKeyCard
+          device={device}
+          s={q.data}
+          queryKey={key}
+          changedTextKey="hostKey.changedTextLinux"
+        />
       </Card>
     </div>
   );
