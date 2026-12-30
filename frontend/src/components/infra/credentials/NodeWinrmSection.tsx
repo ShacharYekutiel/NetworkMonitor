@@ -130,7 +130,12 @@ export function useWinrmNodeField(
     <NodeCredSection
       kind={WINRM}
       prefix="winrm"
-      texts={{ title: 's3.cred.title', intro: 's3.cred.intro', kindName: 's3.cred.kindName' }}
+      texts={{
+        title: 's3.cred.title',
+        intro: 's3.cred.intro',
+        kindName: 's3.cred.kindName',
+        originNone: 's3.cred.originNone',
+      }}
       profiles={profiles}
       type={type}
       node={node}

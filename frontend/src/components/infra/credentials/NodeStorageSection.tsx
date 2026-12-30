@@ -114,7 +114,12 @@ export function useStorageNodeField(
     <NodeCredSection
       kind={STORAGE_API}
       prefix="storage"
-      texts={{ title: 's2.cred.title', intro: 's2.cred.intro', kindName: 's2.cred.kindName' }}
+      texts={{
+        title: 's2.cred.title',
+        intro: 's2.cred.intro',
+        kindName: 's2.cred.kindName',
+        originNone: 's2.cred.originNone',
+      }}
       profiles={profiles}
       type={type}
       node={node}

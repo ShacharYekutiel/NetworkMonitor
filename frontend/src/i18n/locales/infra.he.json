@@ -1803,7 +1803,8 @@
         "username": "הזינו שם משתמש (עד 256 תווים).",
         "password": "הזינו את הסיסמה.",
         "port": "פורט בין 1 ל-65535."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה ל-API אחסון, ולכן שום דבר לא נקרא מה-API של האחסון"
     },
     "test": {
       "title": "בדיקת חיבור לאחסון: {{name}}",
@@ -1991,7 +1992,8 @@
         "caFormat": "הדביקו אישור PEM.",
         "serviceIdentityUnavailable": "זהות השירות אינה זמינה בשרת NetworkMonitor זה: יש לבחור שיטת כניסה אחרת."
       },
-      "kdcSso": "אם הכניסה לממשק האינטרנט של NetworkMonitor משתמשת ב-Kerberos ‏(SSO), בקרי התחום אינם מאותרים ב-DNS: במקרה כזה יש להזין כאן את ה-KDC."
+      "kdcSso": "אם הכניסה לממשק האינטרנט של NetworkMonitor משתמשת ב-Kerberos ‏(SSO), בקרי התחום אינם מאותרים ב-DNS: במקרה כזה יש להזין כאן את ה-KDC.",
+      "originNone": "אין: אין פרטי גישה ל-WinRM, ולכן שום דבר לא נקרא דרך WinRM"
     },
     "auth": {
       "kerberos": "Kerberos (מומלץ)",
@@ -2522,7 +2524,8 @@
         "pinRequired": "כשבדיקת האישור כבויה, נדרש אישור מוצמד.",
         "pinFormat": "טביעת אצבע SHA-256: ‏64 תווים הקסדצימליים.",
         "caFormat": "הדביקו אישור PEM."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה ל-SQL Server, ולכן שום דבר לא נקרא מ-SQL Server"
     },
     "auth": {
       "sql": "כניסת SQL Server",
@@ -2747,7 +2750,8 @@
         "refused": "בקר התחום דחה את החיבור.",
         "unreachable": "בקר התחום לא ענה בכתובת ובפורט אלה.",
         "timeout": "בקר התחום לא ענה בזמן."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה לספרייה, ולכן שום דבר לא נקרא דרך LDAP"
     },
     "psrp": {
       "title": "פרטי התחברות לניהול Exchange ‏(PowerShell)",
@@ -2785,7 +2789,8 @@
         "unreachable": "השרת לא ענה בכתובת ובפורט אלה.",
         "timeout": "השרת לא ענה בזמן.",
         "not_installed": "לקוח ה-PowerShell remoting אינו מותקן בשרת NetworkMonitor זה."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה ל-PowerShell של Exchange, ולכן שום דבר לא נקרא דרך PowerShell"
     },
     "save": {
       "https_required": "לא נשמר: HTTP אינו מותר לפקודות Exchange (הגנה „פקודות Exchange ב-HTTPS בלבד”).",

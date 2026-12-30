@@ -223,7 +223,12 @@ function useHttpApiOnlyField(
     <NodeCredSection
       kind={HTTP_API}
       prefix="http"
-      texts={{ title: 'f0.cred.title', intro: 'f0.cred.intro', kindName: 'f0.cred.kindName' }}
+      texts={{
+        title: 'f0.cred.title',
+        intro: 'f0.cred.intro',
+        kindName: 'f0.cred.kindName',
+        originNone: 'f0.cred.originNone',
+      }}
       profiles={profiles}
       type={type}
       node={node}
@@ -314,8 +319,8 @@ export function NodeCredSection({
   /** test id prefix (`http`, `vsphere`) */
   prefix: string;
   /** infra i18n keys */
-  /** [1.11 stage E] `originNone`: the "In effect now" text with no credential (default: the HTTPS API's) */
-  texts: { title: string; intro: string; kindName: string; originNone?: string };
+  /** `originNone`: the section's own "In effect now" text with no credential (each kind has one) */
+  texts: { title: string; intro: string; kindName: string; originNone: string };
   profiles: UseQueryResult<{ items: NodeProfileItem[] }>;
   type: NodeType;
   node: { id: number; name: string } | undefined;

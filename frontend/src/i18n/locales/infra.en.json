@@ -1762,7 +1762,8 @@
         "username": "Enter a user name (up to 256 characters).",
         "password": "Enter the password.",
         "port": "A port from 1 to 65535."
-      }
+      },
+      "originNone": "None: no storage API credential, so nothing is read from the storage API"
     },
     "test": {
       "title": "Test storage connection: {{name}}",
@@ -1948,7 +1949,8 @@
         "caFormat": "Paste a PEM certificate.",
         "serviceIdentityUnavailable": "Service identity is not available on this NetworkMonitor server: choose another sign-in method."
       },
-      "kdcSso": "If the NetworkMonitor web login uses Kerberos (SSO), domain controllers are not looked up in DNS: then enter the KDC here."
+      "kdcSso": "If the NetworkMonitor web login uses Kerberos (SSO), domain controllers are not looked up in DNS: then enter the KDC here.",
+      "originNone": "None: no WinRM credential, so nothing is read over WinRM"
     },
     "auth": {
       "kerberos": "Kerberos (recommended)",
@@ -2471,7 +2473,8 @@
         "pinRequired": "With the certificate check off, a pinned certificate is required.",
         "pinFormat": "A SHA-256 fingerprint: 64 hexadecimal characters.",
         "caFormat": "Paste a PEM certificate."
-      }
+      },
+      "originNone": "None: no SQL Server credential, so nothing is read from SQL Server"
     },
     "auth": {
       "sql": "SQL Server login",
@@ -2693,7 +2696,8 @@
         "refused": "The domain controller refused the connection.",
         "unreachable": "The domain controller did not answer on this address and port.",
         "timeout": "The domain controller did not answer in time."
-      }
+      },
+      "originNone": "None: no directory credential, so nothing is read over LDAP"
     },
     "psrp": {
       "title": "Exchange management credentials (PowerShell)",
@@ -2731,7 +2735,8 @@
         "unreachable": "The server did not answer on this address and port.",
         "timeout": "The server did not answer in time.",
         "not_installed": "The PowerShell remoting client is not installed with this NetworkMonitor server."
-      }
+      },
+      "originNone": "None: no Exchange PowerShell credential, so nothing is read over PowerShell"
     },
     "save": {
       "https_required": "Not saved: HTTP is not allowed for the Exchange cmdlets (protection “Exchange cmdlets over HTTPS only”).",
