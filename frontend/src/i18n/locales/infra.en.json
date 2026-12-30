@@ -529,7 +529,12 @@
       "infra_hardware": "Server hardware",
       "infra_applications": "Applications",
       "infra_mgmt_cmdlets": "Exchange management cmdlets",
-      "cloud_inventory": "Cloud inventory"
+      "cloud_inventory": "Cloud inventory",
+      "server_collectors": "Server and hardware collectors",
+      "hyperv": "Hyper-V",
+      "linux_ssh": "Linux over SSH",
+      "redfish": "Redfish",
+      "ipmi": "IPMI"
     },
     "desc": {
       "dashboards": "Build your own dashboards from sensors, devices and groups, share them with a team or everyone, and show them on wall screens. Off: the home page is exactly as it is today.",
@@ -540,13 +545,20 @@
       "infra_hardware": "Collect server hardware health over Redfish and IPMI. Off: collection stops; today’s SNMP templates for iLO / iDRAC are not affected.",
       "infra_applications": "Service templates for applications (SQL Server, Exchange, SharePoint and more), database and directory queries, probes. Off: collection stops; existing HTTP, DNS and certificate sensors are not affected.",
       "infra_mgmt_cmdlets": "Option B for Exchange: NetworkMonitor runs 7 approved read-only Get-* cmdlets over PowerShell remoting, with a dedicated account in a custom Exchange role. Each Exchange organisation must also opt in on its card. Risk: Exchange lets that account run commands; NetworkMonitor checks it can run only the approved ones and blocks collection otherwise. Off: no PowerShell connection; the directory and probe collection continues.",
-      "cloud_inventory": "Read your cloud accounts' network structure (AWS: VPCs, subnets, routes, gateways, network interfaces, security groups, with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept."
+      "cloud_inventory": "Read your cloud accounts' network structure (AWS: VPCs, subnets, routes, gateways, network interfaces, security groups, with read-only Describe calls through a shared AWS connection, and draw the cloud map. NetworkMonitor never creates or changes anything in AWS. Off: no AWS call is made; the stored inventory is kept.",
+      "server_collectors": "Read-only collectors for servers and their hardware, each with its own switch below. Off: none of them collects and their templates are not offered; links and data are kept.",
+      "hyperv": "Hyper-V hosts over WinRM with the host's Windows credential: the management service, hypervisor CPU and each virtual machine's state and health. Read-only (WMI queries only). Off: the Hyper-V template is not offered and its links collect nothing.",
+      "linux_ssh": "Linux servers over SSH with the device's SSH credential (a key by default, or a password): CPU, load, memory, file systems, interfaces, failed units. Only a fixed list of read commands is ever run; the host key is pinned like config backup's. Off: nothing is run.",
+      "redfish": "Server hardware through the BMC's Redfish API (DMTF standard), HTTP GET only, with the HTTPS API credential: health, power, temperatures, fans, power supplies. Off: no Redfish request is made.",
+      "ipmi": "Server hardware over IPMI 2.0 (RMCP+), read commands only (sensors, chassis status, BMC info), with an IPMI credential at privilege level User. IPMI's own security is weaker than Redfish's: prefer Redfish where the BMC has it. Needs ipmitool on the server. Off: nothing is sent."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
     "offTitle": "Turn off {{name}}?",
     "offResume": "{{list}} is on and needs {{name}}: it stops now and resumes automatically when {{name}} is turned back on.",
-    "offDo": "Turn off"
+    "offDo": "Turn off",
+    "needsSwitch": "Needs “{{name}}” to be on.",
+    "inactiveSwitch": "Inactive — needs “{{name}}”. It is stored on and resumes when “{{name}}” is turned back on."
   },
   "teams": {
     "tab": {
@@ -1182,7 +1194,14 @@
       "infra_sharepoint_app_pools_ignore": "SharePoint application pools left stopped on purpose",
       "infra_sharepoint_app_pool_stopped_status": "Status of SharePoint application pools not running",
       "infra_sharepoint_member_auto": "Link new SharePoint farm servers automatically",
-      "infra_sql_privilege_skip_dbs": "Databases the SQL rights check skips"
+      "infra_sql_privilege_skip_dbs": "Databases the SQL rights check skips",
+      "infra_ssh_connect_timeout_s": "SSH connect and sign-in timeout",
+      "infra_ssh_command_timeout_s": "SSH command timeout",
+      "infra_redfish_timeout_s": "Redfish request timeout",
+      "infra_redfish_max_members": "Redfish members per collection",
+      "infra_ipmi_timeout_s": "IPMI answer timeout",
+      "infra_ipmi_retries": "IPMI retries",
+      "infra_ipmi_max_processes": "IPMI reads at once"
     },
     "why": {
       "infra_auth_backoff_failures": "Consecutive authentication failures before backing off.",
@@ -1285,7 +1304,14 @@
       "infra_sharepoint_app_pools_ignore": "Owner item 36: pools left stopped on purpose are never alarmed. One name per line.",
       "infra_sharepoint_app_pool_stopped_status": "Owner item 36: the status of \"application pools not running\" on a SharePoint server.",
       "infra_sharepoint_member_auto": "Owner item 35: off = a server newly seen in a farm is offered on the farm card; on = it is linked automatically, with one event.",
-      "infra_sql_privilege_skip_dbs": "Owner item 40: databases the SQL Server rights check does not enter, e.g. SharePoint's. Excess rights inside them are then not found. Empty = check every database."
+      "infra_sql_privilege_skip_dbs": "Owner item 40: databases the SQL Server rights check does not enter, e.g. SharePoint's. Excess rights inside them are then not found. Empty = check every database.",
+      "infra_ssh_connect_timeout_s": "How long the Linux collector waits for a server to connect and accept the sign-in before the collection fails.",
+      "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more.",
+      "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so.",
+      "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently.",
+      "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry.",
+      "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry.",
+      "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -3215,7 +3241,10 @@
       "winrm": "WinRM",
       "db": "SQL Server",
       "ldap": "LDAP",
-      "psrp": "Exchange PowerShell"
+      "psrp": "Exchange PowerShell",
+      "ssh": "SSH (Linux)",
+      "redfish": "Redfish (BMC)",
+      "ipmi": "IPMI (BMC)"
     },
     "unknown": "Unknown",
     "snmp": "SNMP (monitoring)",
@@ -3290,5 +3319,30 @@
     "acknowledge": "Mark as seen",
     "missingTag": "No longer present",
     "missingHint": "Paused, not deleted: delete them on the sensor page, or they resume when they are back."
+  },
+  "e": {
+    "ipmi": {
+      "title": "IPMI credentials",
+      "kindName": "IPMI",
+      "intro": "An IPMI 2.0 (RMCP+) login on the server's BMC. NetworkMonitor only reads: sensors, chassis status and BMC information, at privilege level User.",
+      "weak": "IPMI's security is weaker than Redfish's: use a dedicated User-level account, keep the BMC on a management network, and prefer Redfish where the BMC has it.",
+      "username": "User name",
+      "port": "Port",
+      "portHint": "Empty = 623 (UDP).",
+      "cipher": "Cipher suite",
+      "cipherName": {
+        "17": "17 – SHA-256, AES (recommended)",
+        "12": "12 – MD5, AES",
+        "8": "8 – MD5, AES (older BMCs)",
+        "3": "3 – SHA-1, AES (older BMCs)"
+      },
+      "testHint": "One read (BMC information) with these values; nothing is stored and nothing on the BMC is changed.",
+      "err": {
+        "username": "A user name of at most 16 characters is required.",
+        "password": "A password of at most 20 characters is required.",
+        "port": "A port from 1 to 65535, or empty."
+      },
+      "originNone": "None: no IPMI credential, so nothing is read over IPMI"
+    }
   }
 }
