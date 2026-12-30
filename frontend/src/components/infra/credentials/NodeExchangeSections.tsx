@@ -180,6 +180,7 @@ function useExchangeNodeField<F, C, I>(
         title: `s6.${kind}.title`,
         intro: `s6.${kind}.intro`,
         kindName: `s6.${kind}.kindName`,
+        originNone: `s6.${kind}.originNone`,
       }}
       profiles={profiles}
       type={type}

@@ -413,7 +413,19 @@ function ContentView({ deviceId, version }: { deviceId: number; version: ConfigV
   );
 }
 
-function HostKeyCard({ device, s }: { device: Device; s: BackupStatus }) {
+/** [1.11 stage E] also shown on the device page for the Linux collector (`queryKey`: what to refresh). */
+export function HostKeyCard({
+  device,
+  s,
+  queryKey,
+  changedTextKey = 'hostKey.changedText',
+}: {
+  device: Device;
+  s: Pick<BackupStatus, 'host_key'>;
+  queryKey?: readonly unknown[];
+  /** what stopped while the key is changed (config backup by default) */
+  changedTextKey?: string;
+}) {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
   const qc = useQueryClient();
@@ -421,7 +433,7 @@ function HostKeyCard({ device, s }: { device: Device; s: BackupStatus }) {
   const [resetting, setResetting] = useState(false);
   const hk = s.host_key;
   const done = (msg: string) => {
-    void qc.invalidateQueries({ queryKey: qk3.deviceConfig(device.id) });
+    void qc.invalidateQueries({ queryKey: queryKey ?? qk3.deviceConfig(device.id) });
     toast.push('success', msg);
   };
   const accept = useMutation({
@@ -442,7 +454,7 @@ function HostKeyCard({ device, s }: { device: Device; s: BackupStatus }) {
       {changed && (
         <div role="alert" className="rounded-md bg-status-down-soft px-3 py-2 text-status-down">
           <p className="font-medium">{t('hostKey.changedTitle')}</p>
-          <p className="text-xs">{t('hostKey.changedText')}</p>
+          <p className="text-xs">{t(changedTextKey)}</p>
         </div>
       )}
       <DetailRows

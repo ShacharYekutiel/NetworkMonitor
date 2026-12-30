@@ -65,8 +65,11 @@ class Runner:
         credentials: Mapping[str, CredentialHandle | None] | None = None,
         open_credential: OpenCredential | None = None,
         blocked: Mapping[str, str] | None = None,
+        facts: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.device = device
+        # [1.11 stage E] source -> plain facts its session needs (`ssh`: the pinned host key)
+        self.facts = dict(facts or {})
         self.ctx = ctx
         self.credentials = dict(credentials or {})
         self.open_credential = open_credential
@@ -83,6 +86,9 @@ class Runner:
             if handle is not None and self.open_credential is not None:
                 secret = await self.open_credential(handle)
             apply_ctx(sess, self.ctx)
+            bind = getattr(sess, "bind_facts", None)
+            if bind is not None and source in self.facts:  # [1.11 stage E]
+                bind(self.facts[source])
             await sess.open(self.device, secret)
             self.sessions[source] = sess
         return sess

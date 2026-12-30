@@ -192,8 +192,10 @@ LABEL org.opencontainers.image.title="NetworkMonitor" \
 # libgssapi-krb5-2: [3] MIT krb5 GSSAPI library (~3 MB) for Kerberos SSO (python-gssapi).
 # Without --no-install-recommends apt would pull krb5-config (debconf); the app writes its
 # own krb5.conf (KRB5_CONFIG=/data/run/krb5.conf), so no /etc/krb5.conf is needed.
+# ipmitool: [1.11 stage E] the IPMI collector (read commands only, behind its OFF switch;
+# without it the collector reports `not_installed`), ~1 MB.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends iputils-ping tzdata libgssapi-krb5-2 \
+ && apt-get install -y --no-install-recommends iputils-ping tzdata libgssapi-krb5-2 ipmitool \
  && rm -rf /var/lib/apt/lists/*
 
 ARG NETMON_UID=10001

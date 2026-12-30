@@ -1,0 +1,33 @@
+{
+  "_note": "[1.11 stage E] synthetic Hyper-V host overlay for the WS-Man simulator (class and property names from Microsoft's Hyper-V WMI v2 provider documentation; values invented). Merged over an OS fixture by backend/tests/test_stage_e_hyperv.py into a netmon-capture/1 file.",
+  "services": [
+    {"Name": "vmms", "DisplayName": "Hyper-V Virtual Machine Management", "State": "Running", "StartMode": "Auto", "DelayedAutoStart": false, "ProcessId": 2112, "StartName": "LocalSystem"}
+  ],
+  "classes": {
+    "root/virtualization/v2": {
+      "Msvm_ComputerSystem": {
+        "properties": ["Name", "ElementName", "Caption", "EnabledState", "HealthState", "OnTimeInMilliseconds"],
+        "instances": [
+          {"Name": "HV-HOST-1", "ElementName": "HV-HOST-1", "Caption": "Hosting Computer System", "EnabledState": 2, "HealthState": 5, "OnTimeInMilliseconds": null},
+          {"Name": "5C1D0F4A-1E52-4C33-9D0B-0F6E2E0A0001", "ElementName": "web-01", "Caption": "Virtual Machine", "EnabledState": 2, "HealthState": 5, "OnTimeInMilliseconds": 86400000},
+          {"Name": "5C1D0F4A-1E52-4C33-9D0B-0F6E2E0A0002", "ElementName": "db-01", "Caption": "Virtual Machine", "EnabledState": 2, "HealthState": 20, "OnTimeInMilliseconds": 3600000},
+          {"Name": "5C1D0F4A-1E52-4C33-9D0B-0F6E2E0A0003", "ElementName": "test-01", "Caption": "Virtual Machine", "EnabledState": 3, "HealthState": 5, "OnTimeInMilliseconds": 0},
+          {"Name": "5C1D0F4A-1E52-4C33-9D0B-0F6E2E0A0004", "ElementName": "build-01", "Caption": "Virtual Machine", "EnabledState": 32769, "HealthState": 5, "OnTimeInMilliseconds": 0}
+        ]
+      }
+    },
+    "root/cimv2": {
+      "Win32_PerfFormattedData_HvStats_HyperVHypervisorLogicalProcessor": {
+        "properties": ["Name", "PercentTotalRunTime", "PercentGuestRunTime", "PercentHypervisorRunTime"],
+        "instances": [
+          {"Name": "_Total", "PercentTotalRunTime": 37, "PercentGuestRunTime": 33, "PercentHypervisorRunTime": 4},
+          {"Name": "Hv LP 0", "PercentTotalRunTime": 40, "PercentGuestRunTime": 35, "PercentHypervisorRunTime": 5}
+        ]
+      },
+      "Win32_PerfFormattedData_VmmsVirtualMachineStats_HyperVVirtualMachineHealthSummary": {
+        "properties": ["Name", "HealthOk", "HealthCritical"],
+        "instances": [{"Name": null, "HealthOk": 3, "HealthCritical": 1}]
+      }
+    }
+  }
+}

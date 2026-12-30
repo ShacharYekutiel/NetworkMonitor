@@ -71,6 +71,16 @@ import {
   type LdapForm,
   type PsrpForm,
 } from './ldapForm';
+import type { IpmiCredentials, IpmiCredentialsInput } from '../../../api/infraIpmi';
+import { IpmiFields } from './IpmiFields';
+import { IpmiTestDialog } from './IpmiTestDialog';
+import {
+  ipmiFormErrors,
+  ipmiFormFrom,
+  ipmiFormToInput,
+  ipmiStoredPasswordUnused,
+  type IpmiForm,
+} from './ipmiForm';
 import { HttpApiFields } from './HttpApiFields';
 import { HttpApiTestDialog } from './HttpApiTestDialog';
 import { httpFormErrors, httpFormFrom, httpFormToInput, type HttpApiForm } from './httpApiForm';
@@ -197,6 +207,22 @@ export function usePsrpProfiles(enabled: boolean) {
     staleTime: 30_000,
   });
 }
+/** [1.11 stage E] Admin-only list of the `ipmi` profiles. */
+export function useIpmiProfiles(enabled: boolean) {
+  const { isAdmin } = useAuth();
+  return useQuery({
+    queryKey: qkp.list({ kind: 'ipmi' as CredentialKind }),
+    queryFn: () =>
+      api.get<Page<IpmiProfile>>('/connection-profiles', { kind: 'ipmi', page_size: 1000 }),
+    enabled: enabled && isAdmin,
+    staleTime: 30_000,
+  });
+}
+export type IpmiProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
+  kind: 'ipmi';
+  credentials: IpmiCredentials;
+};
+
 export type ExProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
   kind: 'ldap' | 'psrp';
   credentials: LdapCredentials | PsrpCredentials;
@@ -205,8 +231,9 @@ export type ExProfile = Omit<ConnectionProfile, 'kind' | 'credentials'> & {
 /** The node-table kinds (their forms and tests live here, not in the [profiles] components). */
 export function isInfraProfileKind(
   kind: string,
-): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db' | 'ldap' | 'psrp' {
+): kind is 'http_api' | 'vsphere' | 'storage_api' | 'winrm' | 'db' | 'ldap' | 'psrp' | 'ipmi' {
   return (
+    kind === 'ipmi' ||
     kind === 'http_api' ||
     kind === 'vsphere' ||
     kind === 'storage_api' ||
@@ -232,6 +259,7 @@ export function useProfileKinds(): ProfileKind[] {
   const srv = useInfraFeature('infra_servers').on;
   const app = useInfraFeature('infra_applications').on;
   const cmdlets = useInfraFeature('infra_mgmt_cmdlets').on;
+  const ipmi = useInfraFeature('ipmi').on;
   const out: ProfileKind[] = [...CREDENTIAL_KINDS];
   if (on) out.push('http_api');
   if (vs) out.push('vsphere');
@@ -241,6 +269,8 @@ export function useProfileKinds(): ProfileKind[] {
   // [infra-S6] `ldap` with infra_applications; `psrp` (option B) also needs infra_mgmt_cmdlets
   if (app) out.push('ldap');
   if (app && cmdlets) out.push('psrp');
+  // [1.11 stage E] `ipmi` only while its collector switch is ON (with its parent)
+  if (ipmi) out.push('ipmi');
   return out;
 }
 
@@ -519,6 +549,51 @@ export function useDbProfileForm(profile: ProfileLike | undefined, open: boolean
   };
 }
 
+/** [1.11 stage E] The `ipmi` part of the profile form (same shape as `useStorageProfileForm`). */
+export function useIpmiProfileForm(profile: ProfileLike | undefined, open: boolean) {
+  const stored = profile?.kind === 'ipmi' ? (profile.credentials as IpmiCredentials) : null;
+  const [form, setForm] = useState<IpmiForm>(ipmiFormFrom(stored));
+  const [touched, setTouched] = useState(false);
+  const [testing, setTesting] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setForm(ipmiFormFrom(stored));
+    setTouched(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset per opening / profile only
+  }, [open, profile?.id]);
+  const errors = ipmiFormErrors(form, stored);
+  const input = (): IpmiCredentialsInput => ipmiFormToInput(form);
+  const fields: ReactNode = (
+    <IpmiFields
+      value={form}
+      onChange={(f) => {
+        setForm(f);
+        setTouched(true);
+      }}
+      existing={stored}
+    />
+  );
+  const testDialog = (name: string): ReactNode =>
+    testing ? (
+      <IpmiTestDialog
+        open
+        onClose={() => setTesting(false)}
+        name={name}
+        profileId={stored && profile ? profile.id : undefined}
+        credentials={!stored || touched ? input() : undefined}
+        storedSecretsUnused={!!stored && touched && ipmiStoredPasswordUnused(form, stored)}
+      />
+    ) : null;
+  return {
+    fields,
+    valid: errors.length === 0,
+    touched,
+    input,
+    startTest: () => setTesting(true),
+    testDialog,
+  };
+}
+
 /** [infra-S6] The `ldap` / `psrp` part of the profile form (same shape as `useDbProfileForm`). */
 function useExProfileForm<F extends { verify_tls: boolean; pinned_sha256: string }, C>(
   kind: 'ldap' | 'psrp',
@@ -643,35 +718,40 @@ export function useInfraProfileForm(
   const db = useDbProfileForm(profile, open && kind === 'db');
   const ldap = useLdapProfileForm(profile, open && kind === 'ldap');
   const psrp = usePsrpProfileForm(profile, open && kind === 'psrp');
+  const ipmi = useIpmiProfileForm(profile, open && kind === 'ipmi');
   const part =
-    kind === 'vsphere'
-      ? vs
-      : kind === 'storage_api'
-        ? sto
-        : kind === 'winrm'
-          ? win
-          : kind === 'db'
-            ? db
-            : kind === 'ldap'
-              ? ldap
-              : kind === 'psrp'
-                ? psrp
-                : http;
+    kind === 'ipmi'
+      ? ipmi
+      : kind === 'vsphere'
+        ? vs
+        : kind === 'storage_api'
+          ? sto
+          : kind === 'winrm'
+            ? win
+            : kind === 'db'
+              ? db
+              : kind === 'ldap'
+                ? ldap
+                : kind === 'psrp'
+                  ? psrp
+                  : http;
   return {
     ...part,
     input: part.input as () => unknown,
     title: ti(
-      kind === 'vsphere'
-        ? 's1.cred.title'
-        : kind === 'storage_api'
-          ? 's2.cred.title'
-          : kind === 'winrm'
-            ? 's3.cred.title'
-            : kind === 'db'
-              ? 's5.cred.title'
-              : kind === 'ldap' || kind === 'psrp'
-                ? `s6.${kind}.title`
-                : 'f0.cred.title',
+      kind === 'ipmi'
+        ? 'e.ipmi.title'
+        : kind === 'vsphere'
+          ? 's1.cred.title'
+          : kind === 'storage_api'
+            ? 's2.cred.title'
+            : kind === 'winrm'
+              ? 's3.cred.title'
+              : kind === 'db'
+                ? 's5.cred.title'
+                : kind === 'ldap' || kind === 'psrp'
+                  ? `s6.${kind}.title`
+                  : 'f0.cred.title',
     ),
   };
 }
@@ -684,7 +764,9 @@ export function InfraProfileTestDialog({
   profile: { id: number; kind: string; name: string };
   onClose: () => void;
 }) {
-  return profile.kind === 'vsphere' ? (
+  return profile.kind === 'ipmi' ? (
+    <IpmiTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
+  ) : profile.kind === 'vsphere' ? (
     <VsphereTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />
   ) : profile.kind === 'storage_api' ? (
     <StorageTestDialog open onClose={onClose} name={profile.name} profileId={profile.id} />

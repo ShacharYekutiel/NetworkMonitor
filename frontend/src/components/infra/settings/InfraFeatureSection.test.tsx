@@ -32,6 +32,12 @@ describe('[dash-D1] infra feature switches', () => {
       // [1.11 stage D] the five area switches and the cmdlets switch are removed
       // [1.10] AWS inventory
       'cloud_inventory',
+      // [1.11 stage E] the server and hardware collectors: a parent and four nested switches
+      'server_collectors',
+      'hyperv',
+      'linux_ssh',
+      'redfish',
+      'ipmi',
     ]);
     for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
     const off = Object.fromEntries(INFRA_FEATURE_NAMES.map((n) => [n, false]));
@@ -60,6 +66,11 @@ describe('[dash-D1] infra feature switches', () => {
       'Dashboards',
       'User teams',
       'Cloud inventory',
+      'Server and hardware collectors',
+      'Hyper-V',
+      'Linux over SSH',
+      'Redfish',
+      'IPMI',
     ]);
     expect(sw.every((s) => s.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(sw[0]);
@@ -104,6 +115,36 @@ describe('[dash-D1] infra feature switches', () => {
       'לוחות מחוונים',
       'צוותי משתמשים',
       'מלאי ענן',
+      'אוספי שרתים וחומרה',
+      'Hyper-V דרך WinRM',
+      'Linux דרך SSH',
+      'חומרה דרך Redfish',
+      'חומרה דרך IPMI',
     ]);
+  });
+
+  it('[1.11 stage E] the four collector switches are disabled while their parent is OFF', () => {
+    setup((b) => ({ status: 200, body: b }));
+    const { unmount } = render(
+      <DashWrap>
+        <InfraFeatureSection settings={base} />
+      </DashWrap>,
+    );
+    const sw = (n: string) =>
+      within(document.querySelector(`[data-feature="${n}"]`) as HTMLElement).getByRole('switch');
+    expect(sw('server_collectors')).not.toBeDisabled();
+    for (const n of ['hyperv', 'linux_ssh', 'redfish', 'ipmi']) expect(sw(n)).toBeDisabled();
+    unmount();
+    render(
+      <DashWrap>
+        <InfraFeatureSection
+          settings={{ feature_server_collectors_enabled: true } as unknown as Settings}
+        />
+      </DashWrap>,
+    );
+    for (const n of ['hyperv', 'linux_ssh', 'redfish', 'ipmi']) {
+      expect(sw(n)).not.toBeDisabled();
+      expect(sw(n).getAttribute('aria-checked')).toBe('false');
+    }
   });
 });

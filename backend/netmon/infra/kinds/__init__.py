@@ -19,14 +19,17 @@ from netmon.infra import denylist
 from netmon.infra.kinds import (
     event_log,
     http_get,
+    ipmi_read,
     ldap_read,
     mgmt_cmdlet,
     perf_counter,
     probe,
     process,
+    redfish_get,
     rest_get,
     service_state,
     sql_query,
+    ssh_read,
     synthetic,
     vsphere,
     wmi_class,
@@ -199,6 +202,52 @@ REGISTRY["mgmt_cmdlet"] = KindSpec(
     installed=mgmt_cmdlet.installed,
     field_info=mgmt_cmdlet.FIELD_INFO,
     user_refusal=mgmt_cmdlet.USER_REFUSAL,
+)
+
+# [1.11 stage E] docs/design-1.11.md §13.2: the server and hardware collectors (R1, read only;
+# each enforces its own allow-list: the SSH command catalog, Redfish GET, the IPMI sub-commands)
+REGISTRY["ssh_read"] = KindSpec(
+    kind="ssh_read",
+    source="ssh",
+    safety_class="R1",
+    user_authorable="yes",  # a catalog id only: a user file cannot name a command line
+    field_schema=ssh_read.validate_fields,
+    deny_checks=(),
+    executor=ssh_read.execute,
+    session_factory=ssh_read.session_factory,
+    describe=ssh_read.describe,
+    grant_text=ssh_read.grant_text,
+    installed=ssh_read.installed,
+    field_info=ssh_read.FIELD_INFO,
+)
+
+REGISTRY["redfish_get"] = KindSpec(
+    kind="redfish_get",
+    source="redfish",
+    safety_class="R1",
+    user_authorable="yes",  # a resource name only: our code walks the DMTF links, GET only
+    field_schema=redfish_get.validate_fields,
+    deny_checks=(),
+    executor=redfish_get.execute,
+    session_factory=redfish_get.session_factory,
+    describe=redfish_get.describe,
+    grant_text=redfish_get.grant_text,
+    field_info=redfish_get.FIELD_INFO,
+)
+
+REGISTRY["ipmi_read"] = KindSpec(
+    kind="ipmi_read",
+    source="ipmi",
+    safety_class="R1",
+    user_authorable="yes",  # a read-command name only (sdr / chassis / fru / mc)
+    field_schema=ipmi_read.validate_fields,
+    deny_checks=(),
+    executor=ipmi_read.execute,
+    session_factory=ipmi_read.session_factory,
+    describe=ipmi_read.describe,
+    grant_text=ipmi_read.grant_text,
+    installed=ipmi_read.installed,
+    field_info=ipmi_read.FIELD_INFO,
 )
 
 SOURCES: tuple[str, ...] = tuple(dict.fromkeys(s.source for s in REGISTRY.values()))

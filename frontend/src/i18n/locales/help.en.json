@@ -509,5 +509,20 @@
   },
   "adImport": {
     "ldapProfile": "The LDAP connection to read the directory through: one of Settings › Connection profiles, kind LDAP. Its own servers, encryption and account are used; its password goes only to those servers. Nothing is typed here."
+  },
+  "ipmi": {
+    "username": "The BMC account NetworkMonitor signs in with. Give it the IPMI privilege level User only: every read here works with it.",
+    "password": "Stored encrypted and never shown again. Leave empty to keep the stored one.",
+    "port": "The BMC's IPMI over LAN port. Empty = 623, the standard port.",
+    "cipher_suite": "How the session is authenticated and encrypted. 17 is the strongest; choose 3 only for an older BMC that offers nothing else. Suite 0 (no authentication) is never offered."
+  },
+  "infraLimits": {
+    "infra_ssh_connect_timeout_s": "How long the Linux collector waits for a server to connect and accept the sign-in before the collection fails. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
   }
 }

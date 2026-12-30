@@ -9,7 +9,17 @@ describe('[1.11 stage G] credentialKindsFor', () => {
     expect(credentialKindsFor('vm')).toEqual(credentialKindsFor('server'));
     expect(credentialKindsFor('hypervisor')).toEqual(['vsphere', 'http_api']);
     expect(credentialKindsFor('storage')).toEqual(['storage_api', 'http_api']);
-    expect(credentialKindsFor('bmc')).toEqual(['http_api']);
+    // [1.11 stage E] the IPMI section (rendered only while its collector is ON)
+    expect(credentialKindsFor('bmc')).toEqual(['http_api', 'ipmi']);
+    // [1.11 stage E] Hyper-V: a hypervisor adds WinRM only while that collector is ON
+    expect(credentialKindsFor('hypervisor', { hyperv: false })).toEqual(['vsphere', 'http_api']);
+    expect(credentialKindsFor('hypervisor', { hyperv: true })).toEqual([
+      'vsphere',
+      'winrm',
+      'http_api',
+    ]);
+    expect(credentialShown('winrm', 'hypervisor', new Set(), false, { hyperv: true })).toBe(true);
+    expect(credentialShown('winrm', 'hypervisor', new Set(), false)).toBe(false);
     expect(credentialKindsFor('service')).toEqual(NODE_CRED_KINDS);
     expect(credentialKindsFor('other' as never)).toEqual(NODE_CRED_KINDS);
   });

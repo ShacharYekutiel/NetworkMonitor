@@ -124,9 +124,11 @@ export function InfraFeatureSection({ settings }: { settings: Settings }) {
                       data-testid="feature-needs"
                       data-inactive={stored(n)}
                     >
-                      {stored(n)
-                        ? ti('features.inactive', { name: ti(`features.name.${parent}`) })
-                        : ti('features.needs', { name: ti(`features.name.${parent}`) })}
+                      {/* [1.11 stage E] a collector's parent is a switch, not a monitoring area */}
+                      {ti(
+                        `features.${stored(n) ? 'inactive' : 'needs'}${parent === 'server_collectors' ? 'Switch' : ''}`,
+                        { name: ti(`features.name.${parent}`) },
+                      )}
                     </p>
                   )}
                   {!!errors[n] && <ErrorBox error={errors[n]} className="mt-1" />}

@@ -1,0 +1,223 @@
+# [1.11 stage E] Linux over SSH (docs/design-1.11.md §13). Kind `ssh_read`: a query names a
+# command of the read-only catalog (netmon.infra.linux.catalog), never a command line; only
+# `cat` of /proc and /etc files, `df -P -k` and `systemctl list-units` are ever sent, over an
+# exec channel (no shell, no sudo). The SSH host key is pinned on first use (config backup's pin).
+schema: 2
+id: linux_server
+version: 1
+vendor: generic
+verified: false
+verified_note: "Checked against a local OpenSSH server (Ubuntu 24.04) and the test SSH server only"
+name: {en: "Linux server", he: "שרת Linux"}
+description:
+  en: "Linux over SSH (read-only): uptime, CPU, load, memory, swap, failed systemd units, file systems with days to full, network interfaces"
+  he: "Linux דרך SSH (קריאה בלבד): זמן פעולה, מעבד, עומס, זיכרון, swap, יחידות systemd שנכשלו, מערכות קבצים עם ימים עד מילוי, ממשקי רשת"
+priority: 0
+match: []
+requires: {source: ssh, feature: infra_servers, collector: linux_ssh}
+applies_to: {infra_kind: [server, vm]}
+priority_class: availability
+queries:
+  - id: uptime
+    name: {en: "Uptime", he: "זמן פעולה"}
+    interval_s: 300
+    timeout_s: 30
+    kind: ssh_read
+    command: uptime
+  - id: os
+    name: {en: "Operating system", he: "מערכת הפעלה"}
+    interval_s: 3600
+    timeout_s: 30
+    kind: ssh_read
+    command: os_release
+  - id: cpu
+    name: {en: "Processor", he: "מעבד"}
+    interval_s: 60
+    timeout_s: 30
+    kind: ssh_read
+    command: cpu
+    sample_s: 1
+  - id: load
+    name: {en: "Load average", he: "עומס ממוצע"}
+    interval_s: 60
+    timeout_s: 30
+    kind: ssh_read
+    command: loadavg
+  - id: memory
+    name: {en: "Memory", he: "זיכרון"}
+    interval_s: 60
+    timeout_s: 30
+    kind: ssh_read
+    command: meminfo
+  - id: filesystems
+    name: {en: "File systems", he: "מערכות קבצים"}
+    interval_s: 300
+    timeout_s: 60
+    kind: ssh_read
+    command: df
+  - id: interfaces
+    name: {en: "Network interfaces", he: "ממשקי רשת"}
+    interval_s: 120
+    timeout_s: 30
+    kind: ssh_read
+    command: netdev
+  - id: failed_units
+    name: {en: "Failed units", he: "יחידות שנכשלו"}
+    interval_s: 300
+    timeout_s: 30
+    kind: ssh_read
+    command: failed_units
+sensors:
+  - id: uptime
+    name: {en: "Uptime", he: "זמן פעולה"}
+    query: uptime
+    availability: true
+    channels:
+      - key: uptime
+        name: {en: "Since last boot", he: "מאז האתחול האחרון"}
+        unit: s
+        compute: {op: first, field: uptime_s}
+        primary: true
+  - id: cpu
+    name: {en: "CPU", he: "מעבד"}
+    query: cpu
+    channels:
+      - key: cpu
+        name: {en: "Load", he: "עומס"}
+        unit: "%"
+        compute: {op: first, field: cpu_pct}
+        warning_max: 80
+        down_max: 95
+        primary: true
+      - key: iowait
+        name: {en: "Waiting for I/O", he: "המתנה לקלט/פלט"}
+        unit: "%"
+        compute: {op: first, field: iowait_pct}
+      - key: steal
+        name: {en: "Stolen by the hypervisor", he: "נלקח על ידי ה-hypervisor"}
+        unit: "%"
+        compute: {op: first, field: steal_pct}
+  - id: load
+    name: {en: "Load average", he: "עומס ממוצע"}
+    query: load
+    channels:
+      - key: load1
+        name: {en: "1 minute", he: "דקה"}
+        compute: {op: first, field: load1}
+        primary: true
+      - key: load5
+        name: {en: "5 minutes", he: "5 דקות"}
+        compute: {op: first, field: load5}
+      - key: load15
+        name: {en: "15 minutes", he: "15 דקות"}
+        compute: {op: first, field: load15}
+      - key: processes
+        name: {en: "Processes", he: "תהליכים"}
+        compute: {op: first, field: processes}
+  - id: memory
+    name: {en: "Memory", he: "זיכרון"}
+    query: memory
+    channels:
+      - key: used_pct
+        name: {en: "Used", he: "בשימוש"}
+        unit: "%"
+        compute: {op: pct, part: mem_used, total: mem_total}
+        warning_max: 85
+        down_max: 95
+        primary: true
+      - key: available
+        name: {en: "Available", he: "זמין"}
+        unit: B
+        compute: {op: first, field: mem_available}
+  - id: swap
+    name: {en: "Swap", he: "Swap"}
+    query: memory
+    channels:
+      - key: used_pct
+        name: {en: "Used", he: "בשימוש"}
+        unit: "%"
+        compute: {op: pct, part: swap_used, total: swap_total}
+        warning_max: 80
+        primary: true
+  - id: failed_units
+    name: {en: "Failed systemd units", he: "יחידות systemd שנכשלו"}
+    query: failed_units
+    channels:
+      - key: failed
+        name: {en: "Failed", he: "נכשלו"}
+        compute: {op: count}
+        warning_max: 0
+        primary: true
+instance_sets:
+  - id: filesystems
+    name: {en: "File systems", he: "מערכות קבצים"}
+    query: filesystems
+    key: mount
+    label: mount
+    attributes: [filesystem, size_b]
+    auto_add: [[{field: size_b, op: gt, value: 0}]]
+    max: 64
+    missing_policy: warning
+    sensor:
+      name: {en: "File system {label}", he: "מערכת קבצים {label}"}
+      channels:
+        - key: used_pct
+          name: {en: "Used", he: "בשימוש"}
+          unit: "%"
+          compute: {op: pct_used, total: size_b, free: avail_b}
+          warning_max: 85
+          down_max: 95
+          primary: true
+        - key: free
+          name: {en: "Free", he: "פנוי"}
+          unit: B
+          compute: {op: first, field: avail_b}
+        - key: days_to_full
+          name: {en: "Days to full", he: "ימים עד מילוי"}
+          unit: d
+          compute: {op: forecast_days, total: size_b, free: avail_b}
+          warning_min: 30
+          down_min: 7
+  - id: interfaces
+    name: {en: "Network interfaces", he: "ממשקי רשת"}
+    query: interfaces
+    key: name
+    label: name
+    attributes: []
+    auto_add: [[{field: rx_bytes, op: gt, value: 0}]]
+    exclude: [{field: name, op: equals, value: lo}]
+    max: 32
+    missing_policy: warning
+    sensor:
+      name: {en: "Interface {label}", he: "ממשק {label}"}
+      channels:
+        - key: rx
+          name: {en: "Received", he: "התקבל"}
+          unit: "B/s"
+          compute: {op: rate, field: rx_bytes}
+          primary: true
+        - key: tx
+          name: {en: "Sent", he: "נשלח"}
+          unit: "B/s"
+          compute: {op: rate, field: tx_bytes}
+        - key: errors_in
+          name: {en: "Receive errors", he: "שגיאות קבלה"}
+          compute: {op: delta, field: rx_errors}
+          warning_max: 0
+        - key: errors_out
+          name: {en: "Send errors", he: "שגיאות שליחה"}
+          compute: {op: delta, field: tx_errors}
+          warning_max: 0
+views:
+  - id: filesystems
+    title: {en: "File systems", he: "מערכות קבצים"}
+    set: filesystems
+    columns:
+      - {field: label, title: {en: "Mount point", he: "נקודת עגינה"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.filesystem, title: {en: "Device", he: "התקן"}}
+      - {field: channel.used_pct, title: {en: "Used", he: "בשימוש"}}
+      - {field: channel.free, title: {en: "Free", he: "פנוי"}}
+      - {field: channel.days_to_full, title: {en: "Days to full", he: "ימים עד מילוי"}}
+    default_sort: [{field: channel.used_pct, dir: desc}]
+    card_fields: [status, channel.used_pct]

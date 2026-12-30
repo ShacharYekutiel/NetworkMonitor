@@ -126,7 +126,12 @@ export function useDbNodeField(
     <NodeCredSection
       kind={DB}
       prefix="db"
-      texts={{ title: 's5.cred.title', intro: 's5.cred.intro', kindName: 's5.cred.kindName' }}
+      texts={{
+        title: 's5.cred.title',
+        intro: 's5.cred.intro',
+        kindName: 's5.cred.kindName',
+        originNone: 's5.cred.originNone',
+      }}
       profiles={profiles}
       type={type}
       node={node}

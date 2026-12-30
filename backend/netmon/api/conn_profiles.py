@@ -384,7 +384,7 @@ async def _run_test(
     driver: Any = None
     host_key: dict[str, Any] | None = None
     if (
-        kind not in ("http_api", "vsphere", "storage_api", "winrm", "db", "ldap", "psrp")
+        kind not in ("http_api", "vsphere", "storage_api", "winrm", "db", "ldap", "psrp", "ipmi")
         and body.port is not None
     ):  # [infra-S6] ldap / psrp: the port went through the NL-1 gate
         raise validation_error(  # IT-X16; [infra-S3] winrm too
@@ -430,6 +430,23 @@ async def _run_test(
             from netmon.infra.exchange import conntest as exch_conntest
 
             out = await exch_conntest.ldap_test(stored)
+        elif kind == "ipmi":  # [1.11 stage E] one `mc info` read (never the SSH test)
+            from netmon.infra import credentials as cr
+            from netmon.infra.ipmi import conntest as ipmi_conntest
+
+            plain = (
+                cr.open_data(stored, cr.profile_owner(profile_id))[0]
+                if profile_id is not None
+                else dict(stored or {})
+            )
+            sec = cr.ipmi_session_secret(plain)
+            if body.port is not None:
+                sec["port"] = body.port
+            from netmon.api.bindings import _exec_ctx
+
+            async with rt.sessionmaker() as s2:
+                ectx = await _exec_ctx(s2)
+            out = await ipmi_conntest.run(host, sec, ectx)
         elif kind == "psrp":  # [infra-S6] S6-03 (a member server; NL-1 gate applied)
             from netmon.infra.exchange import conntest as exch_conntest
 

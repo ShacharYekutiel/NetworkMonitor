@@ -10,6 +10,12 @@ EXPECTED = (
     "dashboards",
     "user_teams",
     "cloud_inventory",  # [1.10] AWS inventory
+    # [1.11 stage E] one parent switch and the four collectors nested under it (E-Q1)
+    "server_collectors",
+    "hyperv",
+    "linux_ssh",
+    "redfish",
+    "ipmi",
 )
 RETIRED = (
     "infra_servers",

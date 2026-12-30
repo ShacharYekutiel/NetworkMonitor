@@ -97,6 +97,9 @@ def test_which_shipped_sensors_change() -> None:
         "exchange_endpoints.owa",
         "exchange_org.organisation",
         "exchange_server.events",
+        # [1.11 stage E] counts over rows: 0 running VMs / 0 failed units is data
+        "hyperv_host.running",
+        "linux_server.failed_units",
         "mssql_instance.instance",  # S5: an instance that answers no `about` row is down
         "netapp_ontap.ems",  # S2: the EMS error count, the same defect (0 events is data)
         "sharepoint_server.sp_events",  # S7: SharePoint error / warning counts, 0 events is data

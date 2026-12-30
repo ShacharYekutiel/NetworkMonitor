@@ -133,8 +133,14 @@ async def apply_template_interfaces(
 def _listed(rt: Any, template: dict[str, Any]) -> bool:
     """A schema-2 template is visible only while its `requires.feature` is ON ([1.11 stage D]
     always: the area toggles are removed)."""
+    from netmon.infra import collectors
+
     features = getattr(rt, "features", None)
-    return features is not None and features.enabled(template["requires"]["feature"])
+    return (
+        features is not None
+        and features.enabled(template["requires"]["feature"])
+        and collectors.template_on(rt, template)  # [1.11 stage E] its collector switch
+    )
 
 
 def _builtin_ids(reg: registry.Registry) -> set[str]:

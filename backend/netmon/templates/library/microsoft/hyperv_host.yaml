@@ -1,0 +1,146 @@
+# [1.11 stage E] Hyper-V host over WinRM, read-only (docs/design-1.11.md §13). The existing
+# read-only WS-Man client (Identify / Enumerate / Pull / Release; WQL built by our code from typed
+# fields); only `wmi_class` (namespace root/virtualization/v2), `perf_counter` and `service_state`
+# queries — no method, nothing that can start, stop or change a virtual machine. Bind it beside
+# `windows_server` for the host's own CPU, memory and volumes. Classes and counters are from
+# Microsoft's Hyper-V WMI v2 provider documentation, unverified per version (synthetic fixtures).
+schema: 2
+id: hyperv_host
+version: 1
+vendor: microsoft
+verified: false
+verified_note: "Checked against the WS-Man simulator (synthetic Hyper-V fixtures) only; not yet against a real host"
+name: {en: "Hyper-V host", he: "שרת Hyper-V"}
+description:
+  en: "Hyper-V over WinRM (read-only): the Virtual Machine Management service, hypervisor CPU, virtual machines with state, health and uptime, VM health summary"
+  he: "Hyper-V דרך WinRM (קריאה בלבד): שירות ניהול המכונות הווירטואליות, מעבד ה-hypervisor, מכונות וירטואליות עם מצב, תקינות וזמן פעולה, סיכום תקינות"
+priority: 0
+match: []
+requires: {source: winrm, feature: infra_virtualization, collector: hyperv}
+applies_to: {infra_kind: [hypervisor]}
+priority_class: availability
+queries:
+  - id: vmms
+    name: {en: "Virtual Machine Management service", he: "שירות ניהול המכונות הווירטואליות"}
+    interval_s: 120
+    timeout_s: 60
+    kind: service_state
+    names: [vmms]
+  - id: hv_cpu
+    name: {en: "Hypervisor processor", he: "מעבד ה-hypervisor"}
+    interval_s: 60
+    timeout_s: 60
+    kind: perf_counter
+    provider: HvStats
+    object: HyperVHypervisorLogicalProcessor
+    counters: [PercentTotalRunTime, PercentGuestRunTime, PercentHypervisorRunTime]
+    instances: total
+  - id: vm_health
+    name: {en: "Virtual machine health summary", he: "סיכום תקינות המכונות הווירטואליות"}
+    interval_s: 120
+    timeout_s: 60
+    kind: perf_counter
+    provider: VmmsVirtualMachineStats
+    object: HyperVVirtualMachineHealthSummary
+    counters: [HealthOk, HealthCritical]
+  - id: vms
+    name: {en: "Virtual machines", he: "מכונות וירטואליות"}
+    interval_s: 120
+    timeout_s: 60
+    kind: wmi_class
+    namespace: root/virtualization/v2
+    class: Msvm_ComputerSystem
+    properties: [Name, ElementName, Caption, EnabledState, HealthState, OnTimeInMilliseconds]
+    where: [{property: Caption, op: eq, value: "Virtual Machine"}]
+    key_property: Name
+sensors:
+  - id: vmms
+    name: {en: "Virtual Machine Management", he: "ניהול מכונות וירטואליות"}
+    query: vmms
+    availability: true
+    channels:
+      - key: state
+        name: {en: "State", he: "מצב"}
+        compute: {op: value_map, field: State, map: {Running: up, Stopped: down}, default: warning}
+        primary: true
+  - id: hv_cpu
+    name: {en: "Hypervisor CPU", he: "מעבד ה-hypervisor"}
+    query: hv_cpu
+    channels:
+      - key: total
+        name: {en: "Total run time", he: "זמן ריצה כולל"}
+        unit: "%"
+        compute: {op: first, field: PercentTotalRunTime}
+        warning_max: 80
+        down_max: 95
+        primary: true
+      - key: guest
+        name: {en: "Guests", he: "אורחים"}
+        unit: "%"
+        compute: {op: first, field: PercentGuestRunTime}
+      - key: hypervisor
+        name: {en: "Hypervisor", he: "Hypervisor"}
+        unit: "%"
+        compute: {op: first, field: PercentHypervisorRunTime}
+  - id: vm_health
+    name: {en: "Virtual machine health", he: "תקינות המכונות הווירטואליות"}
+    query: vm_health
+    channels:
+      - key: critical
+        name: {en: "Critical", he: "קריטי"}
+        compute: {op: first, field: HealthCritical}
+        down_max: 0
+        primary: true
+      - key: ok
+        name: {en: "Healthy", he: "תקינות"}
+        compute: {op: first, field: HealthOk}
+  - id: running
+    name: {en: "Running virtual machines", he: "מכונות וירטואליות פועלות"}
+    query: vms
+    channels:
+      - key: running
+        name: {en: "Running", he: "פועלות"}
+        compute: {op: count, where: [{field: EnabledState, op: equals, value: 2}]}
+        primary: true
+      - key: total
+        name: {en: "Total", he: "סך הכול"}
+        compute: {op: count}
+instance_sets:
+  - id: vms
+    name: {en: "Virtual machines", he: "מכונות וירטואליות"}
+    query: vms
+    key: Name  # the VM's GUID: stable across a rename
+    label: ElementName
+    attributes: [EnabledState, HealthState]
+    track: [EnabledState]
+    # only the machines running at discovery; one that is off by design is not alarmed
+    auto_add: [[{field: EnabledState, op: equals, value: 2}]]
+    max: 256
+    missing_policy: warning
+    sensor:
+      name: {en: "VM {label}", he: "מכונה וירטואלית {label}"}
+      channels:
+        - key: state
+          name: {en: "State", he: "מצב"}
+          # CIM_EnabledLogicalElement: 2 running, 3 off, 6 saved, 9 quiesced, 32768 paused, 32769 saved
+          compute: {op: value_map, field: EnabledState, map: {2: up, 3: down}, default: warning}
+          primary: true
+        - key: health
+          name: {en: "Health", he: "תקינות"}
+          compute: {op: value_map, field: HealthState, map: {5: up, 20: down, 25: down}, default: warning}
+        - key: uptime
+          name: {en: "Uptime", he: "זמן פעולה"}
+          unit: ms
+          compute: {op: first, field: OnTimeInMilliseconds}
+views:
+  - id: vms
+    title: {en: "Virtual machines", he: "מכונות וירטואליות"}
+    set: vms
+    columns:
+      - {field: label, title: {en: "Virtual machine", he: "מכונה וירטואלית"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.EnabledState, title: {en: "State", he: "מצב פעולה"}}
+      - {field: attr.HealthState, title: {en: "Health", he: "תקינות"}}
+      - {field: channel.uptime, title: {en: "Uptime", he: "זמן פעולה"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, attr.EnabledState]

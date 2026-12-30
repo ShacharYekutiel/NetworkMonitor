@@ -48,6 +48,7 @@ import { BulkSeverityModal } from '../components/severity/BulkSeverity';
 import { BulkNoiseModal, NoiseOverrideCard } from '../components/noise/NoiseOverride';
 import { DeviceIncidentBanner } from '../components/grouping/IncidentBits';
 import { GroupingCard } from '../components/grouping/GroupingOverride';
+import { LinuxHostKeyCard } from '../components/infra/server/LinuxHostKeyCard';
 import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
 import { l10n } from '../lib/templates';
 import { PortsTab } from '../components/ports/PortsTab';
@@ -560,6 +561,8 @@ export function DevicePage() {
           </Link>
         </p>
       </Card>
+      {/* [1.11 stage E] the pinned SSH host key for the Linux collector (config backup OFF) */}
+      <LinuxHostKeyCard device={d} />
       {/* [grouping] whether this device's alerts are grouped, with the values and their source */}
       <GroupingCard
         effective={d.effective_alert_grouping}

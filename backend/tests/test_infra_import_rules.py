@@ -24,6 +24,11 @@ RULED = sorted(
         *(NETMON / "infra" / "vsphere").glob("*.py"),  # [infra-S1] collector code (IT.6.1)
         *(NETMON / "infra" / "rest").glob("*.py"),  # [infra-S2] collector code (IT.7.1)
         *(NETMON / "infra" / "winrm").glob("*.py"),  # [infra-S3] collector code (IT.8.1)
+        *(NETMON / "infra" / "linux").glob("*.py"),  # [1.11 stage E] collector code
+        *(NETMON / "infra" / "redfish").glob("*.py"),  # [1.11 stage E] collector code
+        *(  # [1.11 stage E] collector code; conntest.py is the API side
+            p for p in (NETMON / "infra" / "ipmi").glob("*.py") if p.name != "conntest.py"
+        ),
         *(  # [infra-S5] collector code (IT.10.1); store.py / ag.py are the database side
             p
             for p in (NETMON / "infra" / "sql").glob("*.py")

@@ -10,11 +10,23 @@ export const INFRA_FEATURE_NAMES = [
   // `user_teams` stay two toggles
   // [1.10] AWS inventory and the cloud map (read-only towards AWS; docs/dev/aws-inventory-1.10.md)
   'cloud_inventory',
+  // [1.11 stage E] server and hardware collectors: one parent switch, one nested switch per
+  // collector (docs/design-1.11.md §13.4, owner question E-Q1); each collects only while both are ON
+  'server_collectors',
+  'hyperv',
+  'linux_ssh',
+  'redfish',
+  'ipmi',
 ] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 
 /** [infra-S6] a toggle that needs another one ON (shown nested under it, disabled and OFF without it). */
-export const INFRA_FEATURE_PARENT: Partial<Record<InfraFeatureName, InfraFeatureName>> = {};
+export const INFRA_FEATURE_PARENT: Partial<Record<InfraFeatureName, InfraFeatureName>> = {
+  hyperv: 'server_collectors',
+  linux_ssh: 'server_collectors',
+  redfish: 'server_collectors',
+  ipmi: 'server_collectors',
+};
 
 /** The anchor of the Settings › Features section (the feature-off page links to it). */
 export const INFRA_FEATURES_ANCHOR = 'infra-features';

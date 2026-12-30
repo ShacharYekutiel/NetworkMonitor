@@ -69,14 +69,14 @@ const device = (infra_kind: string | null) =>
     updated_at: '2026-11-01T00:00:00Z',
   }) as unknown as Device; // fmt: skip
 
-function routes(states: NodeCredentialState[]) {
+function routes(states: NodeCredentialState[], features: Record<string, boolean> = FEATURES) {
   return (m: string, url: string) => {
     if (url.startsWith('/api/setup/status'))
       return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
       return { status: 200, body: { user: { ...adminUser, language: 'en' } } };
     if (url.startsWith('/api/settings/public'))
-      return { status: 200, body: { default_language: 'en', features: FEATURES } };
+      return { status: 200, body: { default_language: 'en', features } };
     if (url === '/api/settings') return { status: 200, body: {} };
     if (url.startsWith('/api/connection-profiles?'))
       return { status: 200, body: { items: [], total: 0, page: 1, page_size: 1000 } };
@@ -148,5 +148,33 @@ describe('[1.11 stage G] the device form by kind', () => {
     await screen.findByTestId('winrm-section');
     expect(await screen.findByTestId('vsphere-section')).toBeInTheDocument();
     expect(screen.queryByTestId('storage-section')).toBeNull();
+  });
+
+  // [1.11 stage E] a hypervisor adds WinRM (Hyper-V) and a BMC the IPMI section, each only while its
+  // collector is ON (with "Server and hardware collectors"); OFF: as above
+  it('[1.11 stage E] a hypervisor with Hyper-V ON: vSphere and WinRM; a BMC with IPMI ON: IPMI', async () => {
+    const on = { ...FEATURES, server_collectors: true, hyperv: true, ipmi: true };
+    mockFetch(
+      routes(
+        [...ALL, 'ipmi'].map((k) => nodeState(k)),
+        on,
+      ),
+    );
+    wrap(<DeviceFormModal open onClose={() => undefined} device={device('hypervisor')} />);
+    expect(await screen.findByTestId('vsphere-section')).toBeInTheDocument();
+    expect(await screen.findByTestId('winrm-section')).toBeInTheDocument();
+    expect(screen.queryByTestId('ipmi-section')).toBeNull();
+    fireEvent.change(screen.getByTestId('device-infra-kind'), { target: { value: 'bmc' } });
+    expect(await screen.findByTestId('ipmi-section')).toBeInTheDocument();
+    expect(screen.getByTestId('http-api-section')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('winrm-section')).toBeNull());
+  });
+
+  it('[1.11 stage E] with the collectors OFF a BMC shows the HTTPS API only (as before)', async () => {
+    mockFetch(routes(ALL.map((k) => nodeState(k))));
+    wrap(<DeviceFormModal open onClose={() => undefined} device={device('bmc')} />);
+    await screen.findByTestId('http-api-section');
+    expect(screen.queryByTestId('ipmi-section')).toBeNull();
+    expect(screen.queryByTestId('winrm-section')).toBeNull();
   });
 });

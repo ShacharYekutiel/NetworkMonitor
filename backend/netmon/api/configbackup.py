@@ -36,6 +36,9 @@ from netmon.util.disposition import attachment
 
 router = APIRouter()
 FEATURE = [Depends(feature_disabled("config_backup"))]
+# [1.11 stage E] the device's pinned SSH host key is shared with the Linux collector: reading,
+# accepting and resetting it also works while only that collector is ON
+HOST_KEY_FEATURE = [Depends(feature_disabled("config_backup", "linux_ssh"))]
 VIEW_AUDIT_EVERY_S = 600.0
 SEARCH_MAX_DEVICES = 200
 SEARCH_MAX_LINES = 20
@@ -656,7 +659,25 @@ async def diff_versions(
     }
 
 
-@router.post("/api/devices/{device_id}/config/host-key/accept", dependencies=FEATURE)
+@router.get("/api/devices/{device_id}/ssh-host-key", dependencies=HOST_KEY_FEATURE)
+async def get_host_key(device_id: int, _: Viewer, session: DB) -> dict:
+    """[1.11 stage E] The device's pinned SSH host key (config backup and the Linux collector
+    share it): `{"host_key": HostKey | null}` — public key data only."""
+    if await session.get(Device, device_id) is None:
+        raise not_found("Device")
+    row = (
+        (
+            await session.execute(
+                text("SELECT * FROM ssh_host_keys WHERE device_id = :d"), {"d": device_id}
+            )
+        )
+        .mappings()
+        .first()
+    )
+    return {"host_key": service.host_key_out(dict(row) if row else None)}
+
+
+@router.post("/api/devices/{device_id}/config/host-key/accept", dependencies=HOST_KEY_FEATURE)
 async def accept_host_key(
     device_id: int, body: HostKeyAcceptIn, user: Admin, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -714,7 +735,9 @@ async def accept_host_key(
     return service.host_key_out(dict(new)) or {}
 
 
-@router.delete("/api/devices/{device_id}/config/host-key", dependencies=FEATURE, status_code=204)
+@router.delete(
+    "/api/devices/{device_id}/config/host-key", dependencies=HOST_KEY_FEATURE, status_code=204
+)
 async def reset_host_key(device_id: int, _: Admin, rt: RT, session: DB, ctx: Audit) -> Response:
     d = await session.get(Device, device_id)
     if d is None:
