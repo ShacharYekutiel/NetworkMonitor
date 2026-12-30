@@ -139,6 +139,8 @@ def test_library_files_style() -> None:
         "vmware",  # [infra-S1] schema-2 service templates (S1-06)
         "netapp",  # [infra-S2] schema-2 service template (S2-08)
         "microsoft",  # [infra-S3] schema-2 service templates (S3-05)
+        "linux",  # [1.11 stage E] Linux over SSH
+        "hardware",  # [1.11 stage E] Redfish / IPMI (vendor-neutral, DMTF / IPMI v2.0)
     }
     for path in LIB.rglob("*.yaml"):
         text = path.read_text(encoding="utf-8")

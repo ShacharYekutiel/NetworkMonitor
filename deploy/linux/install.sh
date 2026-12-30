@@ -522,6 +522,15 @@ fi
 ok "Using $("$PYTHON" -V) at ${PYTHON}"
 
 # ============================================================================= Kerberos libs
+# [1.11 stage E] The IPMI collector (OFF by default; read commands only) runs ipmitool. Best
+# effort: without it the collector reports `not_installed` and nothing else changes.
+log "Installing ipmitool (IPMI collector, read-only)"
+if [ "$FAMILY" = debian ]; then
+  apt_install ipmitool >/dev/null 2>&1 || warn "could not install ipmitool: the IPMI collector will report not_installed"
+else
+  dnf_install ipmitool >/dev/null 2>&1 || warn "could not install ipmitool: the IPMI collector will report not_installed"
+fi
+
 # [3] Kerberos SSO (feature `sso_kerberos`) uses python-gssapi over MIT krb5. PyPI has no
 # Linux wheels for gssapi, so pip compiles it: runtime library + krb5 headers, a C compiler
 # and the Python headers. Best effort: without them the app is installed without the extra.

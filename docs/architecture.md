@@ -11582,3 +11582,30 @@ cloud resource, and the policy documents it renders grant read actions only.
   1.10's connections, traffic sources and inventory cards), then the shared *Cloud devices* card (setting and
   matches to approve). Settings › Flows gains the *Raw flow records* card. The sensor form shows the generic cloud
   resource-state fields. Every new field has its (i) help in English and Hebrew.
+
+## [1.11 stage E] Server and hardware collectors (Hyper-V, Linux, Redfish, IPMI)
+
+Design and plan: design-1.11.md §13. Each collector is a schema-2 template plus, where needed, a query kind in the
+kind registry (`infra/kinds/__init__.py`); nothing new in the scheduler, the writer or the binding model.
+
+- **Gating** — `infra/collectors.py`: the template's `requires.collector` names its switch; `template_on` hides it
+  from the catalog, `require` refuses a link (`409`), and `InfraCollector.reload` leaves an existing link's units
+  out of the plan and marks its sensors unknown "<Label> collector is off". `FeatureManager.enabled` and
+  `snapshot` read a child ON only with its parent (`FEATURE_PARENT`).
+- **Linux** — `infra/linux/`: `catalog.py` (pure: the command catalog, the allow-list `command_line`, parsers),
+  `session.py` (`LinuxSession` over asyncssh: exec channel only, empty `known_hosts`, the host-key decision is a
+  pure function over the pinned row that the runtime passes in as a fact). The DB side of the pin lives in
+  `infra/sshkeys.py` (`apply_fact`: pin on first use, mark `changed` + one system event); the collector itself
+  never touches the database (import rule).
+- **Redfish** — `infra/redfish/client.py` (`RedfishSession`: one method, GET; path allow-list; TLS through
+  `tlspin`; size cap), `resources.py` (the DMTF walk with generic fallbacks and the `infra_redfish_max_members`
+  bound). No vendor code.
+- **IPMI** — `infra/ipmi/runner.py` (`IpmiSession`: argv built only from `READ_COMMANDS`, `-L USER`, password via
+  the environment, a process-wide semaphore of `infra_ipmi_max_processes`), `parse.py`, `conntest.py` (the
+  connection test). `ipmitool` is installed in the image (Dockerfile) and by `deploy/linux/install.sh` (best
+  effort); without it the kind reports `not_installed`.
+- **Hyper-V** — the existing WinRM collector; only the template is new.
+- **Frontend** — the switches in the Infrastructure card (`lib/infraFeatures.ts`, nested), the seven bounds in
+  `InfraLimits.tsx` (each with its (i)), the `ipmi` credential (`api/infraIpmi.ts`, `ipmiForm.ts`,
+  `IpmiFields.tsx`, `IpmiTestDialog.tsx`, `NodeIpmiSection.tsx`, the profile kind in `profiles.tsx`), and the form
+  by kind (`lib/credentialKinds.ts`: a BMC offers IPMI, a hypervisor WinRM while Hyper-V is ON).

@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, validation_error
+from netmon.infra import collectors
 from netmon.infra.bindings import kerberos_hosts, preview_texts, resolve, vhost_guard
 from netmon.infra.bindings import params as binding_params  # [infra-S7] binding_list
 from netmon.infra.bindings import preview as pv
@@ -83,12 +84,14 @@ async def _runner(
 
     rt = session.info.get("rt")
     handles, blocked = await cr.runner_credentials(session, device, resolve.sources(snapshot))
+    facts = await cr.runner_facts(session, device, resolve.sources(snapshot))  # [1.11 stage E]
     return pv.Runner(
         _device_ref(device),
         ctx,
         credentials=handles,
         open_credential=cr.opener(rt) if rt is not None else None,
         blocked=blocked,
+        facts=facts,
     )
 
 
@@ -245,6 +248,7 @@ async def create_binding(
     device = await svc.device_or_404(session, device_id)
     template = svc.template_for_bind(body.template_id)
     svc.require_feature(rt, svc.feature_of(template))
+    collectors.require(rt, template)  # [1.11 stage E] its collector switch
     list_cap = int(await svc.setting(session, "infra_param_list_max_items"))  # [infra-S3]
     try:
         params = resolve.validate_params(template, body.params, list_max_items=list_cap)
@@ -434,6 +438,7 @@ async def _companions(
                 ["body", "companions", i, "template_id"], "unknown template"
             ) from None
         svc.require_feature(rt, svc.feature_of(t))
+        collectors.require(rt, t)  # [1.11 stage E]
         try:
             p = resolve.validate_params(t, c.params, list_max_items=list_cap)
         except resolve.ParamError as exc:

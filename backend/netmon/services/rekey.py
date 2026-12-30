@@ -41,6 +41,7 @@ NODE_TABLE_FIELDS: dict[str, tuple[str, ...]] = {
     "db": ("password",),  # [infra-S5]
     "ldap": ("password",),  # [infra-S6]
     "psrp": ("password", "keytab"),  # [infra-S6]
+    "ipmi": ("password",),  # [1.11 stage E]
 }
 
 

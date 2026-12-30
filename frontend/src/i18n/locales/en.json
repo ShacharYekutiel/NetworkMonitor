@@ -3160,6 +3160,7 @@
     "changedAt": "Changed at",
     "changedTitle": "The device presented a different SSH host key",
     "changedText": "Backups are stopped until you check it. Accept the new key only if the device was replaced or reinstalled.",
+    "changedTextLinux": "Linux monitoring over SSH does not connect until you check it. Accept the new key only if the device was replaced or reinstalled.",
     "changedShort": "Host key changed",
     "accept": "Accept new key",
     "accepted": "New host key accepted.",
@@ -5713,7 +5714,8 @@
       "db": "SQL Server",
       "ldap": "LDAP",
       "psrp": "Exchange PowerShell",
-      "account": "Shared login"
+      "account": "Shared login",
+      "ipmi": "IPMI"
     },
     "kindLabel": "Kind",
     "allKinds": "All",

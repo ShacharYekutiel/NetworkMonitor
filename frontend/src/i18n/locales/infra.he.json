@@ -541,7 +541,12 @@
       "infra_hardware": "חומרת שרתים",
       "infra_applications": "יישומים",
       "infra_mgmt_cmdlets": "פקודות ניהול של Exchange",
-      "cloud_inventory": "מלאי ענן"
+      "cloud_inventory": "מלאי ענן",
+      "server_collectors": "אוספי שרתים וחומרה",
+      "hyperv": "Hyper-V דרך WinRM",
+      "linux_ssh": "Linux דרך SSH",
+      "redfish": "חומרה דרך Redfish",
+      "ipmi": "חומרה דרך IPMI"
     },
     "desc": {
       "dashboards": "בניית לוחות מחוונים משלכם מחיישנים, התקנים וקבוצות, שיתוף שלהם עם צוות או עם כולם והצגתם על מסכי קיר. כשהתכונה כבויה, דף הבית נשאר בדיוק כמו היום.",
@@ -552,13 +557,20 @@
       "infra_hardware": "תקינות חומרת שרתים דרך Redfish ו-IPMI. כבוי: האיסוף נעצר; תבניות ה-SNMP הקיימות ל-iLO / iDRAC אינן מושפעות.",
       "infra_applications": "תבניות שירות ליישומים (SQL Server,‏ Exchange,‏ SharePoint ועוד), שאילתות מסד נתונים ומדריך, ובדיקות זמינות. כבוי: האיסוף נעצר; חיישני HTTP,‏ DNS ותעודות קיימים אינם מושפעים.",
       "infra_mgmt_cmdlets": "אפשרות B ל-Exchange: ‏NetworkMonitor מריץ 7 פקודות Get-* מאושרות לקריאה בלבד דרך PowerShell remoting, עם חשבון ייעודי בתפקיד Exchange מותאם. כל ארגון Exchange חייב גם להצטרף בכרטיס שלו. סיכון: ‏Exchange מאפשר לחשבון הזה להריץ פקודות; NetworkMonitor בודק שהוא יכול להריץ רק את המאושרות וחוסם את האיסוף אחרת. כבוי: אין חיבור PowerShell; האיסוף מהספרייה ומהבדיקות ממשיך.",
-      "cloud_inventory": "קריאת מבנה הרשת של חשבונות הענן שלך (ב-AWS: VPC, ‏subnets, ניתובים, שערים, ממשקי רשת, security groups) בקריאות Describe לקריאה בלבד דרך חיבור AWS משותף, וציור מפת הענן. ‏NetworkMonitor לעולם לא יוצר או משנה דבר ב-AWS. כבוי: לא נשלחת אף קריאה ל-AWS; המלאי השמור נשמר."
+      "cloud_inventory": "קריאת מבנה הרשת של חשבונות הענן שלך (ב-AWS: VPC, ‏subnets, ניתובים, שערים, ממשקי רשת, security groups) בקריאות Describe לקריאה בלבד דרך חיבור AWS משותף, וציור מפת הענן. ‏NetworkMonitor לעולם לא יוצר או משנה דבר ב-AWS. כבוי: לא נשלחת אף קריאה ל-AWS; המלאי השמור נשמר.",
+      "server_collectors": "אוספים לקריאה בלבד עבור שרתים והחומרה שלהם, לכל אחד מתג משלו למטה. כבוי: אף אחד מהם לא אוסף והתבניות שלהם לא מוצעות; הקישורים והנתונים נשמרים.",
+      "hyperv": "שרתי Hyper-V דרך WinRM עם פרטי הגישה של Windows של השרת: שירות הניהול, מעבד ה-hypervisor והמצב והתקינות של כל מכונה וירטואלית. קריאה בלבד (שאילתות WMI בלבד). כבוי: תבנית Hyper-V לא מוצעת והקישורים שלה לא אוספים.",
+      "linux_ssh": "שרתי Linux דרך SSH עם פרטי הגישה ל-SSH של ההתקן (מפתח כברירת מחדל, או סיסמה): מעבד, עומס, זיכרון, מערכות קבצים, ממשקים, יחידות שנכשלו. רק רשימה קבועה של פקודות קריאה מורצת; מפתח השרת מוצמד כמו בגיבוי התצורה. כבוי: שום דבר לא מורץ.",
+      "redfish": "חומרת שרת דרך ממשק Redfish של ה-BMC (תקן DMTF), HTTP GET בלבד, עם פרטי הגישה ל-HTTPS API: תקינות, הפעלה, טמפרטורות, מאווררים, ספקי כוח. כבוי: לא נשלחת שום בקשת Redfish.",
+      "ipmi": "חומרת שרת דרך IPMI 2.0 ‏(RMCP+), פקודות קריאה בלבד (חיישנים, מצב המארז, פרטי ה-BMC), עם פרטי גישה ל-IPMI ברמת הרשאה User. האבטחה של IPMI חלשה מזו של Redfish: עדיף Redfish כשה-BMC תומך בו. נדרש ipmitool בשרת. כבוי: שום דבר לא נשלח."
     },
     "needs": "דורש שניטור {{name}} יהיה פעיל.",
     "inactive": "לא פעיל — דורש ניטור {{name}}. הוא שמור כפעיל וחוזר לפעול כש{{name}} מופעל שוב.",
     "offTitle": "לכבות את {{name}}?",
     "offResume": "{{list}} פעיל ודורש את {{name}}: הוא נעצר עכשיו וחוזר לפעול אוטומטית כש{{name}} מופעל שוב.",
-    "offDo": "כיבוי"
+    "offDo": "כיבוי",
+    "needsSwitch": "דורש ש„{{name}}” יהיה פעיל.",
+    "inactiveSwitch": "לא פעיל — דורש את „{{name}}”. נשמר כפעיל וימשיך כש„{{name}}” יופעל שוב."
   },
   "teams": {
     "tab": {
@@ -1217,7 +1229,14 @@
       "infra_sharepoint_app_pools_ignore": "מאגרי יישומים של SharePoint שנעצרו בכוונה",
       "infra_sharepoint_app_pool_stopped_status": "מצב של מאגרי יישומים של SharePoint שאינם פועלים",
       "infra_sharepoint_member_auto": "קישור אוטומטי של שרתים חדשים בחוות SharePoint",
-      "infra_sql_privilege_skip_dbs": "מסדי נתונים שבדיקת ההרשאות של SQL מדלגת עליהם"
+      "infra_sql_privilege_skip_dbs": "מסדי נתונים שבדיקת ההרשאות של SQL מדלגת עליהם",
+      "infra_ssh_connect_timeout_s": "זמן המתנה לחיבור ולכניסה ב-SSH",
+      "infra_ssh_command_timeout_s": "זמן המתנה לפקודת SSH",
+      "infra_redfish_timeout_s": "זמן המתנה לבקשת Redfish",
+      "infra_redfish_max_members": "פריטי Redfish לכל איסוף",
+      "infra_ipmi_timeout_s": "זמן המתנה לתשובת IPMI",
+      "infra_ipmi_retries": "ניסיונות חוזרים ב-IPMI",
+      "infra_ipmi_max_processes": "קריאות IPMI במקביל"
     },
     "why": {
       "infra_auth_backoff_failures": "כישלונות אימות רצופים לפני השהיה.",
@@ -1320,7 +1339,14 @@
       "infra_sharepoint_app_pools_ignore": "פריט בעלים 36: מאגרים שנעצרו בכוונה לעולם אינם מתריעים. שם אחד בכל שורה.",
       "infra_sharepoint_app_pool_stopped_status": "פריט בעלים 36: המצב של \"מאגרי יישומים שאינם פועלים\" בשרת SharePoint.",
       "infra_sharepoint_member_auto": "פריט בעלים 35: כבוי = שרת שנראה לראשונה בחווה מוצע בכרטיס החווה; פועל = הוא מקושר אוטומטית, עם אירוע אחד.",
-      "infra_sql_privilege_skip_dbs": "פריט בעלים 40: מסדי נתונים שבדיקת ההרשאות של SQL Server אינה נכנסת אליהם, למשל של SharePoint. הרשאות עודפות בתוכם לא יימצאו. ריק = בדיקת כל מסדי הנתונים."
+      "infra_sql_privilege_skip_dbs": "פריט בעלים 40: מסדי נתונים שבדיקת ההרשאות של SQL Server אינה נכנסת אליהם, למשל של SharePoint. הרשאות עודפות בתוכם לא יימצאו. ריק = בדיקת כל מסדי הנתונים.",
+      "infra_ssh_connect_timeout_s": "כמה זמן אוסף ה-Linux ממתין לחיבור השרת ולקבלת הכניסה לפני שהאיסוף נכשל.",
+      "infra_ssh_command_timeout_s": "הזמן הארוך ביותר שפקודת קריאה אחת יכולה לרוץ בשרת Linux; רשימת מערכות קבצים איטית בשרת עמוס צריכה יותר.",
+      "infra_redfish_timeout_s": "כמה זמן בקשת Redfish GET אחת יכולה להימשך; בקרי BMC עונים לאט, ועמוסים עוד יותר.",
+      "infra_redfish_max_members": "פריטים מאוסף Redfish אחד שנקראים (מערכות, חיישנים, מאווררים); השאר נספרים כדילוג, לעולם לא נזרקים בשקט.",
+      "infra_ipmi_timeout_s": "שניות ש-ipmitool ממתין לכל תשובת BMC לפני ניסיון חוזר.",
+      "infra_ipmi_retries": "ניסיונות חוזרים אחרי תשובה שאבדה (IPMI רץ מעל UDP); 0 = ללא ניסיון חוזר.",
+      "infra_ipmi_max_processes": "תהליכי ipmitool שרצים בו-זמנית בשרת הזה; יותר קוראים יותר בקרי BMC בבת אחת ומשתמשים ביותר מעבד."
     },
     "useAutomatic": "שימוש בערך האוטומטי",
     "automaticIs": "אוטומטי: {{n}}"
@@ -1777,7 +1803,8 @@
         "username": "הזינו שם משתמש (עד 256 תווים).",
         "password": "הזינו את הסיסמה.",
         "port": "פורט בין 1 ל-65535."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה ל-API אחסון, ולכן שום דבר לא נקרא מה-API של האחסון"
     },
     "test": {
       "title": "בדיקת חיבור לאחסון: {{name}}",
@@ -1965,7 +1992,8 @@
         "caFormat": "הדביקו אישור PEM.",
         "serviceIdentityUnavailable": "זהות השירות אינה זמינה בשרת NetworkMonitor זה: יש לבחור שיטת כניסה אחרת."
       },
-      "kdcSso": "אם הכניסה לממשק האינטרנט של NetworkMonitor משתמשת ב-Kerberos ‏(SSO), בקרי התחום אינם מאותרים ב-DNS: במקרה כזה יש להזין כאן את ה-KDC."
+      "kdcSso": "אם הכניסה לממשק האינטרנט של NetworkMonitor משתמשת ב-Kerberos ‏(SSO), בקרי התחום אינם מאותרים ב-DNS: במקרה כזה יש להזין כאן את ה-KDC.",
+      "originNone": "אין: אין פרטי גישה ל-WinRM, ולכן שום דבר לא נקרא דרך WinRM"
     },
     "auth": {
       "kerberos": "Kerberos (מומלץ)",
@@ -2496,7 +2524,8 @@
         "pinRequired": "כשבדיקת האישור כבויה, נדרש אישור מוצמד.",
         "pinFormat": "טביעת אצבע SHA-256: ‏64 תווים הקסדצימליים.",
         "caFormat": "הדביקו אישור PEM."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה ל-SQL Server, ולכן שום דבר לא נקרא מ-SQL Server"
     },
     "auth": {
       "sql": "כניסת SQL Server",
@@ -2721,7 +2750,8 @@
         "refused": "בקר התחום דחה את החיבור.",
         "unreachable": "בקר התחום לא ענה בכתובת ובפורט אלה.",
         "timeout": "בקר התחום לא ענה בזמן."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה לספרייה, ולכן שום דבר לא נקרא דרך LDAP"
     },
     "psrp": {
       "title": "פרטי התחברות לניהול Exchange ‏(PowerShell)",
@@ -2759,7 +2789,8 @@
         "unreachable": "השרת לא ענה בכתובת ובפורט אלה.",
         "timeout": "השרת לא ענה בזמן.",
         "not_installed": "לקוח ה-PowerShell remoting אינו מותקן בשרת NetworkMonitor זה."
-      }
+      },
+      "originNone": "אין: אין פרטי גישה ל-PowerShell של Exchange, ולכן שום דבר לא נקרא דרך PowerShell"
     },
     "save": {
       "https_required": "לא נשמר: HTTP אינו מותר לפקודות Exchange (הגנה „פקודות Exchange ב-HTTPS בלבד”).",
@@ -3273,7 +3304,10 @@
       "winrm": "שרתי Windows (WinRM)",
       "db": "מסד נתונים SQL Server",
       "ldap": "ספריית LDAP",
-      "psrp": "PowerShell של Exchange"
+      "psrp": "PowerShell של Exchange",
+      "ssh": "SSH ‏(Linux)",
+      "redfish": "Redfish ‏(BMC)",
+      "ipmi": "IPMI ‏(BMC)"
     },
     "unknown": "לא ידוע",
     "snmp": "SNMP (ניטור)",
@@ -3349,5 +3383,30 @@
     "acknowledge": "סימון כנצפה",
     "missingTag": "כבר לא קיים",
     "missingHint": "מושהים, לא נמחקים: אפשר למחוק אותם בדף החיישן, או שהם יחזרו לפעול כשיופיעו שוב."
+  },
+  "e": {
+    "ipmi": {
+      "title": "פרטי גישה ל-IPMI",
+      "kindName": "IPMI ‏(BMC)",
+      "intro": "כניסת IPMI 2.0 ‏(RMCP+) ל-BMC של השרת. NetworkMonitor רק קורא: חיישנים, מצב המארז ופרטי ה-BMC, ברמת הרשאה User.",
+      "weak": "האבטחה של IPMI חלשה מזו של Redfish: השתמשו בחשבון ייעודי ברמת User, השאירו את ה-BMC ברשת ניהול, והעדיפו Redfish כשה-BMC תומך בו.",
+      "username": "שם משתמש",
+      "port": "פורט",
+      "portHint": "ריק = 623 ‏(UDP).",
+      "cipher": "חבילת הצפנה",
+      "cipherName": {
+        "17": "17 – SHA-256, AES (מומלץ)",
+        "12": "12 – MD5, AES (BMC ישנים יותר)",
+        "8": "8 – MD5, AES (BMC ישנים)",
+        "3": "3 – SHA-1, AES (BMC ישנים)"
+      },
+      "testHint": "קריאה אחת (פרטי ה-BMC) עם הערכים האלה; שום דבר לא נשמר ושום דבר ב-BMC לא משתנה.",
+      "err": {
+        "username": "נדרש שם משתמש של עד 16 תווים.",
+        "password": "נדרשת סיסמה של עד 20 תווים.",
+        "port": "פורט בין 1 ל-65535, או ריק."
+      },
+      "originNone": "אין: אין פרטי גישה ל-IPMI, ולכן שום דבר לא נקרא דרך IPMI"
+    }
   }
 }

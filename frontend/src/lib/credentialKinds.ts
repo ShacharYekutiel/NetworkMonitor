@@ -13,6 +13,7 @@ export const NODE_CRED_KINDS = [
   'db',
   'ldap',
   'psrp',
+  'ipmi', // [1.11 stage E] listed by the server only while the IPMI collector switch is ON
 ] as const;
 export type NodeCredKind = (typeof NODE_CRED_KINDS)[number];
 
@@ -22,13 +23,23 @@ const BY_KIND: Record<InfraKind, readonly NodeCredKind[]> = {
   vm: WINDOWS,
   hypervisor: ['vsphere', 'http_api'],
   storage: ['storage_api', 'http_api'],
-  bmc: ['http_api'],
+  // [1.11 stage E] Redfish signs in with the HTTPS API credential; IPMI with its own kind (its
+  // section exists only while the IPMI collector is ON)
+  bmc: ['http_api', 'ipmi'],
   service: NODE_CRED_KINDS,
 };
 
+/** [1.11 stage E] Collectors switched ON that add a section to a kind. */
+export type CollectorsOn = { hyperv?: boolean };
+
 /** The sections offered for a kind (null = a network device: the HTTPS API only). */
-export function credentialKindsFor(kind: InfraKind | null): readonly NodeCredKind[] {
+export function credentialKindsFor(
+  kind: InfraKind | null,
+  on: CollectorsOn = {},
+): readonly NodeCredKind[] {
   if (kind === null) return ['http_api'];
+  // [1.11 stage E] Hyper-V signs in over WinRM: a hypervisor offers it while that collector is ON
+  if (kind === 'hypervisor' && on.hyperv) return ['vsphere', 'winrm', 'http_api'];
   return BY_KIND[kind] ?? NODE_CRED_KINDS; // an unknown kind: every section
 }
 
@@ -38,7 +49,8 @@ export function credentialShown(
   kind: InfraKind | null | undefined,
   set: ReadonlySet<string>,
   showAll: boolean,
+  on: CollectorsOn = {},
 ): boolean {
   if (kind === undefined || showAll || set.has(section)) return true;
-  return credentialKindsFor(kind).includes(section);
+  return credentialKindsFor(kind, on).includes(section);
 }

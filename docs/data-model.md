@@ -10989,3 +10989,29 @@ in `cloud_devices.ips`. `cloud_devices` rows with `type` `vpn_connection` (kind 
 `resource_type` may be `vpn_connection`. A downgrade to 1.10 keeps the VPN rows in `aws_resources` (the 1.10
 collector leaves types it does not know alone; they go with their account), and refuses while a VPN connection is
 linked to the device list, like any cloud device.
+
+## [1.11 stage E] Server and hardware collectors (no migration)
+
+Design: design-1.11.md §13; API: api.md § [1.11 stage E]. **No table or column changes; the head stays 0055.**
+
+- **Settings keys** (`settings`, JSON): `feature_server_collectors_enabled`, `feature_hyperv_enabled`,
+  `feature_linux_ssh_enabled`, `feature_redfish_enabled`, `feature_ipmi_enabled` (bool, absent = `false`); the
+  bounds `infra_ssh_connect_timeout_s`, `infra_ssh_command_timeout_s`, `infra_redfish_timeout_s`,
+  `infra_redfish_max_members`, `infra_ipmi_timeout_s`, `infra_ipmi_retries`, `infra_ipmi_max_processes` (int,
+  absent = the default). Nothing is written on upgrade.
+- **Credential kind `ipmi`** (node table `infra_node_credentials`, and `connection_profiles.kind = 'ipmi'`; the kind
+  CHECK is the regex `^[a-z][a-z0-9_]{1,31}$`, so no constraint change): sealed JSON `{username, password, port,
+  cipher_suite}` with owner AAD as every node kind; secret field `password` (`secretbox.NODE_TABLE_FIELDS`,
+  `rekey.NODE_TABLE_FIELDS`), re-keyed with the others.
+- **Linux** reuses the `ssh` credential (`connection_profiles` kind `ssh`, `devices.ssh_credentials`,
+  `groups.ssh_credentials`) and the `ssh_host_keys` row of the device (shared with config backup). A collection's
+  credential ref is `profile:<id>`, `sshdev:<device id>` or `sshgrp:<group id>` (`infra_collection_state.
+  credential_ref`; never a secret).
+- **Sources** `ssh`, `redfish`, `ipmi` and the binding-only sensor types exist since 0033 / 0046; Hyper-V is source
+  `winrm`. Templates `hyperv_host`, `linux_server`, `redfish_bmc`, `ipmi_bmc` are shipped files (no rows until
+  linked).
+
+### Upgrade notes
+
+Nothing runs on upgrade and nothing starts: every new switch is OFF. **Downgrade** to stage I: nothing to undo; an
+`ipmi` profile or node credential, if any was made, stays stored (sealed) and is not listed by the older build.

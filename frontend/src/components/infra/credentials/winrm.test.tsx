@@ -23,6 +23,8 @@ import type { Device } from '../../../api/types';
 import { serviceIdentityReasonText, WinrmFields } from './WinrmFields';
 import { WinrmTestDialog } from './WinrmTestDialog';
 import { storedSecretsUsed } from './testSecrets';
+import infraEn from '../../../i18n/locales/infra.en.json';
+import infraHe from '../../../i18n/locales/infra.he.json';
 import {
   keytabBase64,
   winrmFormErrors,
@@ -1042,6 +1044,28 @@ describe('[infra-S3] S3-F1 profile kind and node section', () => {
       expect(within(sec).getByText('פרטי התחברות ל-WinRM ‏(Windows)')).toBeInTheDocument(),
     );
   });
+});
+
+describe('"In effect now" with no credential: each section its own text', () => {
+  it.each([
+    ['en', infraEn],
+    ['he', infraHe],
+  ] as const)(
+    'WinRM says no WinRM credential; the HTTPS API keeps its own (%s)',
+    async (lang, L) => {
+      await i18n.changeLanguage(lang);
+      mockFetch(routes({ lang }));
+      wrap(<DeviceFormModal open onClose={() => undefined} device={dev} />);
+      const winrm = await screen.findByTestId('winrm-section');
+      await waitFor(() =>
+        expect(within(winrm).getByText(L.s3.cred.originNone)).toBeInTheDocument(),
+      );
+      expect(within(winrm).queryByText(L.f0.cred.originNone)).toBeNull();
+      expect(L.s3.cred.originNone).not.toBe(L.f0.cred.originNone);
+      const http = screen.getByTestId('http-api-section');
+      expect(within(http).getByText(L.f0.cred.originNone)).toBeInTheDocument();
+    },
+  );
 });
 
 describe('[infra-S5] 422 ntlm_disabled on save (winrm)', () => {

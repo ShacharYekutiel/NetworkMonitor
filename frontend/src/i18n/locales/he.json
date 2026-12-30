@@ -3212,6 +3212,7 @@
     "changedAt": "השתנה ב-",
     "changedTitle": "ההתקן הציג מפתח SSH אחר",
     "changedText": "הגיבויים נעצרו עד שתבדקו. אשרו את המפתח החדש רק אם ההתקן הוחלף או הותקן מחדש.",
+    "changedTextLinux": "ניטור Linux דרך SSH לא יתחבר עד שתבדקו. אשרו את המפתח החדש רק אם ההתקן הוחלף או הותקן מחדש.",
     "changedShort": "המפתח השתנה",
     "accept": "אישור המפתח החדש",
     "accepted": "המפתח החדש אושר.",
@@ -5828,7 +5829,8 @@
       "db": "SQL Server",
       "ldap": "LDAP",
       "psrp": "PowerShell של Exchange",
-      "account": "התחברות משותפת"
+      "account": "התחברות משותפת",
+      "ipmi": "IPMI"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",

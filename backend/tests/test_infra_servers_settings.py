@@ -29,6 +29,14 @@ LIMITS_CONTRACT = {  # key: (default (None = automatic), minimum, maximum)
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12
     "infra_cluster_node_retry_s": (300, 60, 86_400),  # [infra-S4] S4-05
+    # [1.11 stage E] the Linux / Redfish / IPMI collectors (docs/design-1.11.md §13.5)
+    "infra_ssh_connect_timeout_s": (15, 1, 600),
+    "infra_ssh_command_timeout_s": (30, 1, 3600),
+    "infra_redfish_timeout_s": (15, 1, 600),
+    "infra_redfish_max_members": (256, 1, 100_000),
+    "infra_ipmi_timeout_s": (10, 1, 600),
+    "infra_ipmi_retries": (1, 0, 10),
+    "infra_ipmi_max_processes": (4, 1, 256),
 }
 # [1.11 stage D] infra_winrm_https_only / infra_winrm_block_excess_privileges are merged into
 # infra_encrypted_transport_only / infra_block_excess_privileges (test_fewer_toggles_api)
@@ -117,6 +125,13 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
         "infra_encrypted_transport_only": False,  # [1.11 stage D] read as infra_winrm_https_only
         "infra_ntlm_allowed": True,
         "infra_collect_threads_winrm": 3,
+        "infra_ssh_connect_timeout_s": 12,  # [1.11 stage E]
+        "infra_ssh_command_timeout_s": 25,
+        "infra_redfish_timeout_s": 11,
+        "infra_redfish_max_members": 99,
+        "infra_ipmi_timeout_s": 7,
+        "infra_ipmi_retries": 2,
+        "infra_ipmi_max_processes": 3,
     }
     r = await admin.put("/api/settings", json=vals)
     assert r.status_code == 200, r.text
@@ -143,6 +158,9 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
                 "infra_winrm_max_elements": 100,
                 "infra_eventlog_lookback_s": 900,
                 "infra_winrm_perf_timeout_s": 60,
+                **{k: LIMITS_CONTRACT[k][0] for k in LIMITS_CONTRACT if "_ssh_" in k},
+                **{k: LIMITS_CONTRACT[k][0] for k in LIMITS_CONTRACT if "_redfish_" in k},
+                **{k: LIMITS_CONTRACT[k][0] for k in LIMITS_CONTRACT if "_ipmi_" in k},
                 "infra_encrypted_transport_only": True,
                 "infra_ntlm_allowed": False,
             },

@@ -92,6 +92,12 @@ NEW_FEATURES = (
     # design §3.4): no feature, no setting key, no API gate (RETIRED below)
     "cloud_inventory",  # [1.10] AWS inventory
     "cloud_traffic",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
+    # [1.11 stage E] the server and hardware collectors: a parent and four nested switches, OFF
+    "server_collectors",
+    "hyperv",
+    "linux_ssh",
+    "redfish",
+    "ipmi",
 )
 RETIRED_FEATURES = (
     "infra_servers",
@@ -376,6 +382,14 @@ NEW_SETTINGS: dict[str, Any] = {
     "flow_records_enabled": False,
     "flow_records_retention_hours": 24,
     "flow_records_max_per_day": 10_000_000,
+    # [1.11 stage E] the collectors' bounds at their code defaults (api.md § [1.11 stage E])
+    "infra_ssh_connect_timeout_s": 15,
+    "infra_ssh_command_timeout_s": 30,
+    "infra_redfish_timeout_s": 15,
+    "infra_redfish_max_members": 256,
+    "infra_ipmi_timeout_s": 10,
+    "infra_ipmi_retries": 1,
+    "infra_ipmi_max_processes": 4,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],
