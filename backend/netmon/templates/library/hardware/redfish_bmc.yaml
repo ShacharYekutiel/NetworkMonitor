@@ -82,6 +82,11 @@ sensors:
         unit: W
         compute: {op: sum, field: consumed_w}
         primary: true
+      # not a rollup: a BMC that reports no PowerControl reads "no data", not 0 W
+      - key: capacity
+        name: {en: "Capacity (first chassis)", he: "קיבולת (המארז הראשון)"}
+        unit: W
+        compute: {op: first, field: capacity_w}
   - id: hardware_alerts
     name: {en: "Hardware alerts", he: "התראות חומרה"}
     query: temperatures

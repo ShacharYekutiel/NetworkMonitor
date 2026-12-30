@@ -3,7 +3,8 @@
 Fields: `command` — an id of the read-only catalog (`netmon.infra.linux.catalog.CATALOG`), never
 a command line; `sample_s` (cpu only, 0.2-10, default 1): the pause between the two counter
 reads. The rows are the catalog parser's. A missing program or file (exit 127 / "No such file")
-reads `not_present` (so does `systemctl` on a host without systemd); a refused one (exit 126 / "Permission denied") `denied`."""
+reads `not_present` (so does `systemctl` on a host without systemd); a refused one (exit 126 /
+"Permission denied") `denied`."""
 
 from __future__ import annotations
 
