@@ -7980,6 +7980,8 @@ it, a `PUT` of it is ignored like any unknown key, and a row of it stored by an 
 table column had more rows than `snmp_template_table_max_rows`. Clients should show a warning when it is non-empty.
 
 ## [1.10.0] Phase 4, part 1: shared AWS connections
+
+> [1.11 stage I] Moved: `/api/aws/connections*` and `/api/aws/external-id` are `/api/cloud/connections*` and `/api/cloud/external-id`; the test and the policies are `POST /api/cloud/test` / `POST /api/cloud/policy` (§ "[1.11 stage I] Shared cloud layer"). Bodies and answers below are unchanged.
 <a id="aws-connections-1-10"></a>
 
 Ported from the phase-4 contract of branch `phase4-0a` (PR #37, api.md "[4] Phase 4 contract"), trimmed to the
@@ -8144,6 +8146,8 @@ change, switch into `default_chain` with endpoints), `aws_connection.endpoint_pr
 `list_aws_connections` **[1.10.0]** (row in the [3b] tools table): read-only, admins only.
 
 ## [1.10.0] Phase 4, part 2: VPC Flow Logs (feature `aws_flow_logs`)
+
+> [1.11 stage I] The feature is `cloud_traffic`; `/api/aws/flowlogs/*` is `/api/cloud/traffic/*`, the test and the policies are `POST /api/cloud/test` / `POST /api/cloud/policy` (§ "[1.11 stage I] Shared cloud layer"). Bodies and answers below are unchanged.
 <a id="aws-flowlogs-1-10"></a>
 
 Design: [architecture § 15.2](architecture.md#aws-flowlogs-1-10). Data model:
@@ -8474,6 +8478,8 @@ The cause is classified from that unchanged text at read time and appears only i
 the UI.
 
 ## [1.10.0 search] VPC Flow Logs: record store, search, requests vs replies
+
+> [1.11 stage I] The search endpoints `/api/flows/cloud/{filter,records,records.csv,suggest,records/status}` are `/api/flows/search/{same}?source=cloud` (§ "[1.11 stage I] Shared cloud layer"); `rr`, `exposure` and the other views keep their paths.
 <a id="aws-flow-search-1-10"></a>
 
 Design: [architecture § 15.2.21–15.2.33](architecture.md#aws-flow-search-1-10). Data model:
@@ -8705,6 +8711,8 @@ A chosen item becomes the chip `instance = i-0aaaaaaaaaaaaaaa1` shown as "web-1"
 `instance = web-1` works as well).
 
 ## [1.10.0 search] On-prem flows (device scope): search over the conversation summaries
+
+> [1.11 stage I] `/api/flows/device/*` is `/api/flows/search/*?source=device`; with `flow_records_enabled` ON the records come from the raw records (§ "[1.11 stage I] Shared cloud layer").
 <a id="device-flow-search-1-10"></a>
 
 Design: [architecture § 15.2.34](architecture.md#device-flow-search-1-10). Data model:
@@ -9443,3 +9451,149 @@ storage API, HTTPS API; bmc → HTTPS API; service → all. A section whose cred
 (`GET /api/devices/{id}/node-credentials`, `mode` other than `inherit`) is always shown; "Show all connection
 types" shows the rest. SNMP and SSH stay on every kind; the group form shows every section. A hidden section
 sends nothing (an untouched section never does).
+
+## [1.11 stage I] Shared cloud layer
+
+Design: docs/design-1.11.md §10 and §12, owner decisions H10–H13. Migration 0055 (data-model § "[1.11 stage I]
+Shared cloud layer"). One provider-neutral layer with AWS as its first provider. Every body, answer shape, error,
+role and session rule of the 1.10 AWS endpoints is unchanged unless a line below says otherwise.
+
+### Paths (H10: `/api/aws/*` is removed, no redirect)
+
+`/api/aws/*` no longer exists: every path under it answers `404` (or `405` for a method the new tree does not have)
+and never a redirect. An API token still gets `403` there, as in 1.10. Clients move to:
+
+| 1.10 | 1.11 |
+|---|---|
+| `GET` / `POST /api/aws/connections` | `GET` / `POST /api/cloud/connections` |
+| `GET` / `PATCH` / `DELETE /api/aws/connections/{id}` | `/api/cloud/connections/{id}` |
+| `POST /api/aws/connections/{id}/default` | `POST /api/cloud/connections/{id}/default` |
+| `POST` / `DELETE /api/aws/connections/{id}/cert` | `/api/cloud/connections/{id}/cert` |
+| `POST` / `GET` / `DELETE /api/aws/connections/{id}/cert/csr` | `/api/cloud/connections/{id}/cert/csr` |
+| `POST /api/aws/connections/{id}/cert/copy` | `POST /api/cloud/connections/{id}/cert/copy` |
+| `POST /api/aws/external-id` | `POST /api/cloud/external-id` |
+| `POST /api/aws/connections/test` | `POST /api/cloud/test` with `"target": "connection"` |
+| `POST /api/aws/connections/{id}/policies` | `POST /api/cloud/policy` with `"for": "connection", "connection_id": {id}` |
+| `GET` / `POST /api/aws/flowlogs/sources` | `GET` / `POST /api/cloud/traffic/sources` |
+| `GET` / `PATCH` / `DELETE /api/aws/flowlogs/sources/{id}` | `/api/cloud/traffic/sources/{id}` |
+| `POST /api/aws/flowlogs/sources/{id}/poll` | `POST /api/cloud/traffic/sources/{id}/poll` |
+| `POST /api/aws/flowlogs/discover` | `POST /api/cloud/traffic/discover` |
+| `POST /api/aws/flowlogs/test` | `POST /api/cloud/test` with `"target": "traffic_source"` |
+| `POST /api/aws/flowlogs/policies` | `POST /api/cloud/policy` with `"for": "traffic_source"` |
+| `GET /api/flows/cloud/{filter,records,records.csv,suggest,records/status}` | `GET /api/flows/search/{same}?source=cloud` |
+| `GET /api/flows/device/{filter,records,records.csv,suggest,records/status}` | `GET /api/flows/search/{same}?source=device` |
+
+Unchanged paths: the inventory (`/api/cloud/accounts*`, `refresh`, `status`, `resources*`, `graph`, `changes`,
+`ip/{ip}`, `lookup`, `GET /api/cloud/policy`) and the other cloud flow views (`/api/flows/cloud/status`,
+`breakdown`, `entities`, `rr`, `exposure`, `exposure.csv`). The connections, external id, traffic sources and the
+one test are session only: `/api/cloud/connections`, `/api/cloud/external-id`, `/api/cloud/traffic/` and
+`/api/cloud/test` are barred to API tokens (`403`), like `/api/aws/` in 1.10. Audit entity names stay as in 1.10
+(`aws_connection`, `aws_flowlog_source`, `aws_account`) so an audit search keeps finding old and new entries.
+
+### Features (H13)
+
+The two cloud toggles are `cloud_inventory` (setting `feature_cloud_inventory_enabled`, 1.10 `aws_inventory`) and
+`cloud_traffic` (`feature_cloud_traffic_enabled`, 1.10 `aws_flow_logs`). Their values are carried by 0055. A `409
+feature_disabled` names the new key (`details[0].feature`). `GET /api/settings/public` `features` and
+`PUT /api/settings` use the new keys; `PUT /api/settings` ignores a key it does not know (as for every setting), so
+an old client that sends `feature_aws_*_enabled` gets `200` and changes nothing.
+
+### One test: `POST /api/cloud/test`
+
+Admin, session only. The body is the 1.10 body of the chosen target plus `target`:
+
+| `target` | Body (1.10 contract) | Gate | Answer |
+|---|---|---|---|
+| `account` (default when omitted) | the 1.10 `POST /api/cloud/test` body | `cloud_inventory` | the 1.10 account test result |
+| `connection` | the 1.10 `POST /api/aws/connections/test` body (`connection_id` and / or `connection`, `access`, re-entry confirmation) | none (configuration) | the 1.10 connection test result (`test_id`, steps, hints) |
+| `traffic_source` | the 1.10 `POST /api/aws/flowlogs/test` body (`source_id` and / or `source`) | `cloud_traffic` | the 1.10 source test result (`test_id`, steps, estimate) |
+
+Errors: a body that is not JSON → `400 bad_request`; not an object → `422`; an unknown `target` → `422` with
+`loc: ["body", "target"]`; a field error of the target's body → `422` with `loc` under `body`, exactly as in 1.10;
+`429 rate_limited` as in 1.10. The step and hint shapes, the stored `last_test` and the `test_id` rules are 1.10's.
+
+### One policy generator: `POST /api/cloud/policy`
+
+Admin, session only. `for` is required:
+
+| `for` | Body | Gate | Answer |
+|---|---|---|---|
+| `connection` | `connection_id` (required) + the 1.10 hop (`role_arn`, `external_id`, both optional) | none | the 1.10 connection policies |
+| `traffic_source` | the 1.10 `POST /api/aws/flowlogs/policies` body | `cloud_traffic` | the 1.10 source policies |
+| `inventory` | nothing else (any other key → `422`) | `cloud_inventory` | the same document as `GET /api/cloud/policy` |
+
+`GET /api/cloud/policy` (viewer) is unchanged. Every policy is rendered by one generator per provider
+(`netmon.aws.policies`); the documents are byte for byte those of 1.10 and read-only (no create / modify action).
+
+### One flow search: `/api/flows/search/*?source=device|cloud` (H11)
+
+`GET /api/flows/search/filter`, `/records`, `/records.csv`, `/suggest`, `/records/status`; viewer. `source` is
+required (`422` when missing or not `device` / `cloud`). Gates: `source=cloud` needs `cloud_traffic`;
+`source=device` needs `flows` and `flows_device_search_enabled` (the 1.10 `409` details). Each source takes the
+parameters it took in 1.10 and answers the 1.10 shapes; a parameter of the other source is a `422` naming it
+(`exporter_id` / `device_id` with `source=cloud`; `action` / `symmetric` with `source=device`). `suggest`'s
+`field` is checked against the source's field list.
+
+**NetFlow raw records** (device source). While `flow_records_enabled` is OFF (default) everything is exactly 1.10:
+the device source searches the per-minute top conversations. While ON, the collector also keeps every decoded
+NetFlow / IPFIX / sFlow record (bytes and packets corrected for sampling) in `flow_records` for
+`flow_records_retention_hours`, at most `flow_records_max_per_day` per UTC day; over the cap a record is still
+summarised and counted, its raw row is not stored. `records` and `records.csv` then read the raw records inside
+their retention: `meta.source` is `"records"` (1.10 `"conversations"`) and `unsearched_bytes` is `0` (no flow is
+hidden in "other"). `filter` and `suggest` and the top / series views keep reading the summaries.
+
+`GET /api/flows/search/records/status?source=device` adds:
+
+```json
+"raw_records": {"enabled": false, "retention_h": 24, "boundary": "2026-12-29T12:00:00Z", "max_per_day": 10000000,
+                "stored_today": 0, "capped": 0}
+```
+
+`stored_today`: raw rows stored on the current UTC day; `capped`: records not stored because of the cap since
+the collector started.
+
+Settings (`GET` / `PUT /api/settings`, admin):
+
+| Key | Type | Default | Range | Reason |
+|---|---|---|---|---|
+| `flow_records_enabled` | bool | `false` | — | new feature, needs disk (about 100 bytes per record) |
+| `flow_records_retention_hours` | int | `24` | 1–720 | the raw table stays small; the summaries keep their own retention |
+| `flow_records_max_per_day` | int | `10000000` | 10 000–1 000 000 000 | a size cap so a flood cannot fill the disk |
+
+### Cloud devices (H12)
+
+Setting `cloud_inventory_devices_enabled` (bool, default `false`, admin). While ON and `cloud_inventory` is ON,
+each inventory refresh of an account links its machines and gateways to the device list: an instance → a device
+of kind `vm`; a NAT gateway or a transit gateway → kind `router`; networks, subnets, interfaces and security groups
+stay in the map and search only. A new device goes to the top-level group "Cloud" (created on first need) with
+the resource's first address as host. **No sensor is created** and nothing is polled because of it. A resource
+joins an existing device by itself only when exactly one device matches both an address (host or a learned
+source address) and the name, and no other device matches either; any other match waits as `pending`
+(`reason` `ip_only`: one address match and no name match; `ambiguous`: anything else). A resource that is no longer
+listed pauses its device (`enabled = false`) with one event; when it comes back the link is restored, the device
+stays paused for an admin to resume. Nothing is deleted.
+
+`GET /api/cloud/devices?link=created|joined|pending&page=&page_size=` (admin; gate `cloud_inventory`):
+
+```json
+{"enabled": true, "pending": 1, "total": 3, "page": 1, "page_size": 50,
+ "items": [{"id": 7, "provider": "aws", "account_id": "123456789012", "location": "eu-west-1", "type": "instance",
+            "kind": "vm", "resource_id": "i-0aaaaaaaaaaaaaaa1", "name": "web-1", "ips": ["10.0.1.10"],
+            "device_id": null, "device_name": null, "link": "pending", "reason": "ambiguous",
+            "candidates": [{"id": 11, "name": "web-1"}, {"id": 12, "name": "web-1-old"}], "gone": false,
+            "first_seen": "…", "last_seen": "…", "decided_by": null, "decided_at": null}]}
+```
+
+Pending rows first. `POST /api/cloud/devices/{id}/approve` `{"device_id": 12}` (admin, session only) joins the
+resource to one of its `candidates` (`422` for another device, `409 conflict` when the row is not pending or the
+device no longer exists); `POST /api/cloud/devices/{id}/reject` gives the resource a device of its own. Both answer
+the updated row and write an audit entry (`cloud_device.approve` / `cloud_device.reject`, entity `cloud_device`).
+
+### Inventory answers (additive)
+
+Resource and change rows add `provider`, `network` and `location`; `vpc_id` and `region` stay in the answer with
+the same values in 1.11. Graph nodes add the generic `kind` (`account` / `network` / `subnet` / `interface` /
+`instance` / `gateway` / `internet` / `external`). Connection, account and traffic-source answers are unchanged
+(their tables gain a `provider` column, always `aws` in 1.11, not in the answer). The sensor type `aws_tgw_attachment` is now `cloud_resource_state` (config `provider` = `aws`,
+`resource_type` = `tgw_attachment` | `tgw` | `nat_gateway` | `instance`, `account_id`, `resource_id`,
+`location` optional; channel `available`); it exists only while `cloud_inventory` is ON, as in 1.10.

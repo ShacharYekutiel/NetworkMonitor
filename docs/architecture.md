@@ -11529,3 +11529,44 @@ Design and plan: design-1.11.md §11. One mechanism per concern, no new table:
   sent to a device; stored messages are clipped (300 characters) and never carry a credential.
 - **Form by kind** — `frontend/src/lib/credentialKinds.ts` decides which infrastructure credential sections the
   device form offers for its kind; a set one is always shown.
+
+## [1.11 stage I] Shared cloud layer (AWS first)
+
+Design and plan: design-1.11.md §10, §12 (H10–H13); contract: api.md and data-model.md § "[1.11 stage I] Shared
+cloud layer". One provider-neutral layer; AWS is its first provider and the only one in 1.11. Read-only toward the
+cloud, as before: every call is a Describe / List / Get / read of logs; the product never creates or changes a
+cloud resource, and the policy documents it renders grant read actions only.
+
+- **Tables** — the AWS tables are renamed in place to `cloud_*` by 0055 (no copy; the record store's hypertable or
+  partitions are renamed) and gain `provider`. One address index `cloud_addresses` serves the inventory and the
+  traffic logs (`origin` = `inventory` / `record` / `learned` / `lookup`); `cloud/lookup.py`, the traffic-log
+  commit and the search read and write only it.
+- **API** — one tree under `/api/cloud/*`: connections (`api/cloud_connections.py`), traffic sources
+  (`api/cloud_traffic.py`), the inventory and cloud devices (`api/cloud.py`), and `api/cloud_common.py` with the
+  one stepped test (`POST /api/cloud/test`, `target`) and the one policy generator (`POST /api/cloud/policy`,
+  `for`). `cloud_common` dispatches to the 1.10 implementations, so every step, hint, rate limit, re-entry rule and
+  audit entry is unchanged; its router is not gated as a whole (a connection is configuration), each target applies
+  its own feature gate. `/api/aws/*` is gone (H10, no redirect); `auth/tokens.py` bars the moved paths to API
+  tokens as `/api/aws/` was. The policy documents come from one module per provider (`aws/policies.py`:
+  connection, inventory, traffic source).
+- **Toggles** (H13) — `cloud_inventory` and `cloud_traffic` (1.10 `aws_inventory`, `aws_flow_logs`). The
+  connection health page keeps its 1.10 gate (owner question G-Q1 open).
+- **One flow search** (H11) — `/api/flows/search/*?source=` routes to the device engine (`flows/search.py`) or
+  the cloud engine (`aws/flowlogs/search.py`); both share the filter language, the guard (READ ONLY, statement
+  timeout, shared semaphore) and the limits. NetFlow / IPFIX / sFlow raw records are an option of the device
+  engine: `flows/worker.py` `RawRecordGate` decides per batch (enabled, daily cap per UTC day) and the aggregator
+  hands the kept records to `flows/storage.py` with each minute's flush (`flow_records`, sampling-corrected,
+  inserted in the same transaction as the summaries). Retention and the hypertable follow the flow store's
+  maintenance. OFF (default): the worker keeps nothing extra and every query is 1.10's.
+- **Cloud devices** (H12) — `cloud/devices.py` `sync_account` runs at the end of each account refresh
+  (`cloud/inventory.py`), only while `cloud_inventory_devices_enabled` is ON; it never raises into the refresh.
+  Per provider a map of machine types (`MACHINES`: AWS `instance` → `vm`, `nat_gateway` / `tgw` → `router`). It
+  reads the account's resources and the device list, links in batches (`BATCH`), creates devices in the group
+  "Cloud" through the ORM (the kind hook of stage B applies; a gateway's kind is set explicitly), never creates a
+  sensor and never deletes a device: a gone resource pauses its device with one event. Matching is conservative:
+  automatic only on address AND name of exactly one device; everything else waits for an admin
+  (`/api/cloud/devices/*`).
+- **UI** — Settings › Cloud (tab id `cloud`; `?tab=aws` redirects there): one part per provider (the AWS part holds
+  1.10's connections, traffic sources and inventory cards), then the shared *Cloud devices* card (setting and
+  matches to approve). Settings › Flows gains the *Raw flow records* card. The sensor form shows the generic cloud
+  resource-state fields. Every new field has its (i) help in English and Hebrew.
