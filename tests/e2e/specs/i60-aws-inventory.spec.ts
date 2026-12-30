@@ -1,4 +1,4 @@
-// [1.10] The AWS inventory (feature `aws_inventory`, OFF by default; architecture § 15.2, api.md § [4] "Cloud
+// [1.10] The AWS inventory (feature `cloud_inventory`, OFF by default; architecture § 15.2, api.md § [4] "Cloud
 // inventory") end to end, against the shared AWS mock ($BEDROCK_URL): the mock STS (static access key → account
 // 111122223333) and the EC2 Describe* stub tests/sim/aws/mock_ec2_inventory.py (the world of
 // backend/tests/cloud_fake.py, driven through $BEDROCK_URL/_inventory), reached only through the connection's
@@ -7,10 +7,10 @@
 //   inventory › Add account (Test: ok + permissions step) → Save → Refresh now → OK; /cloud map (VPC by name, expand
 //   → instance, resource panel), Resources search, IP lookup of a secondary address; a renamed VPC and a removed
 //   subnet → Changes "updated" / "deleted"; a refused DescribeNatGateways → the card's region error and the Test's
-//   "Missing permission" warning (still ok); the aws_tgw_attachment sensor up while `available`, down with the state
+//   "Missing permission" warning (still ok); the cloud_resource_state sensor up while `available`, down with the state
 //   while `modifying`; Delete account → its resources go; the stub saw only GetCallerIdentity / DescribeRegions /
 //   Describe*, all SigV4-verified, nothing forbidden; OFF again. English, plus Hebrew RTL at 390 px (card, map).
-// Leaves aws_inventory OFF.
+// Leaves cloud_inventory OFF.
 import { expect, test, type Page } from '@playwright/test';
 import { apiAs, defaultGroupId, loginViaApi, type Api, uid } from '../lib/helpers';
 import { horizontalOverflow, raw } from '../lib/lab';
@@ -46,18 +46,21 @@ async function hebrew(page: Page, on: boolean): Promise<void> {
   await page.request.patch('/api/auth/me', { data: { language: on ? 'he' : 'en' } });
   await page.addInitScript((l) => localStorage.setItem('netmon.lang', l), on ? 'he' : 'en');
 }
-/** Every /api/cloud request the page makes from now on. */
+/** Every /api/cloud request of the inventory the page makes from now on ([1.11 stage I] the shared
+ * connections and the traffic sources moved under /api/cloud too; they are not the inventory's). */
 function cloudCalls(page: Page): string[] {
   const seen: string[] = [];
   page.on('request', (r) => {
-    if (new URL(r.url()).pathname.startsWith('/api/cloud')) seen.push(`${r.method()} ${r.url()}`);
+    const p = new URL(r.url()).pathname;
+    const shared = ['/api/cloud/connections', '/api/cloud/external-id', '/api/cloud/traffic/'].some((x) => p.startsWith(x));
+    if (p.startsWith('/api/cloud') && !shared) seen.push(`${r.method()} ${r.url()}`);
   });
   return seen;
 }
 async function expectOffUi(page: Page): Promise<void> {
   const calls = cloudCalls(page);
-  await page.goto('/settings?tab=aws');
-  await expect(page.locator('main')).toContainText(tr('settings.tab.aws'));
+  await page.goto('/settings?tab=cloud');
+  await expect(page.locator('main')).toContainText(tr('settings.tab.cloud'));
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('inv-card')).toHaveCount(0);
   await expect(page.getByText(tr('awsInventory.title'), { exact: true })).toHaveCount(0);
@@ -76,19 +79,19 @@ test.beforeAll(async () => {
   admin = await apiAs();
   api = await ensureAdminUser(admin, ADMIN_INV);
   // a rerun starts clean: no account of this spec (its resources go with it), feature OFF
-  await setFeatures(admin, { aws_inventory: true });
+  await setFeatures(admin, { cloud_inventory: true });
   await deleteCloudAccount(admin);
-  await setFeatures(admin, { aws_inventory: false });
+  await setFeatures(admin, { cloud_inventory: false });
   await invMock({ reset: true });
   seq0 = await mockSeq();
 });
 
 test.afterAll(async () => {
   if (!admin) return;
-  await setFeatures(admin, { aws_inventory: true }).catch(() => undefined);
+  await setFeatures(admin, { cloud_inventory: true }).catch(() => undefined);
   await deleteCloudAccount(admin).catch(() => undefined);
   await deleteInventoryConnection(admin).catch(() => undefined);
-  await setFeatures(admin, { aws_inventory: false }).catch(() => undefined);
+  await setFeatures(admin, { cloud_inventory: false }).catch(() => undefined);
   await invMock({ reset: true }).catch(() => undefined);
   await api?.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
 });
@@ -106,9 +109,9 @@ test('feature OFF: no AWS inventory card, /cloud is an unknown path, the UI call
 
 test('ON: Settings › AWS › AWS inventory › Add account → Test (ok, permissions) → Save', async ({ page }) => {
   test.setTimeout(120_000);
-  await setFeatures(admin, { aws_inventory: true });
+  await setFeatures(admin, { cloud_inventory: true });
   const conn = await ensureInventoryConnection(admin);
-  await loginViaApi(page, ADMIN_INV, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_INV, '/settings?tab=cloud');
   const card = page.getByTestId('inv-card');
   await expect(card).toBeVisible({ timeout: 20_000 });
   await expect(page.getByText(tr('awsInventory.title'), { exact: true })).toBeVisible();
@@ -148,7 +151,7 @@ test('Refresh now (UI) → the refresh runs → the card shows OK', async ({ pag
   // button's request can never meet a running refresh (409)
   await waitRefreshed(api, null);
   const before = (await accountStatus(api)).last_refresh;
-  await loginViaApi(page, ADMIN_INV, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_INV, '/settings?tab=cloud');
   const row = accountRow(page);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.getByTestId('inv-refresh').click();
@@ -258,7 +261,7 @@ test('a refused DescribeNatGateways: the card shows the region error, the Test w
     expect(st.status.regions[INV_REGION].errors).toEqual({ [NAT_ACTION]: 'UnauthorizedOperation' });
     // only the code is stored, never AWS's message (it can carry an encoded policy document)
     expect(JSON.stringify(await api.get('/api/cloud/accounts'))).not.toContain('Encoded authorization failure');
-    await loginViaApi(page, ADMIN_INV, '/settings?tab=aws');
+    await loginViaApi(page, ADMIN_INV, '/settings?tab=cloud');
     const row = accountRow(page);
     await expect(row.locator('[data-health]')).toHaveAttribute('data-health', 'errors', { timeout: 20_000 });
     const details = page.locator(`tr[data-account-details="${INV_ACCOUNT}"]`);
@@ -288,7 +291,7 @@ test('a refused DescribeNatGateways: the card shows the region error, the Test w
   }
 });
 
-test('the aws_tgw_attachment sensor: up while available, down with the state while modifying', async () => {
+test('the cloud_resource_state sensor: up while available, down with the state while modifying', async () => {
   test.setTimeout(240_000);
   await invMock({
     patch: {
@@ -306,12 +309,13 @@ test('the aws_tgw_attachment sensor: up while available, down with the state whi
   expect(st.status.regions[INV_REGION].errors ?? {}).toEqual({});
   expect((await resourceOf(api, 'tgw_attachment', ATT))?.state).toBe('available');
   const types = ((await api.get('/api/sensor-types')).items as any[]).map((t) => t.type);
-  expect(types).toContain('aws_tgw_attachment');
+  expect(types).toContain('cloud_resource_state');
   const dev = await api.post('/api/devices', { group_id: await defaultGroupId(api), name: uid('qa-inv-tgw'), host: '127.0.0.1', auto_sensors: [] });
   try {
     const s = await api.post('/api/sensors', {
-      device_id: dev.id, type: 'aws_tgw_attachment', name: 'QA TGW attachment', interval_s: 300,
-      config: { account_id: INV_ACCOUNT, attachment_id: ATT },
+      device_id: dev.id, type: 'cloud_resource_state', name: 'QA TGW attachment', interval_s: 300,
+      // [1.11 stage I] one cloud resource-state sensor: provider / resource_type / resource_id
+      config: { provider: 'aws', resource_type: 'tgw_attachment', account_id: INV_ACCOUNT, resource_id: ATT },
     });
     let r = await api.post(`/api/sensors/${s.id}/run`);
     expect(r.status, r.message).toBe('up');
@@ -344,7 +348,7 @@ test('Hebrew, RTL, 390 px: the AWS inventory card and the cloud map — no horiz
   await loginViaApi(page, ADMIN_INV, '/');
   await hebrew(page, true);
   try {
-    await page.goto('/settings?tab=aws');
+    await page.goto('/settings?tab=cloud');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     const card = page.getByTestId('inv-card');
     await expect(card).toBeVisible({ timeout: 20_000 });
@@ -370,7 +374,7 @@ test('Hebrew, RTL, 390 px: the AWS inventory card and the cloud map — no horiz
 });
 
 test('Delete account (UI) → its resources are gone', async ({ page }) => {
-  await loginViaApi(page, ADMIN_INV, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_INV, '/settings?tab=cloud');
   const row = accountRow(page);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await row.getByTestId('inv-delete').click();
@@ -396,7 +400,7 @@ test('the stubs saw only GetCallerIdentity / DescribeRegions / Describe*, all Si
 });
 
 test('turn OFF: no card, /cloud is an unknown path again, the UI calls no /api/cloud', async ({ page }) => {
-  await setFeatures(admin, { aws_inventory: false });
+  await setFeatures(admin, { cloud_inventory: false });
   await loginViaApi(page, ADMIN_INV, '/');
   await expectOffUi(page);
   expect((await raw(api, 'GET', '/api/cloud/status')).status).toBe(409);

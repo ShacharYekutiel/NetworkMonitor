@@ -10,7 +10,7 @@
 //   (preset, Custom) and a 7-day range shows the record boundary; saved filters (save, apply, the 32 KiB
 //   preferences cap refused with the limit named); Copy link opened in a second browser context shows the same
 //   page; CSV export direct and in the background, the same rows; the limits panel. Screenshots for the owner in
-//   $QA3B_SHOT_DIR (120-*.png). Leaves aws_flow_logs / aws_inventory as it found them.
+//   $QA3B_SHOT_DIR (120-*.png). Leaves cloud_traffic / cloud_inventory as it found them.
 import { expect, test, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { apiAs, loginViaApi, setPrefs, type Api } from '../lib/helpers';
@@ -38,7 +38,7 @@ const PREFS = { flows_cloud: { scope: 'cloud', action: 'all' } };
 
 let admin: Api;
 let api: Api;
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let wasInventory = false;
 let sid = 0;
 let T = 0;
@@ -87,32 +87,32 @@ test.beforeAll(async () => {
   admin = await apiAs();
   api = await ensureAdminUser(admin, ADMIN_S);
   was = await flowFeatures(admin);
-  wasInventory = !!(await admin.get('/api/settings/public')).features.aws_inventory;
-  await setScalars(admin, { aws_flowlogs_raw_max_records_day: 0, aws_flowlogs_raw_retention_hours: 72 });
+  wasInventory = !!(await admin.get('/api/settings/public')).features.cloud_inventory;
+  await setScalars(admin, { cloud_traffic_raw_max_records_day: 0, cloud_traffic_raw_retention_hours: 72 });
   await ensureSearchInventory(admin);
 });
 
 test.afterAll(async () => {
   if (!admin) return;
-  await setFlowFeatures(admin, { aws_flow_logs: true }).catch(() => undefined);
-  const s = (await admin.get('/api/aws/flowlogs/sources').catch(() => ({ items: [] }))).items.find((x: any) => x.name === SRC);
-  if (s) await raw(admin, 'PATCH', `/api/aws/flowlogs/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: true }).catch(() => undefined);
+  const s = (await admin.get('/api/cloud/traffic/sources').catch(() => ({ items: [] }))).items.find((x: any) => x.name === SRC);
+  if (s) await raw(admin, 'PATCH', `/api/cloud/traffic/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
   await deleteSources(admin, [SRC]).catch(() => undefined);
-  await setFlowFeatures(admin, { aws_flow_logs: was.aws_flow_logs, flows: was.flows }).catch(() => undefined);
-  await setFeatures(admin, { aws_inventory: wasInventory }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: was.cloud_traffic, flows: was.flows }).catch(() => undefined);
+  await setFeatures(admin, { cloud_inventory: wasInventory }).catch(() => undefined);
 });
 
 test('feature OFF: the Flows page makes no search, records or rr request (OFF is today)', async ({ page }) => {
-  await setFlowFeatures(admin, { aws_flow_logs: false });
+  await setFlowFeatures(admin, { cloud_traffic: false });
   const seen = searchRequests(page);
   await openFlowsOff(page);
   await page.goto(flowsUrl(`instance = ${I_WEB1}`));
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('flows-cloud')).toHaveCount(0);
   await expect(page.getByTestId('flow-search')).toHaveCount(0);
-  expect(seen, 'search requests while aws_flow_logs is OFF').toEqual([]);
-  for (const p of ['/api/flows/cloud/filter?filter=port%20%3D%20443', '/api/flows/cloud/suggest?q=web',
-    `/api/flows/cloud/records?filter=&since=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&until=${encodeURIComponent(new Date().toISOString())}`]) {
+  expect(seen, 'search requests while cloud_traffic is OFF').toEqual([]);
+  for (const p of ['/api/flows/search/filter?source=cloud&filter=port%20%3D%20443', '/api/flows/search/suggest?source=cloud&q=web',
+    `/api/flows/search/records?source=cloud&filter=&since=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&until=${encodeURIComponent(new Date().toISOString())}`]) {
     const r = await raw(api, 'GET', p);
     expect(r.status, p).toBe(409);
     expect(r.body.error.code).toBe('feature_disabled');
@@ -131,7 +131,7 @@ test('setup: a source storing records of the search world, polled', async () => 
   });
   sid = source.id;
   await expect
-    .poll(async () => (await api.get(`/api/aws/flowlogs/sources/${sid}`)).raw?.stored_total, { timeout: 60_000 })
+    .poll(async () => (await api.get(`/api/cloud/traffic/sources/${sid}`)).raw?.stored_total, { timeout: 60_000 })
     .toBe(R_COUNT);
 });
 
@@ -323,7 +323,7 @@ test('ranges: presets and Custom in the URL; a 7-day range shows the record boun
   await page.goto(flowsUrl(q, '7d'));
   const banner = page.getByTestId('records-boundary');
   await expect(banner).toBeVisible({ timeout: 30_000 });
-  const st = await api.get('/api/flows/cloud/records/status');
+  const st = await api.get('/api/flows/search/records/status?source=cloud');
   await expect(banner).toContainText(tr('awsFlow.limitsPanel.boundary', { h: st.retention_h, time: '\u0000' }).split('\u0000')[0]);
   await expect(recordRows(page)).toHaveCount(2);
   await shot3b(page, '120-boundary-7d');

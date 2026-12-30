@@ -90,7 +90,7 @@ export function raSettings(over: Record<string, unknown> = {}): Record<string, u
 }
 export const pkiFile = (name: string) => join(BEDROCK_PKI, name);
 
-// [4] PR 4-0a: the authentication lives in a shared AWS connection (/api/aws/connections); the
+// [4] PR 4-0a: the authentication lives in a shared AWS connection (/api/cloud/connections); the
 // assistant names it (`connection_id`) and how it reaches Bedrock (`access`). The helpers keep the
 // 1.4.x "one settings object" shape for the specs: the connection fields are written to the E2E
 // connection, the rest goes to the assistant.
@@ -118,21 +118,21 @@ export function splitSettings(settings: Record<string, unknown>): { conn: Record
   return { conn: { region, endpoint_overrides: mockOverrides(region), ...conn }, asst };
 }
 export async function connections(api: Api): Promise<any[]> {
-  return api.get('/api/aws/connections');
+  return api.get('/api/cloud/connections');
 }
 /** Creates or updates the E2E connection; a credential change while the assistant (ON) uses it is tested first. */
 export async function ensureConnection(api: Api, fields: Record<string, unknown>, name = CONN_NAME): Promise<any> {
   const cur = (await connections(api)).find((c: any) => c.name === name);
   if (!cur) {
-    const r = await raw(api, 'POST', '/api/aws/connections', { name, ...fields });
+    const r = await raw(api, 'POST', '/api/cloud/connections', { name, ...fields });
     expect(r.status, `create AWS connection: ${r.text}`).toBe(201);
     return r.body;
   }
-  let r = await raw(api, 'PATCH', `/api/aws/connections/${cur.id}`, fields);
+  let r = await raw(api, 'PATCH', `/api/cloud/connections/${cur.id}`, fields);
   if (r.status === 422 && r.body?.error?.code === 'test_required') {
-    const t = await raw(api, 'POST', '/api/aws/connections/test', { connection_id: cur.id, connection: fields, access: null });
+    const t = await raw(api, 'POST', '/api/cloud/test', { target: 'connection',  connection_id: cur.id, connection: fields, access: null });
     expect(t.body?.ok, `AWS connection test: ${JSON.stringify(t.body?.steps)}`).toBe(true);
-    r = await raw(api, 'PATCH', `/api/aws/connections/${cur.id}`, { ...fields, test_id: t.body.test_id });
+    r = await raw(api, 'PATCH', `/api/cloud/connections/${cur.id}`, { ...fields, test_id: t.body.test_id });
   }
   expect(r.status, `update AWS connection: ${r.text}`).toBe(200);
   return r.body;
@@ -178,7 +178,7 @@ export async function uploadCert(api: Api, leaf = 'leaf-rsa', opts: { pfx?: bool
     if (opts.password) multipart.password = opts.password;
   }
   const id = opts.connectionId ?? (await e2eConnectionId(api));
-  const r = await api.ctx.fetch(`/api/aws/connections/${id}/cert`, { method: 'POST', multipart });
+  const r = await api.ctx.fetch(`/api/cloud/connections/${id}/cert`, { method: 'POST', multipart });
   const text = await r.text();
   let body: any = null;
   try { body = JSON.parse(text); } catch { body = null; }

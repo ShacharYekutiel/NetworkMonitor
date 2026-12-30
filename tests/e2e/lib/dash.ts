@@ -215,12 +215,12 @@ export const AWS_ADDITIONS = [
   {
     id: 'settings-tab:aws',
     reason:
-      'the Settings › "AWS" tab (shared AWS connections), right before "Assistant (AI)" — architecture § 19 / § 15.1, owner decision (1.10.0 scope): the AWS sign-in of the assistant, always visible in 1.8.0 inside the Assistant tab, moved to its own tab; it has no feature toggle',
+      'the Settings › "AWS" tab (shared AWS connections), right before "Assistant (AI)" — architecture § 19 / § 15.1, owner decision (1.10.0 scope): the AWS sign-in of the assistant, always visible in 1.8.0 inside the Assistant tab, moved to its own tab; it has no feature toggle. [1.11 stage I] the same tab at the same place is labelled "Cloud" / "ענן" (decision H10: one Cloud tab, one part per provider; ?tab=aws redirects to ?tab=cloud)',
   },
   {
     id: 'features-row:aws_flow_logs',
     reason:
-      'the Settings › Features switch row "AWS VPC Flow Logs" (OFF; name, Off, description, "Configured in Settings → AWS" hint), in the Network group right after the "lag" row — architecture § 15.2.15 "Features" (1.10.0 part 2): the feature is OFF by default and this row is the switch that turns it on; with it OFF nothing else of the feature is visible',
+      'the Settings › Features switch row "AWS VPC Flow Logs" (OFF; name, Off, description, "Configured in Settings → AWS" hint), in the Network group right after the "lag" row — architecture § 15.2.15 "Features" (1.10.0 part 2): the feature is OFF by default and this row is the switch that turns it on; with it OFF nothing else of the feature is visible. [1.11 stage I] the same row of the toggle `cloud_traffic` (decision H13) reads "Cloud traffic logs" with "Configured in Settings → Cloud"',
   },
 ] as const;
 
@@ -251,14 +251,15 @@ export function withoutHelpTips(dump: string[]): string[] {
   });
 }
 
-/** AWS_ADDITIONS `features-row:aws_flow_logs`: the row's `bodyDump` while the feature is OFF. */
+/** AWS_ADDITIONS `features-row:aws_flow_logs`: the row's `bodyDump` while the feature is OFF ([1.11 stage I] the
+ * toggle is `cloud_traffic`; its texts are this build's). */
 export function awsFlowLogsFeatureRow(lang: 'en' | 'he'): string[] {
-  const name = tr('features.name.aws_flow_logs', {}, lang);
+  const name = tr('features.name.cloud_traffic', {}, lang);
   return [
     `button[switch]:${name}:false`,
     name,
     tr('features.off', {}, lang),
-    tr('features.desc.aws_flow_logs', {}, lang),
+    tr('features.desc.cloud_traffic', {}, lang),
     tr('features.hint.awsFlowLogsConfigured', {}, lang),
   ];
 }
@@ -340,7 +341,8 @@ export function withAwsSettingsTab(dump: string[], lang: 'en' | 'he'): string[] 
   const asst = tr('settings.tab.assistant', {}, lang);
   const at = dump.flatMap((t, i) => (t === asst && dump[i - 1]?.startsWith('button[tab]:') ? [i - 1] : []));
   if (at.length !== 1) throw new Error(`withAwsSettingsTab: ${at.length} "${asst}" tabs in the 1.8.0 dump (want 1)`);
-  return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.aws', {}, lang), ...dump.slice(at[0])];
+  // [1.11 stage I] the tab is the Cloud tab (key settings.tab.cloud; was settings.tab.aws "AWS")
+  return [...dump.slice(0, at[0]), 'button[tab]::false', tr('settings.tab.cloud', {}, lang), ...dump.slice(at[0])];
 }
 
 /** The ☰ screens list of 1.8.0 (frontend/src/lib/menu.ts at main): [href, label key] in order. */

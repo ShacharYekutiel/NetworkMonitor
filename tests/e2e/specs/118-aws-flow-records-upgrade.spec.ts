@@ -8,8 +8,8 @@
 //   and every summary (totals, breakdown by VPC / subnet / ENI, talkers, applications, series) are byte-identical
 //   before and after; the switch is OFF; the record store is empty and ready (mode, no rows); the register
 //   survived (a poll reads nothing again) and a new object counts once and stores no record.
-// Runs BEFORE 119 (which stores records): with a row in aws_flow_records the downgrade is refused by design.
-// Uses "$BACKEND_RESTART --to REV" (tests/e2e/run.sh), like specs 98 and 108. Leaves aws_flow_logs as it found it.
+// Runs BEFORE 119 (which stores records): with a row in cloud_traffic_records the downgrade is refused by design.
+// Uses "$BACKEND_RESTART --to REV" (tests/e2e/run.sh), like specs 98 and 108. Leaves cloud_traffic as it found it.
 import { expect, test } from '@playwright/test';
 import { apiAs, type Api } from '../lib/helpers';
 import { raw } from '../lib/lab';
@@ -38,7 +38,7 @@ const PARENT = recordsParentRevision();
 
 let admin: Api;
 let api: Api;
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let conn: any;
 let range = '';
 
@@ -65,7 +65,7 @@ async function snapshot(id: number): Promise<Record<string, unknown>> {
     out[what] = await api.get(`/api/flows/top/${what}?scope=cloud&action=all&${range}&vpc_id=${VPC_U}`);
   out.series = await api.get(`/api/flows/series?scope=cloud&action=all&${range}&vpc_id=${VPC_U}`);
   out.by_source = await api.get(`/api/flows/cloud/breakdown?by=action&${range}&source_id=${id}`);
-  const s = await api.get(`/api/aws/flowlogs/sources/${id}`);
+  const s = await api.get(`/api/cloud/traffic/sources/${id}`);
   out.source = {
     name: s.name, enabled: s.enabled, destination: s.destination, bucket: s.bucket, prefix: s.prefix,
     health: s.health, health_reasons: s.health_reasons, counters: s.stats.counters,
@@ -78,7 +78,7 @@ test.beforeAll(async () => {
   admin = await apiAs();
   api = await ensureAdminUser(admin, ADMIN_UP);
   was = await flowFeatures(admin);
-  await setFlowFeatures(admin, { aws_flow_logs: true });
+  await setFlowFeatures(admin, { cloud_traffic: true });
   await deleteSources(admin, [SRC]);
   conn = await ensureFlowConnection(admin);
   const T = nowS();
@@ -100,9 +100,9 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   if (!admin) return;
   const s = await sourceByName(admin, SRC).catch(() => undefined);
-  if (s?.raw_store) await raw(admin, 'PATCH', `/api/aws/flowlogs/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
+  if (s?.raw_store) await raw(admin, 'PATCH', `/api/cloud/traffic/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
   await deleteSources(admin, [SRC]).catch(() => undefined);
-  await setFlowFeatures(admin, { aws_flow_logs: was.aws_flow_logs }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: was.cloud_traffic }).catch(() => undefined);
 });
 
 test(`upgrade from ${PARENT} with flow-log data: summaries identical, switch OFF, record store empty and ready`, async () => {
@@ -111,7 +111,7 @@ test(`upgrade from ${PARENT} with flow-log data: summaries identical, switch OFF
   const st0 = await recordsStatus(api);
   test.skip(
     st0.oldest_record_at !== null || (st0.sources as any[]).some((x) => x.raw_store || x.usage.stored_total > 0),
-    'aws_flow_records already holds rows (a record-store spec ran before this one): the 0048 downgrade would be refused',
+    'cloud_traffic_records already holds rows (a record-store spec ran before this one): the 0048 downgrade would be refused',
   );
 
   // at the head: a source, polled, with data in the summaries
@@ -122,25 +122,25 @@ test(`upgrade from ${PARENT} with flow-log data: summaries identical, switch OFF
   expect(source.raw_store, 'a new source does not store records').toBe(false);
   await pollAndWait(api, source.id);
   await expect
-    .poll(async () => (await api.get(`/api/aws/flowlogs/sources/${source.id}`)).stats.counters, { timeout: 60_000 })
+    .poll(async () => (await api.get(`/api/cloud/traffic/sources/${source.id}`)).stats.counters, { timeout: 60_000 })
     .toMatchObject({ objects: 2, records: 3 });
   const before = await snapshot(source.id);
   const bySrc = before.by_source as any;
   expect(bySrc.total_bytes).toBe(7000 + 900 + 2500);
 
   // the switch ON (no rows yet): the downgrade is refused, nothing is deleted, the server comes back at the head
-  const on = await raw(api, 'PATCH', `/api/aws/flowlogs/sources/${source.id}`, { raw_store: true });
+  const on = await raw(api, 'PATCH', `/api/cloud/traffic/sources/${source.id}`, { raw_store: true });
   expect(on.status, on.text).toBe(200);
   const refused = restartBackendTo(PARENT);
   expect(refused.ok, 'the downgrade must be refused while a source stores records').toBe(false);
   expect(refused.out).toContain('0048 downgrade refused');
-  expect((await api.get(`/api/aws/flowlogs/sources/${source.id}`)).raw_store).toBe(true);
+  expect((await api.get(`/api/cloud/traffic/sources/${source.id}`)).raw_store).toBe(true);
   expect(await snapshot(source.id), 'a refused downgrade changes nothing').toEqual({
     ...before, source: { ...(before.source as object), health: expect.any(String), health_reasons: expect.any(Array) },
   });
 
   // the switch OFF: down to the parent revision, the restart upgrades again
-  const off = await raw(api, 'PATCH', `/api/aws/flowlogs/sources/${source.id}`, { raw_store: false });
+  const off = await raw(api, 'PATCH', `/api/cloud/traffic/sources/${source.id}`, { raw_store: false });
   expect(off.status, off.text).toBe(200);
   const down = restartBackendTo(PARENT);
   expect(down.ok, down.out).toBe(true);
@@ -148,7 +148,7 @@ test(`upgrade from ${PARENT} with flow-log data: summaries identical, switch OFF
   // after the upgrade: the same answers, byte for byte
   const after = await snapshot(source.id);
   expect(after).toEqual(before);
-  const s = await api.get(`/api/aws/flowlogs/sources/${source.id}`);
+  const s = await api.get(`/api/cloud/traffic/sources/${source.id}`);
   expect(s.raw_store, 'migration 0048: every existing source keeps raw_store = false').toBe(false);
   expect(s.raw).toMatchObject({ stored_total: 0, dropped_total: 0, errors_total: 0, over_budget: false });
   const st = await recordsStatus(api);
@@ -158,14 +158,14 @@ test(`upgrade from ${PARENT} with flow-log data: summaries identical, switch OFF
 
   // the register survived: a poll reads nothing again; a new object counts once and stores no record
   await pollAndWait(api, source.id);
-  expect((await api.get(`/api/aws/flowlogs/sources/${source.id}`)).stats.counters).toMatchObject({ objects: 2, records: 3 });
+  expect((await api.get(`/api/cloud/traffic/sources/${source.id}`)).stats.counters).toMatchObject({ objects: 2, records: 3 });
   const T = nowS();
   await flowMock({ objects: [obj(T - 120, [rec(T - 120, { sport: 41802, nbytes: 333 })])] });
   await pollAndWait(api, source.id);
   await expect
     .poll(async () => (await api.get(`/api/flows/cloud/breakdown?by=action&${range}&source_id=${source.id}`)).total_bytes, { timeout: 60_000 })
     .toBe(7000 + 900 + 2500 + 333);
-  expect((await api.get(`/api/aws/flowlogs/sources/${source.id}`)).stats.counters).toMatchObject({ objects: 3, records: 4 });
+  expect((await api.get(`/api/cloud/traffic/sources/${source.id}`)).stats.counters).toMatchObject({ objects: 3, records: 4 });
   expect(await recordsUsage(api, source.id)).toMatchObject({ stored_total: 0 });
   expect((await recordsStatus(api)).oldest_record_at).toBeNull();
 });

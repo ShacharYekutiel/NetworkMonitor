@@ -6,11 +6,11 @@
 //   summaries count the records, nothing is stored, and neither Settings › AWS nor the Flows page asks for the
 //   records status or records (OFF is today) → toggle ON (no new Test needed) → a new object, poll: stored today
 //   = its records, the size on the card, the Record store line (mode, retention) → daily budget
-//   aws_flowlogs_raw_max_records_day = stored today + 1, a new object, poll: 1 stored and 2 not, the
+//   cloud_traffic_raw_max_records_day = stored today + 1, a new object, poll: 1 stored and 2 not, the
 //   "Daily budget reached" chip and the reason in words on the card, the counters in the form; the summaries
 //   still count every record → toggle OFF → a new object, poll: nothing more stored or dropped, the summaries
 //   count it. The search over the stored records is milestone B (specs of B); not here.
-// Leaves aws_flow_logs as it found it, the budget at 0 (unlimited), the source deleted.
+// Leaves cloud_traffic as it found it, the budget at 0 (unlimited), the source deleted.
 import { expect, test, type Page, type Request } from '@playwright/test';
 import { apiAs, loginViaApi, type Api } from '../lib/helpers';
 import { raw } from '../lib/lab';
@@ -20,7 +20,7 @@ import {
   ACCT, OWNER, REGION, deleteSources, ensureFlowConnection, flowFeatures, flowMock, nowS, pollAndWait,
   rangeQ, recordsStatus, recordsUsage, setFlowFeatures, sourceByName, type V5,
 } from '../lib/flowlogs';
-import { SEARCH_PATHS } from '../lib/flowsearch';
+import { SEARCH_PATHS, searchKey } from '../lib/flowsearch';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!PHASE3B, 'the shared AWS mock (Bedrock mock with the flow-log stubs) is not running');
@@ -33,11 +33,11 @@ const FL_REC = 'fl-0a2b2c3d4e5f60119';
 const VPC_S = 'vpc-0a2b2c3d4e5f60119';
 const SUBNET_S = 'subnet-0a2b2c3d4e5f60119';
 const ENI_S = 'eni-0a2b2c3d4e5f60119';
-const BUDGET_KEY = 'aws_flowlogs_raw_max_records_day';
+const BUDGET_KEY = 'cloud_traffic_raw_max_records_day';
 
 let admin: Api;
 let api: Api;
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let conn: any;
 let sid = 0;
 let total = 0; // bytes of every record delivered so far (the summaries count all of them, whatever the store)
@@ -64,13 +64,13 @@ async function bytesOfSource(): Promise<number> {
   return (await api.get(`/api/flows/cloud/breakdown?by=action&${rangeQ()}&source_id=${sid}`)).total_bytes;
 }
 async function source(): Promise<any> {
-  return api.get(`/api/aws/flowlogs/sources/${sid}`);
+  return api.get(`/api/cloud/traffic/sources/${sid}`);
 }
 /** Every request of the page to the record store's endpoints (exact paths). */
 function recordRequests(page: Page): string[] {
   const seen: string[] = [];
   page.on('request', (r: Request) => {
-    const path = new URL(r.url()).pathname;
+    const path = searchKey(r.url());
     if (SEARCH_PATHS.includes(path)) seen.push(path);
   });
   return seen;
@@ -81,7 +81,7 @@ async function card(page: Page) {
   return c;
 }
 async function openEdit(page: Page) {
-  await loginViaApi(page, ADMIN_REC, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_REC, '/settings?tab=cloud');
   await (await card(page)).locator(`tr[data-source="${SRC}"]`).getByTestId('flowlog-edit').click();
   const form = page.getByTestId('flowlog-source-form');
   await expect(form).toBeVisible();
@@ -95,7 +95,7 @@ test.beforeAll(async () => {
   admin = await apiAs();
   api = await ensureAdminUser(admin, ADMIN_REC);
   was = await flowFeatures(admin);
-  await setFlowFeatures(admin, { aws_flow_logs: true });
+  await setFlowFeatures(admin, { cloud_traffic: true });
   await deleteSources(admin, [SRC]);
   await setScalars(admin, { [BUDGET_KEY]: 0 });
   conn = await ensureFlowConnection(admin);
@@ -109,14 +109,14 @@ test.afterAll(async () => {
   if (!admin) return;
   await raw(admin, 'PUT', '/api/settings', { [BUDGET_KEY]: 0 }).catch(() => undefined);
   const s = await sourceByName(admin, SRC).catch(() => undefined);
-  if (s?.raw_store) await raw(admin, 'PATCH', `/api/aws/flowlogs/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
+  if (s?.raw_store) await raw(admin, 'PATCH', `/api/cloud/traffic/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
   await deleteSources(admin, [SRC]).catch(() => undefined);
-  await setFlowFeatures(admin, { aws_flow_logs: was.aws_flow_logs }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: was.cloud_traffic }).catch(() => undefined);
 });
 
 test('a new source: "Store records for search" OFF by default; the Test shows the volume estimate; Save enabled', async ({ page }) => {
   test.setTimeout(150_000);
-  await loginViaApi(page, ADMIN_REC, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_REC, '/settings?tab=cloud');
   await card(page);
   await page.getByTestId('flowlog-add').click();
   const form = page.getByTestId('flowlog-source-form');
@@ -137,7 +137,7 @@ test('a new source: "Store records for search" OFF by default; the Test shows th
   await form.getByTestId('flowlog-prefix').fill(PREFIX_REC);
   await form.getByLabel(tr('awsFlow.form.enabled'), { exact: true }).check();
   const testResp = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === '/api/aws/flowlogs/test' && r.request().method() === 'POST',
+    (r) => new URL(r.url()).pathname === '/api/cloud/test' && r.request().method() === 'POST',
   );
   await form.getByTestId('flowlog-test').click();
   const body = await (await testResp).json();
@@ -171,7 +171,7 @@ test('a new source: "Store records for search" OFF by default; the Test shows th
 test('OFF is today: the poll fills the summaries, stores no record, and no page asks for records', async ({ page }) => {
   test.setTimeout(150_000);
   // the precondition of "no request": no source anywhere stores records
-  expect((await api.get('/api/aws/flowlogs/sources')).items.filter((x: any) => x.raw_store).map((x: any) => x.name)).toEqual([]);
+  expect((await api.get('/api/cloud/traffic/sources')).items.filter((x: any) => x.raw_store).map((x: any) => x.name)).toEqual([]);
   await pollAndWait(api, sid);
   await expect.poll(bytesOfSource, { timeout: 60_000 }).toBe(3000);
   const s = await source();
@@ -181,7 +181,7 @@ test('OFF is today: the poll fills the summaries, stores no record, and no page 
   expect(await recordsUsage(api, sid)).toMatchObject({ stored_total: 0 });
 
   const seen = recordRequests(page);
-  await loginViaApi(page, ADMIN_REC, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_REC, '/settings?tab=cloud');
   const row = (await card(page)).locator(`tr[data-source="${SRC}"]`);
   await expect(row.locator('[data-raw-store="off"]')).toHaveText(tr('awsFlow.raw.off'));
   await expect(page.getByTestId('record-store-line')).toHaveCount(0);
@@ -224,7 +224,7 @@ test('turn ON (no new Test): a new object is stored; the card shows stored today
   // viewers' status carries the source name, never bucket / prefix
   expect(JSON.stringify(st)).not.toContain(BUCKET_REC);
 
-  await page.goto('/settings?tab=aws');
+  await page.goto('/settings?tab=cloud');
   const c = await card(page);
   const row = c.locator(`tr[data-source="${SRC}"]`);
   await expect(row.locator('[data-raw-store="on"]')).toBeVisible();
@@ -251,7 +251,7 @@ test('the daily budget: over it records are counted, not stored; chip + reason i
   expect(s.health).toBe('warning');
   expect(s.health_reasons).toContain(`limit:${BUDGET_KEY}`);
 
-  await loginViaApi(page, ADMIN_REC, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_REC, '/settings?tab=cloud');
   const row = (await card(page)).locator(`tr[data-source="${SRC}"]`);
   await expect(row.getByTestId('raw-over-budget')).toHaveText(tr('awsFlow.raw.overBudgetShort'));
   await expect(row.getByTestId('raw-stored-today')).toHaveText(tr('awsFlow.raw.storedToday', { n: 3 }));
@@ -279,7 +279,7 @@ test('turn OFF: a new object counts in the summaries, nothing more is stored or 
   expect(s.stats.counters).toMatchObject({ objects: 4, records: 10 });
   expect(s.raw).toMatchObject({ stored_today: 3, stored_total: 3, dropped_today: 2, dropped_total: 2 });
   // the card keeps showing what is stored (records stay until the retention), marked Off
-  await page.goto('/settings?tab=aws');
+  await page.goto('/settings?tab=cloud');
   const row = (await card(page)).locator(`tr[data-source="${SRC}"]`);
   await expect(row.locator('[data-raw-store="off"]')).toBeVisible();
   await expect(row.getByTestId('raw-stored-today')).toHaveText(tr('awsFlow.raw.storedToday', { n: 3 }));

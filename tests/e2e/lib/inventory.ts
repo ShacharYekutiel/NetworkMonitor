@@ -1,4 +1,4 @@
-// [1.10] helpers of the AWS inventory spec i60 (feature `aws_inventory`; api.md § [4] "Cloud inventory").
+// [1.10] helpers of the AWS inventory spec i60 (feature `cloud_inventory`; api.md § [4] "Cloud inventory").
 // The AWS side is the shared Bedrock mock started by run.sh ($BEDROCK_URL): the mock STS (GetCallerIdentity of the
 // static access key → account 111122223333) and the EC2 Describe* stub tests/sim/aws/mock_ec2_inventory.py
 // (answers the inventory's 15 actions; every other EC2 action is recorded `forbidden`), driven over HTTP through
@@ -75,24 +75,24 @@ export function inventoryOverrides(): Record<string, string>[] {
 }
 /** The access-key connection of i60 (created once; its overrides refreshed). */
 export async function ensureInventoryConnection(api: Api): Promise<any> {
-  const list: any[] = await api.get('/api/aws/connections');
+  const list: any[] = await api.get('/api/cloud/connections');
   const cur = list.find((c) => c.name === INV_CONN);
   const fields = {
     auth_mode: 'access_key', region: INV_CONN_REGION, proxy_mode: 'direct', endpoint_overrides: inventoryOverrides(),
     access_key_id: AK, secret_access_key: SK,
   };
   if (!cur) {
-    const r = await raw(api, 'POST', '/api/aws/connections', { name: INV_CONN, ...fields });
+    const r = await raw(api, 'POST', '/api/cloud/connections', { name: INV_CONN, ...fields });
     expect(r.status, `create the inventory connection: ${r.text}`).toBe(201);
     return r.body;
   }
-  const r = await raw(api, 'PATCH', `/api/aws/connections/${cur.id}`, { endpoint_overrides: inventoryOverrides() });
+  const r = await raw(api, 'PATCH', `/api/cloud/connections/${cur.id}`, { endpoint_overrides: inventoryOverrides() });
   expect(r.status, `update the inventory connection: ${r.text}`).toBe(200);
   return r.body;
 }
 export async function deleteInventoryConnection(api: Api): Promise<void> {
-  const c = ((await api.get('/api/aws/connections')) as any[]).find((x) => x.name === INV_CONN);
-  if (c) await raw(api, 'DELETE', `/api/aws/connections/${c.id}`);
+  const c = ((await api.get('/api/cloud/connections')) as any[]).find((x) => x.name === INV_CONN);
+  if (c) await raw(api, 'DELETE', `/api/cloud/connections/${c.id}`);
 }
 
 export async function cloudAccounts(api: Api): Promise<any[]> {

@@ -12,7 +12,7 @@
 //   outside the read-only allowlist. Polish cases: SSE-KMS objects (KMS key field + hint, `read` fails with
 //   s3_kms_decrypt, kms:Decrypt in the expected policy, then read), a bucket in another region (`list`,
 //   s3_bucket_region), Hive-compatible / hourly layouts (detected, every partition read once), an assume-role hop
-//   with ExternalId (`hop` fails on a wrong one; read through the hop role). Leaves aws_flow_logs OFF and `flows` as
+//   with ExternalId (`hop` fails on a wrong one; read through the hop role). Leaves cloud_traffic OFF and `flows` as
 //   it found it.
 import { expect, test, type Page } from '@playwright/test';
 import { apiAs, loginViaApi, type Api, lbl } from '../lib/helpers';
@@ -48,7 +48,7 @@ const ALL_SOURCES = [SRC, FL_A, SRC_KMS, SRC_REGION, SRC_HOP, ...LAYOUTS.map((l)
 const FL_POLISH = 'fl-0f1b2c3d4e5f60001';
 let admin: Api; // the run's admin (settings, features)
 let api: Api; // own admin: own Test / Discover rate-limit bucket
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let conn: any;
 let seq0 = 0;
 
@@ -82,9 +82,9 @@ test.beforeAll(async () => {
   api = await ensureAdminUser(admin, ADMIN_FL);
   was = await flowFeatures(admin);
   // a rerun starts clean: no source of this spec, feature OFF
-  if (!was.aws_flow_logs) await setFlowFeatures(admin, { aws_flow_logs: true });
+  if (!was.cloud_traffic) await setFlowFeatures(admin, { cloud_traffic: true });
   await deleteSources(admin, ALL_SOURCES);
-  await setFlowFeatures(admin, { aws_flow_logs: false, flows: false });
+  await setFlowFeatures(admin, { cloud_traffic: false, flows: false });
   T = nowS();
   const r = await flowMock({
     reset: true,
@@ -98,36 +98,36 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!admin) return;
-  await raw(admin, 'PUT', '/api/settings', { aws_flowlogs_max_object_mb: 256, aws_flowlogs_require_test: true });
-  await setFlowFeatures(admin, { aws_flow_logs: true }).catch(() => undefined);
+  await raw(admin, 'PUT', '/api/settings', { cloud_traffic_max_object_mb: 256, cloud_traffic_require_test: true });
+  await setFlowFeatures(admin, { cloud_traffic: true }).catch(() => undefined);
   await deleteSources(admin, ALL_SOURCES).catch(() => undefined);
-  const c = ((await admin.get('/api/aws/connections')) as any[]).find((x) => x.name === CONN_NAME);
-  if (c) await raw(admin, 'DELETE', `/api/aws/connections/${c.id}`);
-  await setFlowFeatures(admin, { aws_flow_logs: false, flows: was.flows }).catch(() => undefined);
+  const c = ((await admin.get('/api/cloud/connections')) as any[]).find((x) => x.name === CONN_NAME);
+  if (c) await raw(admin, 'DELETE', `/api/cloud/connections/${c.id}`);
+  await setFlowFeatures(admin, { cloud_traffic: false, flows: was.flows }).catch(() => undefined);
   await api?.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
 });
 
 test('feature OFF: no VPC Flow Logs card, no cloud scope on Flows, the API answers 409, nothing calls AWS', async ({ page }) => {
-  await loginViaApi(page, ADMIN_FL, '/settings?tab=aws');
-  await expect(page.locator('main')).toContainText(tr('settings.tab.aws'));
+  await loginViaApi(page, ADMIN_FL, '/settings?tab=cloud');
+  await expect(page.locator('main')).toContainText(tr('settings.tab.cloud'));
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('flowlog-sources-card')).toHaveCount(0);
   await expect(page.getByText(tr('awsFlow.title'), { exact: true })).toHaveCount(0);
-  // Flows: neither flows nor aws_flow_logs is ON → the feature-off notice of 1.8.0, no scope switch, no cloud view
+  // Flows: neither flows nor cloud_traffic is ON → the feature-off notice of 1.8.0, no scope switch, no cloud view
   await page.goto('/flows');
   await page.waitForLoadState('networkidle');
   await expect(page.getByTestId('flows-scope')).toHaveCount(0);
   await expect(page.getByTestId('flows-cloud')).toHaveCount(0);
   // the Features tab lists the switch, OFF, in the Network group right after the 1.8.0 rows
   await page.goto('/settings?tab=features');
-  const row = page.locator('li[data-feature="aws_flow_logs"]');
+  const row = page.locator('li[data-feature="cloud_traffic"]');
   await expect(row).toBeVisible();
   await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'false');
-  await expect(row).toContainText(tr('features.desc.aws_flow_logs'));
+  await expect(row).toContainText(tr('features.desc.cloud_traffic'));
   await expect(row).toContainText(tr('features.hint.awsFlowLogsConfigured'));
   // API: 409 feature_disabled for the configuration and every cloud read
-  for (const [m, p] of [['GET', '/api/aws/flowlogs/sources'], ['GET', `/api/flows/cloud/status?${rangeQ()}`],
-    ['GET', `/api/flows/top/talkers?scope=cloud&${rangeQ()}`], ['POST', '/api/aws/flowlogs/discover']] as const) {
+  for (const [m, p] of [['GET', '/api/cloud/traffic/sources'], ['GET', `/api/flows/cloud/status?${rangeQ()}`],
+    ['GET', `/api/flows/top/talkers?scope=cloud&${rangeQ()}`], ['POST', '/api/cloud/traffic/discover']] as const) {
     const r = await raw(api, m, p, m === 'POST' ? { connection_id: null, access: null, region: REGION, destination: null } : undefined);
     expect(r.status, `${m} ${p}`).toBe(409);
     expect(r.body.error.code).toBe('feature_disabled');
@@ -137,12 +137,12 @@ test('feature OFF: no VPC Flow Logs card, no cloud scope on Flows, the API answe
 
 test('turn ON in Settings › Features → Settings › AWS shows the VPC Flow Logs card (empty, Add source, Discover)', async ({ page }) => {
   await loginViaApi(page, ADMIN_FL, '/settings?tab=features');
-  const row = page.locator('li[data-feature="aws_flow_logs"]');
+  const row = page.locator('li[data-feature="cloud_traffic"]');
   await row.getByRole('switch').click();
   await expect(row.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(async () => (await flowFeatures(admin)).aws_flow_logs).toBe(true);
+  await expect.poll(async () => (await flowFeatures(admin)).cloud_traffic).toBe(true);
   conn = await ensureFlowConnection(admin);
-  await page.goto('/settings?tab=aws');
+  await page.goto('/settings?tab=cloud');
   const c = await card(page);
   await expect(page.getByText(tr('awsFlow.title'), { exact: true })).toBeVisible();
   await expect(c.getByText(tr('awsFlow.sources.empty'))).toBeVisible();
@@ -153,7 +153,7 @@ test('turn ON in Settings › Features → Settings › AWS shows the VPC Flow L
 
 test('Discover → Use → prefilled form; Test without the bucket policy fails at `list`; Save needs a successful Test; Test green → Save', async ({ page }) => {
   test.setTimeout(180_000);
-  await loginViaApi(page, ADMIN_FL, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_FL, '/settings?tab=cloud');
   await card(page);
   // Discover: DescribeFlowLogs in eu-west-1 through the connection's ec2 override
   await page.getByTestId('flowlog-discover-open').click();
@@ -215,7 +215,7 @@ test('Discover → Use → prefilled form; Test without the bucket policy fails 
     name: `${SRC}-api`, enabled: true, destination: 's3', connection_id: conn.id, region: REGION, bucket: BUCKET,
     bucket_owner: OWNER, prefix: PREFIX,
   };
-  const r = await raw(api, 'POST', '/api/aws/flowlogs/sources', body);
+  const r = await raw(api, 'POST', '/api/cloud/traffic/sources', body);
   expect(r.status, r.text).toBe(422);
   expect(r.body.error.code).toBe('test_required');
 
@@ -245,13 +245,13 @@ test('Discover → Use → prefilled form; Test without the bucket policy fails 
 test('Poll now → Flows (AWS scope): talkers, Accepted / Rejected, ports, Breakdown by VPC / subnet / ENI, flow-only note', async ({ page }) => {
   test.setTimeout(180_000);
   const s = await sourceByName(api, SRC);
-  await loginViaApi(page, ADMIN_FL, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_FL, '/settings?tab=cloud');
   const row = (await card(page)).locator(`tr[data-source="${SRC}"]`);
   await row.getByTestId('flowlog-poll').click();
   await expect
     .poll(async () => cloudTotals(api, `source_id=${s.id}`), { timeout: 90_000, intervals: [1000, 2000] })
     .toEqual({ accept: ACCEPT_1, reject: REJECT_1, total: ACCEPT_1 + REJECT_1 });
-  const after = await api.get(`/api/aws/flowlogs/sources/${s.id}`);
+  const after = await api.get(`/api/cloud/traffic/sources/${s.id}`);
   expect(after.health, JSON.stringify(after.health_reasons)).toBe('ok');
   expect(after.stats.counters).toMatchObject({ objects: 2, records: 4 });
   await page.reload();
@@ -266,7 +266,7 @@ test('Poll now → Flows (AWS scope): talkers, Accepted / Rejected, ports, Break
   const appText = JSON.stringify(apps.items);
   for (const port of ['443', '5432', '8443', '22']) expect(appText, `port ${port}`).toContain(port);
 
-  // the page: only aws_flow_logs ON → cloud scope without the source switch
+  // the page: only cloud_traffic ON → cloud scope without the source switch
   await page.goto('/flows');
   const cloud = page.getByTestId('flows-cloud');
   await expect(cloud).toBeVisible();
@@ -334,7 +334,7 @@ test('a breakdown row adds the chip `vpc = <id>` to the search bar (q in the URL
   expect((viaFilter.items as any[]).map((x) => [x.key, x.accept_bytes, x.reject_bytes])).toEqual([[VPC_B, 400, 0]]);
 });
 
-test('flows and aws_flow_logs both ON: the source switch offers Devices / AWS; AWS shows the cloud view', async ({ page }) => {
+test('flows and cloud_traffic both ON: the source switch offers Devices / AWS; AWS shows the cloud view', async ({ page }) => {
   await setFlowFeatures(admin, { flows: true });
   try {
     await loginViaApi(page, ADMIN_FL, '/flows', { prefs: { flows_cloud: { scope: 'device' } } });
@@ -378,15 +378,15 @@ test('a backend restart (restart_backend.sh) neither loses nor duplicates totals
   restartBackend();
   await pollAndWait(api, s.id);
   expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: ACCEPT_1 + 1234, reject: REJECT_1, total: ACCEPT_1 + 1234 + REJECT_1 });
-  const after = await api.get(`/api/aws/flowlogs/sources/${s.id}`);
+  const after = await api.get(`/api/cloud/traffic/sources/${s.id}`);
   expect(after.stats.counters).toMatchObject({ objects: 3, records: 5, changed_after_read: 0, failed_objects: 0 });
 });
 
-test('a volume limit hit (object over aws_flowlogs_max_object_mb) is counted and shown: degradation banner', async ({ page }) => {
+test('a volume limit hit (object over cloud_traffic_max_object_mb) is counted and shown: degradation banner', async ({ page }) => {
   test.setTimeout(180_000);
   const s = await sourceByName(api, SRC);
   const totals = await cloudTotals(api, `source_id=${s.id}`);
-  await setScalars(admin, { aws_flowlogs_max_object_mb: 1 });
+  await setScalars(admin, { cloud_traffic_max_object_mb: 1 });
   try {
     await flowMock({
       objects: [{ bucket: BUCKET, key: { prefix: PREFIX, account: ACCT, region: REGION, fl: FL_A, t: nowS() - 120 }, junk_bytes: 1_200_000 }],
@@ -397,23 +397,23 @@ test('a volume limit hit (object over aws_flowlogs_max_object_mb) is counted and
     expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual(totals);
     const st = await api.get(`/api/flows/cloud/status?${rangeQ()}`);
     expect(st.degraded).toEqual(expect.arrayContaining([
-      expect.objectContaining({ source_name: SRC, code: 'too_large', count: 1, setting: 'aws_flowlogs_max_object_mb' }),
+      expect.objectContaining({ source_name: SRC, code: 'too_large', count: 1, setting: 'cloud_traffic_max_object_mb' }),
     ]));
     await loginViaApi(page, ADMIN_FL, '/flows');
     const banner = page.getByTestId('cloud-degraded');
     await expect(banner).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('main')).toContainText(tr('awsFlow.degraded.title'));
     await expect(banner.locator('[data-code="too_large"]')).toContainText(SRC);
-    await expect(banner.locator('[data-code="too_large"]')).toContainText('aws_flowlogs_max_object_mb');
+    await expect(banner.locator('[data-code="too_large"]')).toContainText('cloud_traffic_max_object_mb');
     await shot3b(page, '100-degraded');
     // Settings › AWS: the counter on the source
-    await page.goto('/settings?tab=aws');
+    await page.goto('/settings?tab=cloud');
     await (await card(page)).locator(`tr[data-source="${SRC}"]`).getByTestId('flowlog-edit').click();
     const counters = page.getByTestId('flowlog-counters');
     await counters.locator('summary').click();
     await expect(counters.locator('[data-counter="too_large"]')).toContainText('1');
   } finally {
-    await setScalars(admin, { aws_flowlogs_max_object_mb: 256 });
+    await setScalars(admin, { cloud_traffic_max_object_mb: 256 });
   }
 });
 
@@ -423,7 +423,7 @@ test('Hebrew, RTL, 390 px: Settings › AWS card, source form, Flows (AWS scope)
   await loginViaApi(page, ADMIN_FL, '/');
   await hebrew(page, true);
   try {
-    await page.goto('/settings?tab=aws');
+    await page.goto('/settings?tab=cloud');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     const c = await card(page);
     await expect(page.getByText(tr('awsFlow.title', {}, 'he'), { exact: true })).toBeVisible();
@@ -456,12 +456,12 @@ test('Hebrew, RTL, 390 px: Settings › AWS card, source form, Flows (AWS scope)
 });
 
 // ------------------------------------------------------------------------------------------------ polish cases
-/** The JSON of the next `POST /api/aws/flowlogs/test` the page makes (the UI's own Test). */
+/** The JSON of the next `POST /api/cloud/test` the page makes (the UI's own Test). */
 const nextTestResponse = (page: Page) =>
-  page.waitForResponse((r) => r.url().includes('/api/aws/flowlogs/test') && r.request().method() === 'POST', { timeout: 60_000 });
+  page.waitForResponse((r) => r.url().includes('/api/cloud/test') && r.request().method() === 'POST', { timeout: 60_000 });
 
 async function openNewSource(page: Page, user: { username: string; password: string }, name: string) {
-  await loginViaApi(page, user, '/settings?tab=aws');
+  await loginViaApi(page, user, '/settings?tab=cloud');
   await card(page);
   await page.getByTestId('flowlog-add').click();
   const form = page.getByTestId('flowlog-source-form');
@@ -535,7 +535,7 @@ test('SSE-KMS bucket: KMS key field + hint; a refused kms:Decrypt fails at `read
   expect(s).toMatchObject({ bucket: BUCKET_KMS, kms_key_arn: KMS_KEY });
   await pollAndWait(api, s.id);
   expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 2100, reject: 0, total: 2100 });
-  const after = await api.get(`/api/aws/flowlogs/sources/${s.id}`);
+  const after = await api.get(`/api/cloud/traffic/sources/${s.id}`);
   expect(after.stats.counters).toMatchObject({ objects: 1, records: 1 });
   expect(after.stats.counters.failed_objects ?? 0).toBe(0);
   expect(after.health, JSON.stringify(after.health_reasons)).toBe('ok');
@@ -550,7 +550,7 @@ test('SSE-KMS bucket: KMS key field + hint; a refused kms:Decrypt fails at `read
   expect(w.health).toBe('warning');
   expect(w.health_reasons).toContain('failed_objects:aws_kms_denied');
   expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 2100, reject: 0, total: 2100 });
-  await page.goto('/settings?tab=aws');
+  await page.goto('/settings?tab=cloud');
   const row = (await card(page)).locator(`tr[data-source="${SRC_KMS}"]`);
   await expect(row.locator('[data-health="warning"]')).toBeVisible({ timeout: 20_000 });
   await expect(row.getByTestId('health-reasons'))
@@ -619,7 +619,7 @@ test('Hive-compatible and hourly layouts: the Test detects each (auto), polls re
     });
     expect(t.detected, l.name).toMatchObject({ layout: l.hive ? 'hive' : 'plain', hourly: l.hourly, accounts: [ACCT], regions: [REGION] });
     await pollAndWait(hopApi, s.id);
-    const src = await hopApi.get(`/api/aws/flowlogs/sources/${s.id}`);
+    const src = await hopApi.get(`/api/cloud/traffic/sources/${s.id}`);
     expect(src.detected, l.name).toMatchObject({ layout: l.hive ? 'hive' : 'plain', hourly: l.hourly });
     expect(src.stats.counters, l.name).toMatchObject({ objects: 2, records: 2 });
     expect(src.stats.counters.foreign_keys ?? 0, l.name).toBe(0);

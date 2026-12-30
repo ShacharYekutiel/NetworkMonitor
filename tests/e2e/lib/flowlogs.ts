@@ -179,9 +179,9 @@ export async function stsHopTrust(): Promise<void> {
 export async function stsRequests(since = 0): Promise<any[]> {
   return (await mockRequests(`since=${since}`)).filter((e) => String(e.op ?? '').startsWith('sts_'));
 }
-/** A flow-log source Test through the API (`POST /api/aws/flowlogs/test`, draft). */
+/** A flow-log source Test through the API (`POST /api/cloud/test`, draft). */
 export async function testSource(api: Api, source: Record<string, unknown>): Promise<any> {
-  const r = await raw(api, 'POST', '/api/aws/flowlogs/test', { source_id: null, source });
+  const r = await raw(api, 'POST', '/api/cloud/test', { target: 'traffic_source',  source_id: null, source });
   expect(r.status, r.text).toBe(200);
   return r.body;
 }
@@ -189,7 +189,7 @@ export async function testSource(api: Api, source: Record<string, unknown>): Pro
 export async function createTestedSource(api: Api, source: Record<string, unknown>): Promise<{ test: any; source: any }> {
   const t = await testSource(api, source);
   expect(t.ok, JSON.stringify(t.steps)).toBe(true);
-  const r = await raw(api, 'POST', '/api/aws/flowlogs/sources', { ...source, enabled: true, test_id: t.test_id });
+  const r = await raw(api, 'POST', '/api/cloud/traffic/sources', { ...source, enabled: true, test_id: t.test_id });
   expect(r.status, r.text).toBe(201);
   return { test: t, source: r.body };
 }
@@ -238,14 +238,14 @@ export function flowOverrides(): Record<string, string>[] {
 }
 /** The access-key connection of the flow-log specs (created once; its overrides refreshed). */
 export async function ensureFlowConnection(api: Api): Promise<any> {
-  const list: any[] = await api.get('/api/aws/connections');
+  const list: any[] = await api.get('/api/cloud/connections');
   const cur = list.find((c) => c.name === CONN_NAME);
   const fields = {
     auth_mode: 'access_key', region: 'us-east-1', proxy_mode: 'direct', endpoint_overrides: flowOverrides(),
     access_key_id: AK, secret_access_key: SK,
   };
   if (!cur) {
-    const r = await raw(api, 'POST', '/api/aws/connections', { name: CONN_NAME, ...fields });
+    const r = await raw(api, 'POST', '/api/cloud/connections', { name: CONN_NAME, ...fields });
     expect(r.status, `create the flow-log connection: ${r.text}`).toBe(201);
     return r.body;
   }
@@ -253,17 +253,17 @@ export async function ensureFlowConnection(api: Api): Promise<any> {
 }
 
 export async function sources(api: Api): Promise<any[]> {
-  return (await api.get('/api/aws/flowlogs/sources')).items;
+  return (await api.get('/api/cloud/traffic/sources')).items;
 }
 export async function sourceByName(api: Api, name: string): Promise<any | undefined> {
   return (await sources(api)).find((s) => s.name === name);
 }
 /** Deletes the named sources (disabled first) — a rerun starts clean. */
 export async function deleteSources(api: Api, names: string[]): Promise<void> {
-  const r = await raw(api, 'GET', '/api/aws/flowlogs/sources');
+  const r = await raw(api, 'GET', '/api/cloud/traffic/sources');
   if (r.status !== 200) return; // feature OFF: nothing to delete through the API
   for (const s of r.body.items as any[])
-    if (names.includes(s.name)) await raw(api, 'DELETE', `/api/aws/flowlogs/sources/${s.id}`);
+    if (names.includes(s.name)) await raw(api, 'DELETE', `/api/cloud/traffic/sources/${s.id}`);
 }
 
 /**
@@ -284,7 +284,7 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
   let queued = false;
   let queuedAt = 0;
   while (!queued && Date.now() < end) {
-    before = (await api.get(`/api/aws/flowlogs/sources/${id}`)).stats?.last_poll?.at ?? null;
+    before = (await api.get(`/api/cloud/traffic/sources/${id}`)).stats?.last_poll?.at ?? null;
     const nextSecond = before ? Date.parse(before) + 1000 : 0;
     if (Date.now() < nextSecond) {
       // wait, then read `before` again: a poll may finish meanwhile
@@ -292,7 +292,7 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
       continue;
     }
     queuedAt = Date.now();
-    const r = await raw(api, 'POST', `/api/aws/flowlogs/sources/${id}/poll`);
+    const r = await raw(api, 'POST', `/api/cloud/traffic/sources/${id}/poll`);
     expect(r.status, r.text).toBe(202);
     queued = !!r.body.queued;
     if (!queued) {
@@ -305,7 +305,7 @@ export async function pollAndWait(api: Api, id: number, timeout = 90_000): Promi
   let src: any = null;
   await expect
     .poll(async () => {
-      src = await api.get(`/api/aws/flowlogs/sources/${id}`);
+      src = await api.get(`/api/cloud/traffic/sources/${id}`);
       const lp = src.stats?.last_poll;
       if (!lp?.at || lp.at === before) return false;
       return Date.parse(lp.at) >= queuedAt - 1000;
@@ -327,12 +327,12 @@ export async function cloudTotals(api: Api, extra = ''): Promise<{ accept: numbe
   return { accept, reject, total: b.total_bytes };
 }
 
-/** The `feature_aws_flow_logs_enabled` / `feature_flows_enabled` pair (restored by the specs' afterAll). */
-export async function flowFeatures(api: Api): Promise<{ flows: boolean; aws_flow_logs: boolean }> {
+/** The `feature_cloud_traffic_enabled` / `feature_flows_enabled` pair (restored by the specs' afterAll). */
+export async function flowFeatures(api: Api): Promise<{ flows: boolean; cloud_traffic: boolean }> {
   const f = (await api.get('/api/settings/public')).features;
-  return { flows: !!f.flows, aws_flow_logs: !!f.aws_flow_logs };
+  return { flows: !!f.flows, cloud_traffic: !!f.cloud_traffic };
 }
-export async function setFlowFeatures(api: Api, map: Partial<{ flows: boolean; aws_flow_logs: boolean }>): Promise<void> {
+export async function setFlowFeatures(api: Api, map: Partial<{ flows: boolean; cloud_traffic: boolean }>): Promise<void> {
   await setFeatures(api, map as Record<string, boolean>);
 }
 
@@ -346,12 +346,12 @@ export function restartBackend(): void {
 
 // ------------------------------------------------------------------------------------------------ [1.10.0 search]
 // docs/architecture.md § 15.2.21–15.2.33, api.md "[1.10.0 search]". Milestone A (record store) is testable on its
-// own; the search bar of the Flows page (milestone B) calls GET /api/flows/cloud/filter before it renders the page
+// own; the search bar of the Flows page (milestone B) calls GET /api/flows/search/filter?source=cloud before it renders the page
 // under any `q`, and sends `filter=` to the summaries.
 
-/** `GET /api/flows/cloud/records/status` (FlowRecordsStatus). */
+/** `GET /api/flows/search/records/status?source=cloud` (FlowRecordsStatus). */
 export async function recordsStatus(api: Api): Promise<any> {
-  const r = await raw(api, 'GET', '/api/flows/cloud/records/status');
+  const r = await raw(api, 'GET', '/api/flows/search/records/status?source=cloud');
   expect(r.status, r.text).toBe(200);
   return r.body;
 }
@@ -359,7 +359,7 @@ export async function recordsStatus(api: Api): Promise<any> {
 export async function recordsUsage(api: Api, sourceId: number): Promise<any> {
   const st = await recordsStatus(api);
   const s = (st.sources as any[]).find((x) => x.id === sourceId);
-  expect(s, `source ${sourceId} in /api/flows/cloud/records/status`).toBeTruthy();
+  expect(s, `source ${sourceId} in /api/flows/search/records/status?source=cloud`).toBeTruthy();
   return s.usage;
 }
 

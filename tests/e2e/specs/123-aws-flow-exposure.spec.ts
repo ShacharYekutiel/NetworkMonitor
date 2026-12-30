@@ -3,7 +3,7 @@
 // scenario `public_inbound` (tests/sim/aws/flowlogs/build.py; ending now): TCP 3389 from 3 public sources (one
 // accepted, one rejected, one alternating), from a private (10.20.0.9) and a CGNAT (100.64.1.5) source; TCP 443
 // from 4 public sources. The mock's `expect` gives the two rows:
-//   OFF (flows_exposure_enabled default, aws_flow_logs ON): no tab, no /exposure request, 409 with the setting,
+//   OFF (flows_exposure_enabled default, cloud_traffic ON): no tab, no /exposure request, 409 with the setting,
 //   public settings without flows_exposure; ON: the empty states (no records stored / nothing public); the 3389 row
 //   first and marked sensitive (glyph + word) with 3 public sources and the ACCEPT / REJECT split, the 443 row second
 //   with 4; the private / CGNAT sources nowhere; top sources and "and 1 more" with top_sources = 2; "Open in search"
@@ -32,7 +32,7 @@ const VPC_X = 'vpc-0c1d2e3f4a5b60123';
 const SUBNET_X = 'subnet-0c1d2e3f4a5b60123';
 const ENI_X = 'eni-0c1d2e3f4a5b60123';
 const PREFS = { flows_cloud: { scope: 'cloud', action: 'all' } };
-const SETTING_DETAILS = [{ feature: 'aws_flow_logs', setting: 'flows_exposure_enabled' }];
+const SETTING_DETAILS = [{ feature: 'cloud_traffic', setting: 'flows_exposure_enabled' }];
 const SENSITIVE_PUBLIC = ['192.0.2.30', '198.51.100.20', '203.0.113.10']; // ordered by address (equal packets / bytes)
 const MIX: Record<string, string> = { '203.0.113.10': 'accept', '198.51.100.20': 'reject', '192.0.2.30': 'mixed' };
 const OTHER_PUBLIC = ['203.0.113.40', '203.0.113.41', '203.0.113.42', '203.0.113.43'];
@@ -43,7 +43,7 @@ const LATE_HE = 'גם רשומות ש-AWS מסר באיחור נספרות: אל
 
 let admin: Api;
 let api: Api;
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let prev: Record<string, unknown> = {};
 let ex: { t0: number; end: number; rows: any[] };
 let since = '';
@@ -77,20 +77,20 @@ test.beforeAll(async () => {
   const s = await admin.get('/api/settings');
   prev = {
     flows_exposure_enabled: s.flows_exposure_enabled ?? false,
-    aws_flowlogs_exposure_top_sources: s.aws_flowlogs_exposure_top_sources ?? 5,
+    cloud_traffic_exposure_top_sources: s.cloud_traffic_exposure_top_sources ?? 5,
   };
-  await setFlowFeatures(admin, { aws_flow_logs: true });
+  await setFlowFeatures(admin, { cloud_traffic: true });
   await deleteSources(admin, [SRC]);
-  await setScalars(admin, { flows_exposure_enabled: false, aws_flowlogs_exposure_top_sources: 5, aws_flowlogs_raw_retention_hours: 72 });
+  await setScalars(admin, { flows_exposure_enabled: false, cloud_traffic_exposure_top_sources: 5, cloud_traffic_raw_retention_hours: 72 });
 });
 
 test.afterAll(async () => {
   if (!admin) return;
-  await raw(admin, 'PUT', '/api/settings', { flows_exposure_enabled: false, aws_flowlogs_exposure_top_sources: prev.aws_flowlogs_exposure_top_sources ?? 5 }).catch(() => undefined);
-  const s = (await admin.get('/api/aws/flowlogs/sources').catch(() => ({ items: [] }))).items.find((x: any) => x.name === SRC);
-  if (s) await raw(admin, 'PATCH', `/api/aws/flowlogs/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
+  await raw(admin, 'PUT', '/api/settings', { flows_exposure_enabled: false, cloud_traffic_exposure_top_sources: prev.cloud_traffic_exposure_top_sources ?? 5 }).catch(() => undefined);
+  const s = (await admin.get('/api/cloud/traffic/sources').catch(() => ({ items: [] }))).items.find((x: any) => x.name === SRC);
+  if (s) await raw(admin, 'PATCH', `/api/cloud/traffic/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
   await deleteSources(admin, [SRC]).catch(() => undefined);
-  await setFlowFeatures(admin, { aws_flow_logs: was.aws_flow_logs, flows: was.flows }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: was.cloud_traffic, flows: was.flows }).catch(() => undefined);
   await api?.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
 });
 
@@ -117,19 +117,19 @@ test('OFF (default): no tab, no /exposure request, 409 with the setting, public 
   await page.waitForLoadState('networkidle');
   expect(seen, 'exposure requests while OFF').toEqual([]);
   // Settings › AWS › VPC Flow Logs › Limits: the group "Internet exposure", the toggle OFF
-  await page.goto('/settings?tab=aws');
+  await page.goto('/settings?tab=cloud');
   await page.getByTestId('flowlog-limits-toggle').click();
   const grp = page.getByTestId('exposure-settings');
   await expect(grp).toBeVisible();
   await expect(grp.getByTestId('exposure-enabled').getByRole('checkbox')).not.toBeChecked();
   await expect(grp.getByTestId('exposure-ports')).toBeVisible();
-  await expect(page.getByTestId('limit-aws_flowlogs_exposure_top_sources')).toBeVisible();
+  await expect(page.getByTestId('limit-cloud_traffic_exposure_top_sources')).toBeVisible();
 });
 
 test('ON: the tab; with no stored records the empty state says so, else a window without public records says so', async ({ page }) => {
   await setToggle(true);
   expect((await api.get('/api/settings/public')).flows_exposure).toBe(true);
-  const st = await api.get('/api/flows/cloud/records/status');
+  const st = await api.get('/api/flows/search/records/status?source=cloud');
   const stored = (st.sources as any[]).some((x) => x.raw_store || x.usage.stored_total > 0);
   // a window inside the retention where nothing was stored by any spec
   const s0 = iso(Math.floor(Date.now() / 1000) - 71 * 3600);
@@ -161,7 +161,7 @@ test('setup: a source storing records + the public_inbound scenario (ending now)
   until = iso(ex.end);
   // 10 minutes × (5 sources to 3389 + the SYN-ACKs to 2 accepted public sources and the 2 private ones, about half
   // of the alternating one's) + 40 to 443: wait until the poll stored them all, then the answer is stable
-  await expect.poll(async () => (await api.get(`/api/aws/flowlogs/sources/${source.id}`)).raw?.stored_total ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
+  await expect.poll(async () => (await api.get(`/api/cloud/traffic/sources/${source.id}`)).raw?.stored_total ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
   await expect.poll(async () => (await exposure()).items.length, { timeout: 60_000 }).toBe(2);
 });
 
@@ -220,7 +220,7 @@ test('the tab: rows, the sensitive mark (glyph + word), sources, split, bytes; e
   await expect(r1.getByTestId('exposure-more')).toHaveCount(0);
   await shot3b(page, '123-exposure-expanded');
   // top sources = 2: the third is "and 1 more", never cut silently
-  await setScalars(admin, { aws_flowlogs_exposure_top_sources: 2 });
+  await setScalars(admin, { cloud_traffic_exposure_top_sources: 2 });
   try {
     const a2 = await exposure();
     expect(a2.items[0]).toMatchObject({ more_sources: 1 });
@@ -232,7 +232,7 @@ test('the tab: rows, the sensitive mark (glyph + word), sources, split, bytes; e
     await rowOf(page, 443).getByTestId('exposure-expand').click();
     await expect(rowOf(page, 443).getByTestId('exposure-more')).toHaveText(tr('awsFlow.exposure.more', { n: '2' }));
   } finally {
-    await setScalars(admin, { aws_flowlogs_exposure_top_sources: 5 });
+    await setScalars(admin, { cloud_traffic_exposure_top_sources: 5 });
   }
 });
 
@@ -241,7 +241,7 @@ test('"Open in search": q = search_q, action all, the same custom range, Top tab
   for (const it of a.items) {
     expect(it.search_q, `${it.port}: ${it.search_q_reason}`).toBeTruthy();
     // the records API with the row's filter and window: exactly the row (count, packets, bytes, per action)
-    const r = await api.get(`/api/flows/cloud/records?${qs({ filter: it.search_q, since: a.since, until: a.until, action: 'all', limit: '1000' })}`);
+    const r = await api.get(`/api/flows/search/records?source=cloud&${qs({ filter: it.search_q, since: a.since, until: a.until, action: 'all', limit: '1000' })}`);
     expect(r.has_more).toBe(false);
     const items = r.items as any[];
     const sum = (xs: any[], k: string) => xs.reduce((n, x) => n + x[k], 0);
