@@ -280,3 +280,18 @@ The count of §7 row D / H13 (11 with H6) cannot take four more top-level toggle
 ### 13.6 Tests
 
 Simulators: WinRM — the WS-Man simulator with a Hyper-V capture (namespace `root/virtualization/v2`, synthetic); SSH — a local OpenSSH `sshd` (key and password, host-key pin and change) plus an asyncssh test server; Redfish — an HTTP mock of the DMTF mockup shape (both Thermal/Power and the newer subsystems); IPMI — OpenIPMI's `ipmi_sim` (lanplus) with `ipmitool`. Backend both DB modes: kinds, catalogs and allow-lists (writes refused), templates load, link + collect per collector, toggle gate (list, link, collection), credential kind `ipmi` (sealed, never returned, audit masked), connection health rows; full backend on ts. Frontend vitest: toggles nested, form by kind (hypervisor + WinRM, bmc + IPMI), IPMI fields with HelpTips (he / en). E2E: i01 unchanged (the new switches are in the Infrastructure card, OFF), form by kind, IPMI profile. Screenshots before (c8bc7a6d) and after.
+
+### 13.7 As built (differences from the plan above)
+
+- **Templates**: `redfish_bmc` reads the BMC (Managers) as a discovery rule `managers` (health; firmware, model as
+  attributes) instead of one scalar sensor; its power sensor adds a non-rollup channel so a BMC without
+  PowerControl reads "no data", not 0 W. `ipmi_bmc` adds the FRU read (`fru print 0`) and the BMC (`mc info`) as
+  one-row discovery rules whose attributes are the identity (product, serial, part; firmware, IPMI version), and a
+  chassis-intrusion channel.
+- **Linux host key**: the pin is the config backup's `ssh_host_keys` row; its read / accept / reset endpoints work
+  while config backup **or** the Linux collector is ON, plus `GET /api/devices/{id}/ssh-host-key`; the device page
+  shows the card while Linux is ON and config backup is OFF. `systemctl` on a host without systemd reads
+  `not_present` (found against a real sshd in a container).
+- **Form by kind**: a hypervisor offers WinRM only while Hyper-V is ON (OFF: the stage G form unchanged); a BMC
+  lists IPMI, whose section exists only while the IPMI collector is ON.
+- **Packaging**: `ipmitool` in the image and in `deploy/linux/install.sh` (best effort).
