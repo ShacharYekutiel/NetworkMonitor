@@ -2130,10 +2130,47 @@ cycle move once each. Re-pointed in that transaction:
 the apply's own walk), so they are right before the sensor's next poll re-points `config.if_index`.
 
 The run logs one INFO line per device with the moved ports. Running again with the same answer moves nothing.
-No schema change: the name comes from the previous snapshot. Limits: a port missing from a snapshot (its
-`switch_ports` row deleted, e.g. a stack member down for a run) and back under a new ifIndex has no previous
-name, so what is stored on it stays at its old ifIndex (today's behaviour); a device without a port inventory
-run re-points nothing (its manual topology links keep their ifIndex).
+No schema change in 1.10: the name comes from the previous snapshot. Limits of 1.10 (the first is lifted in
+1.11, below): a port missing from a snapshot (its `switch_ports` row deleted, e.g. a stack member down for a
+run) and back under a new ifIndex has no previous name, so what is stored on it stays at its old ifIndex; a
+device without a port inventory run re-points nothing (its manual topology links keep their ifIndex).
+
+### [1.11] Port settings remembered by name (migration 0054)
+
+What is stored on a port now carries the port's name beside its ifIndex (`if_name`, ifName else ifDescr, as
+`switch_ports.name` and `services.if_identity` use it) and, while the port is absent, when it was last seen
+(`if_last_seen`): `port_kind_overrides`, `port_importance_overrides`, both ends of `topology_links`
+(`a_if_name`, `a_if_last_seen`, `b_…`) and the ifIndex-keyed `event_conditions` (flap, Link-down). The flap
+history (`port_flap_episodes.port_name`) already had it. So a port **absent for one or more runs and back
+under another ifIndex** gets its settings back, in the run's one transaction, after the 1.10 moves of that run
+(`renumber.remembered_moves`, `apply_moves(…, mem)`):
+
+- only a name **no port of the previous snapshot had** (a port seen last run follows the 1.10 rule), that no
+  interface answers at the row's own ifIndex now, and that **exactly one** interface answers now (ifName first,
+  then ifDescr); the target is no 1.10 move's target, no previous port stays there by name, and no other
+  remembered name resolves to it. A missing or non-unique name: today's behaviour (the rows keep their ifIndex
+  and stay remembered).
+- one row per (device, ifIndex) in the override tables: a row arriving where a row of **another named port**
+  stays parks that row (`if_index` negative, `if_last_seen` set: kept, applied to no port, never deleted)
+  until its own port is back; a remembered row never replaces an unnamed row (the arrival is refused, it stays).
+  A 1.10 move still replaces an unnamed row, as in 1.10. Conditions (a live state, not a setting) are never
+  parked: a remembered condition that would displace another stays where it is.
+- after the moves (`renumber.refresh_names`, only when the ifXTable read did not fail): an unnamed row at a
+  port gets the port's name; a named row whose port answers at its ifIndex has `if_last_seen = NULL`; a named
+  row whose port is absent keeps (or gets) `if_last_seen` = the `collected_at` of the last snapshot that had
+  it (the run's time when not known). Writes from the UI (`PUT …/ports/{if_index}/kind|importance`) store the
+  port's current name; a condition written by the ingest gets `if_name = NULL` and is named by the next run.
+- **Nothing stops or starts silently:** a port that is still absent keeps its settings (nothing is deleted);
+  `GET /api/devices/{id}/ports` lists them in `remembered` (api.md `RememberedPort`) and the Ports tab says
+  "Remembered for ports not seen since an earlier inventory run" with, per port, "not seen since …", what is
+  kept and where (an ifIndex another port has now: "it applies there until … is back"; parked: "applied to no
+  port until it is back"). The run logs one INFO line per device with the ports re-attached.
+- The race is unchanged: the run holds the device row `FOR UPDATE`, the per-port writes `FOR KEY SHARE`; the
+  in-memory flapping tracker is re-keyed only for the 1.10 moves (an absent port had no live state).
+
+Limits (kept, by design): a device without a port inventory run re-points nothing (a manual topology link end
+on such a device has no name); a port renamed in place (same ifIndex, new name) is shown as remembered under
+its old name, and its rows stay at that ifIndex, applying to the renamed port as before.
 
 ## [2b-2] New sensor type `snmp_walk_count`
 Counts the rows of one table column, and the rows whose integer value is in a set (e.g. "APs up", "VPN tunnels
@@ -10752,3 +10789,76 @@ Code: `netmon.services.features` (`RETIRED_FEATURES`), `netmon.services.settings
 ### Supersedes
 
 The "OFF is today" rules of [infra-F0]…[infra-S7] for the area toggles (409 `feature_disabled` while an area is OFF, hidden templates, refused credential kinds) and stage C's "instance-set rules follow the area toggles" no longer apply: there is no area toggle. `dashboards`, `user_teams`, `aws_inventory`, `aws_flow_logs` keep their OFF-is-today rules.
+
+## [1.11] Port names beside the port settings (migration 0054, PLACEHOLDER `PORT-NAMES`)
+
+Code: `netmon.ports.renumber` (`remembered_moves`, `_plan_slots`, `refresh_names`, `remembered`),
+`netmon.ports.runner`, `netmon.api.ports`. Rule: § "[1.11] Port settings remembered by name".
+
+### New columns (all NULL-able, no default)
+
+| Table | Columns |
+|---|---|
+| `port_kind_overrides`, `port_importance_overrides` | `if_name varchar(255)`, `if_last_seen timestamptz` (a parked row: `if_index < 0`, `if_last_seen` set) |
+| `topology_links` | `a_if_name`, `a_if_last_seen`, `b_if_name`, `b_if_last_seen` (same types); reset when a topology refresh moves the end to another ifIndex |
+| `event_conditions` | `if_name`, `if_last_seen`: set only on the ifIndex-keyed conditions of a device's `port_flap` / `trap` sensor (`source = 'flap'`, or a rule with `key_varbind_oid` = ifIndex), NULL elsewhere |
+
+### Migration 0054 (nothing starts or stops)
+
+Adds the columns, then backfills `if_name` from the current inventory (`switch_ports.name` at the row's
+ifIndex), devices in batches of `batch_size` (Alembic config attribute, else `NETMON_MIGRATION_BATCH_SIZE`,
+default 1000: bounded memory and statement size on a large install). `if_last_seen` stays NULL; nothing is
+moved, paused, enabled or deleted, and no event is written. A row whose ifIndex has no inventory row stays
+unnamed (today's behaviour until the next run names it, if its port is there).
+
+**Downgrade** of 0054: refused (`RuntimeError`, "0054 downgrade refused: N port settings …") unless
+`NETMON_FORCE_DOWNGRADE=1` while a row is remembered (`if_last_seen` set) or parked (`if_index < 0`): 1.10
+cannot read those and would apply a parked or remembered row to whatever port has that ifIndex. Forced: the
+parked rows are deleted (they apply to no port), then the columns are dropped. Without such rows every 1.10
+table comes back exactly (tested byte for byte, up / down / up, on TimescaleDB and plain PostgreSQL).
+
+### Upgrade note
+
+- After the upgrade, the first port inventory run of each device names the rows the backfill could not (and
+  the rows of ports that were absent at upgrade time stay unnamed: those keep the 1.10 behaviour).
+- A port that is absent now keeps what was set on it; the Ports tab lists it. Nothing to do to keep it. To
+  drop a remembered setting, clear it on the port when it is back (or on the port that has that ifIndex).
+
+## [1.11 NET-259] A table sensor finds its row by name when polled (no migration)
+
+Code: `netmon.services.row_follow` (`guard_for`, `drifted`, `RowFollower`, `follow`), `netmon.poller.checks.snmp_custom`,
+`netmon.poller.processor`, `netmon.services.sensors.build_context`. 1.10 followed table rows by label on an
+apply and in the keep-in-sync (§ "[1.10 fix] Table rows on a re-apply are matched by label"); with the sync
+OFF and no apply the poller kept reading the stored index, so after a row was inserted or deleted on the
+device a sensor showed another row's numbers.
+
+- **Per poll, no extra round trip:** an `snmp_custom` sensor of a device template (`origin = template:<id>`)
+  whose `config.oid` is a row of one of the template's `snmp_table` entries with a `label_oid` (no
+  `rename_from`; the same percent column), and whose `config.label` is a real label (not empty, not the
+  index), adds the label column(s) at its index to the same GET (not on SNMPv1, where one missing varbind
+  fails the request: v1 keeps the 1.10 behaviour).
+- **Another row's label at the index:** that poll stores no number: status `unknown`, message "<label>: the
+  device has another row at index … now; no value is shown until the row is found by its name (its table is
+  read again at most every … s)" (no value, no counter baseline). **Value and
+  label not answered:** today's result ("OID not found") and the table is looked at too. **No label at the
+  index:** today's behaviour.
+- **Re-walk:** one read-only walk of that column (`templates.apply.plan_table_rows`), at most once per
+  `template_row_follow_s` per (device, template, column), at most `template_row_follow_concurrency` at once.
+  The one rule `template_sync.follow_rows` decides; the apply's write path (`templates.apply._write_rows`)
+  writes in one transaction: re-pointed (`template_sync.repoint`: same id, history and channels; the template
+  link's item keys follow), gone → paused as the sync pauses (`pause_gone`, "No longer present on the
+  device"; never deleted), back → resumed. One `infra_sync` event ("Template … on …, found by name when
+  polled: …") and one audit entry `device.template_sync` (`found_when_polled`) per walk that changed
+  something. No new sensor is created (that stays the sync's or the apply's).
+- **Changes nothing:** a walk that fails, times out, is cut at `snmp_template_table_max_rows` or is partial;
+  a missing or shared label (`follow_rows` keeps the index); a sensor changed meanwhile.
+- **The race:** a poll that read the old index and finishes after the re-point is discarded by the
+  processor (`polled_oid` differs from the sensor's `config.oid`): no value of another row is stored.
+
+### Settings keys (no row until an admin writes one)
+
+| Key | Default | Range | Reason |
+|---|---|---|---|
+| `template_row_follow_s` | 120 | 0 – 86400 | a protection of correct numbers (ON); bounds the SNMP walks a renumbering device can cause; 0 = off (1.10 behaviour) |
+| `template_row_follow_concurrency` | 2 | 1 – 64 | walks of this kind at once, so many devices renumbering together do not crowd the poller's SNMP |
+

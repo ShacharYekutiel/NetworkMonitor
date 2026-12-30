@@ -438,6 +438,8 @@ class EventSensors:
         last_ref_id: int | None = None,
         count: int | None = None,
     ) -> None:
+        # [1.11] a condition written now is the port's at that ifIndex now: its name is set by
+        # the next port inventory run (netmon.ports.renumber.refresh_names)
         await session.execute(
             text(
                 """
@@ -449,7 +451,8 @@ class EventSensors:
                     status = EXCLUDED.status, last_at = EXCLUDED.last_at,
                     count = COALESCE(:cnt, event_conditions.count + 1),
                     message = EXCLUDED.message, last_kind = EXCLUDED.last_kind,
-                    last_ref_id = EXCLUDED.last_ref_id, expires_at = EXCLUDED.expires_at
+                    last_ref_id = EXCLUDED.last_ref_id, expires_at = EXCLUDED.expires_at,
+                    if_name = NULL, if_last_seen = NULL
                 """
             ),
             {

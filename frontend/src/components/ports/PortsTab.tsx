@@ -7,10 +7,10 @@ import { endpoints, qk } from '../../api/endpoints';
 import type { Device, DeviceClass, DevicePorts, Port } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
 import { errorMessage } from '../../lib/errors';
-import { formatRelative } from '../../lib/format';
+import { formatDateTime, formatRelative } from '../../lib/format';
 import { onPortsUpdated, refetchIfInvalidated } from '../../lib/liveCache';
 import { portDeviceKind } from '../../lib/ports';
-import { AlertIcon, ListIcon, PanelIcon, QuestionIcon, RefreshIcon } from '../icons';
+import { AlertIcon, InfoIcon, ListIcon, PanelIcon, QuestionIcon, RefreshIcon } from '../icons';
 import { useToast } from '../toast';
 import { Button, cx, ErrorBox, Loading, Notice } from '../ui';
 import { Faceplate, FaceplateLegend } from './Faceplate';
@@ -84,6 +84,72 @@ export function Hints({ data, deviceClass }: { data: DevicePorts; deviceClass: D
         </li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * [1.11] What is kept for ports absent from the latest inventory run ("remembered for a port not
+ * seen since …"): their settings are not deleted and follow the port by name when it is back.
+ */
+export function Remembered({ data }: { data: DevicePorts }) {
+  const { t } = useTranslation();
+  const items = data.remembered ?? [];
+  if (!items.length) return null;
+  const byIndex = new Map(data.ports.map((p) => [p.if_index, p.name]));
+  return (
+    <section
+      className="flex gap-2.5 rounded-lg bg-surface-sunken px-4 py-2.5 text-[13.5px] text-ink"
+      data-testid="ports-remembered"
+    >
+      <InfoIcon size={16} className="mt-0.5 shrink-0 text-ink-muted" />
+      <div className="min-w-0 space-y-1">
+        <p className="m-0 font-medium">{t('ports.remembered.title')}</p>
+        <p className="m-0 text-ink-muted">{t('ports.remembered.intro')}</p>
+        <ul className="m-0 list-disc space-y-0.5 ps-5">
+          {items.map((r) => {
+            const what: string[] = [];
+            if (r.connected_kind)
+              what.push(
+                t('ports.remembered.kind', {
+                  kind: t(`ports.connectedKind.${r.connected_kind}`, {
+                    defaultValue: r.connected_kind,
+                  }),
+                }),
+              );
+            if (r.important !== null)
+              what.push(
+                t(r.important ? 'ports.remembered.important' : 'ports.remembered.notImportant'),
+              );
+            if (r.links) what.push(t('ports.remembered.links', { count: r.links }));
+            if (r.conditions) what.push(t('ports.remembered.conditions', { count: r.conditions }));
+            const otherName = r.if_index !== null ? byIndex.get(r.if_index) : undefined;
+            // port names are isolated (FSI … PDI) so "1/0/1" reads right in an RTL sentence
+            const other = otherName ? `\u2068${otherName}\u2069` : undefined;
+            what.push(
+              r.if_index === null
+                ? t('ports.remembered.parked')
+                : other && otherName !== r.name
+                  ? t('ports.remembered.keptAtOther', {
+                      index: r.if_index,
+                      other,
+                      name: `\u2068${r.name}\u2069`,
+                    })
+                  : t('ports.remembered.keptAt', { index: r.if_index }),
+            );
+            const name = `\u2068${r.name}\u2069`;
+            return (
+              <li key={r.name} data-testid="ports-remembered-item">
+                {r.last_seen
+                  ? t('ports.remembered.since', { name, when: formatDateTime(r.last_seen) })
+                  : t('ports.remembered.sinceUnknown', { name })}
+                {' · '}
+                {what.join(' · ')}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
   );
 }
 
@@ -245,6 +311,7 @@ export function PortsTab({ device }: { device: Device }) {
             </div>
           </div>
           <Hints data={data} deviceClass={device.effective_class} />
+          <Remembered data={data} />
           {data.ports.length === 0 ? (
             <p className="py-6 text-center text-sm text-ink-muted">
               {data.status.last_run_at ? t('ports.noPorts') : t('ports.noSnapshot')}

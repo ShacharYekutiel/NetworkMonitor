@@ -124,7 +124,24 @@ async def build_context(session: AsyncSession, sensor: Sensor, device: Device) -
         state=dict(sensor.state or {}),
         timeout_s=timeout,
         lang=lang,
+        row_guard=await _row_guard(session, sensor),
     )
+
+
+async def _row_guard(session: AsyncSession, sensor: Sensor) -> Any:
+    """[1.11 NET-259] The drift check of a template table sensor (services.row_follow), None
+    for any other sensor and while `template_row_follow_s` is 0."""
+    from netmon.services import row_follow
+
+    guard = row_follow.guard_for(sensor)
+    if guard is None:
+        return None
+    every = await row_follow.interval(session)
+    if every <= 0:
+        return None
+    import dataclasses
+
+    return dataclasses.replace(guard, every=every)
 
 
 async def check_language(session: AsyncSession, config: dict[str, Any] | None) -> str:

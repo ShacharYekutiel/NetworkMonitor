@@ -316,6 +316,7 @@ async def _store(
 ) -> list[Any]:
     port_events: list[Any] = []
     moves: dict[int, int] = {}
+    reattached = False
     async with rt.sessionmaker() as session:
         exists = (
             await session.execute(
@@ -338,6 +339,7 @@ async def _store(
             if flags.ports:
                 snap, port_events = await _store_ports(rt, session, device_id, walks, now)
                 moves = snap.moves
+                reattached = getattr(snap, "reattached", False)
                 sources.update({k: snap.sources.get(k) for k in PORT_SOURCES})
                 sources["fdb_mib"] = snap.sources.get("fdb_mib")
                 sources["vlan_mib"] = snap.sources.get("vlan_mib")
@@ -394,8 +396,9 @@ async def _store(
             },
         )
         await session.commit()
-    if moves:
-        renumber.after_commit(rt, device_id, moves)  # [1.10 fix] in-memory flap state
+    if moves or reattached:
+        # [1.10 fix] in-memory flap state; [1.11] a remembered port's settings re-attached
+        renumber.after_commit(rt, device_id, moves)
     return port_events
 
 
@@ -413,8 +416,18 @@ async def _store_ports(
     # [1.10 fix] the device renumbered its interfaces: what is stored on a port follows it by
     # name (netmon.ports.renumber), and the previous rows are compared port by port
     moves = _moves(prev, walks)
-    await renumber.apply_moves(session, device_id, moves, {i: r["name"] for i, r in prev.items()})
+    prev_names = {i: r["name"] for i, r in prev.items()}
+    prev_at = {i: r.get("collected_at") for i, r in prev.items()}
     names = _walk_names(walks)
+    # [1.11] a port absent from the previous run and back under another ifIndex: what is
+    # remembered for it (its name stored beside its settings, migration 0054) follows it
+    mem: dict[tuple[int, str], int] = {}
+    if names:
+        stored = await renumber.stored_names(session, device_id)
+        mem = renumber.remembered_moves(prev_names, stored, names, moves)
+    await renumber.apply_moves(session, device_id, moves, prev_names, mem, prev_at, now)
+    if names:
+        await renumber.refresh_names(session, device_id, names, prev_names, prev_at, now)
     if names:
         # [1.11] the interface sensors follow their ports by name too, all at once (a swap or a
         # cycle of two linked sensors included: services.if_repoint)
@@ -424,6 +437,7 @@ async def _store_ports(
     prev = renumber.rekey_prev(prev, moves)
     snap = build_snapshot(prev, walks, now)
     snap.moves = moves
+    snap.reattached = bool(mem)
     port_events = await _port_changes(rt, session, device_id, prev, snap.rows, now)
     indexes = [r["if_index"] for r in snap.rows]
     await session.execute(

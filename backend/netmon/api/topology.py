@@ -396,7 +396,27 @@ async def _link_fields(session: DB, data: dict[str, Any]) -> dict[str, Any]:
             b_if_index=out["a_if_index"],
             b_port=out["a_port"],
         )
+    # [1.11] each end's port name from the port inventory (NULL: not known; the next inventory
+    # run names it): the end follows its port when it is back under another ifIndex after an
+    # inventory run without it (netmon.ports.renumber)
+    for side in ("a", "b"):
+        out[f"{side}_if_name"] = await _inventory_name(
+            session, out[f"{side}_device_id"], out[f"{side}_if_index"]
+        )
+        out[f"{side}_if_last_seen"] = None
     return out
+
+
+async def _inventory_name(session: DB, device_id: int | None, if_index: int | None) -> str | None:
+    if device_id is None or if_index is None:
+        return None
+    name = (
+        await session.execute(
+            text("SELECT name FROM switch_ports WHERE device_id = :d AND if_index = :i"),
+            {"d": device_id, "i": if_index},
+        )
+    ).scalar()
+    return str(name) if name else None
 
 
 async def _link_json(session: DB, link_id: int) -> dict:

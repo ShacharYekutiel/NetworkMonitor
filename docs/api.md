@@ -1482,7 +1482,19 @@ type DevicePorts = { device_id: number; ports_effective: boolean; arp_effective:
   status: PortInventoryStatus;         // never-run devices: nulls, zeros, sources all "skipped"
   settings: { interval_min: number; uplink_mac_threshold: number };
   health: HealthItem[];
-  ports: Port[] };                     // all kinds, sorted by if_index; the last snapshot even when no longer effective
+  ports: Port[];                       // all kinds, sorted by if_index; the last snapshot even when no longer effective
+  remembered: RememberedPort[] };      // [1.11] always present; [] when nothing is remembered
+
+// [1.11, migration 0054] What is kept for a port absent from the latest inventory run (its settings are never
+// deleted for that; they follow the port by name when it is back, data-model.md § "[1.11] Port settings
+// remembered by name"). One item per port name, sorted by name.
+type RememberedPort = { name: string;           // the port's ifName (else ifDescr) when it was last seen
+  if_index: number | null;             // where the rows are kept now; null = parked (applied to no port)
+  last_seen: string | null;            // end of the last inventory run that saw the port; null = not known (e.g. backfilled)
+  connected_kind: string | null;       // its connected-equipment override, if any
+  important: boolean | null;           // its importance override, if any
+  links: number;                       // topology link ends remembered for it
+  conditions: number };                // ifIndex-keyed event conditions (flap, Link-down) remembered for it
 ```
 
 | Method & path | Role | Request | Response |
@@ -9255,7 +9267,7 @@ The other changes (`keep_days` included) are audited `discovery_rule.update`.
 
 ### The settings group
 
-`GET /api/settings/discovery-rules` lists the settings that bound discovery, in this order, each with `applies_to` (rule kinds): `template_sync_interval_min`, `template_sync_max_new`, `template_sync_event_min`, `snmp_template_table_max_rows` (`snmp_table`, `snmp_interfaces` for the first three; `snmp_table` for the fourth), `infra_set_max_instances`, `infra_instance_event_threshold`, `infra_query_max_rows`, `infra_inventory_removed_retention_days` (`instance_set`), `discovery_keep_days_max` (all three kinds). All but the last are the 1.10 keys with their 1.10 meaning, edited with `PUT /api/settings`. **One settings key is added** (owner decision H3, "every bound is a setting"): `discovery_keep_days_max` (integer, default 365, 1 – 3650), the largest `keep_days` a rule may have; it is a key of `GET /api/settings` / `PUT /api/settings` like the others. `min` / `max` are `null` for a key without a fixed range.
+`GET /api/settings/discovery-rules` lists the settings that bound discovery, in this order, each with `applies_to` (rule kinds): `template_sync_interval_min`, `template_sync_max_new`, `template_sync_event_min`, `snmp_template_table_max_rows` (`snmp_table`, `snmp_interfaces` for the first three; `snmp_table` for the fourth), `infra_set_max_instances`, `infra_instance_event_threshold`, `infra_query_max_rows`, `infra_inventory_removed_retention_days` (`instance_set`), `discovery_keep_days_max` (all three kinds), [1.11 NET-259] `template_row_follow_s`, `template_row_follow_concurrency` (`snmp_table`). All but the last three are the 1.10 keys with their 1.10 meaning, edited with `PUT /api/settings`. **One settings key is added** (owner decision H3, "every bound is a setting"): `discovery_keep_days_max` (integer, default 365, 1 – 3650), the largest `keep_days` a rule may have; it is a key of `GET /api/settings` / `PUT /api/settings` like the others. **[1.11 NET-259] Two more** (a protection, ON by default; data-model.md § "[1.11 NET-259] A table sensor finds its row by name when polled"): `template_row_follow_s` (integer seconds, default 120, 0 – 86400; 0 = off, the 1.10 behaviour), the least time between two reads of one table column of a device to find moved rows; `template_row_follow_concurrency` (default 2, 1 – 64), how many such reads run at once. `min` / `max` are `null` for a key without a fixed range.
 
 ## [1.11 stage D] Fewer toggles, only what the device needs
 
