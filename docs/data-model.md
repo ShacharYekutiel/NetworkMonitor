@@ -10752,3 +10752,28 @@ Code: `netmon.services.features` (`RETIRED_FEATURES`), `netmon.services.settings
 ### Supersedes
 
 The "OFF is today" rules of [infra-F0]…[infra-S7] for the area toggles (409 `feature_disabled` while an area is OFF, hidden templates, refused credential kinds) and stage C's "instance-set rules follow the area toggles" no longer apply: there is no area toggle. `dashboards`, `user_teams`, `aws_inventory`, `aws_flow_logs` keep their OFF-is-today rules.
+
+## [1.11 stage G] More unification (no migration)
+
+Design: design-1.11.md §11; API: api.md § [1.11 stage G]. **No table, column or setting changes**; the head stays
+0053 (0054 once port identity is merged). Every part is a read path or UI over existing data:
+
+- **Credentials in one list**: `connection_profiles` and `credential_accounts` stay two tables. Merging them would
+  re-seal every shared-login secret under a new AAD owner (`credential_account:<id>` → `conn_profile:<id>`) and
+  rewrite the `account_id` of every profile that uses one, for a UI-only gain; the list is joined in the UI.
+- **LDAP connections in one list**: the AD import reads an `ldap` profile's sealed data
+  (`infra.credentials.open_data(p.data, profile_owner(p.id))`) in memory for one request; nothing is copied or
+  stored. The AD login settings (`settings` key `ldap`) are unchanged and are shown, never edited, in the list.
+- **Connection health SNMP / SSH**: read from `sensors` / `sensor_channels` state (status, `last_check_at`,
+  `last_message`), `config_backup_status` and the credential resolution of `services/status.load_inventory`
+  (`CredentialOrigin`: names only).
+
+### Upgrade notes
+
+Nothing to do and nothing changes on upgrade: no sensor, link or credential is paused, resumed, created, deleted or
+re-encrypted. After the upgrade: Settings › Connection profiles shows the shared logins as rows (kind "Shared
+login") instead of a separate card, and the sign-in directory as a read-only row while the LDAP kind is offered;
+the "LDAP (Exchange)" kind reads "LDAP"; Discovery opens with an "Add devices" card (the AD import card moved into
+it); the device form offers the infrastructure credential sections of its kind ("Show all connection types" for
+the rest); the connection health page (where shown) gains SNMP and SSH tables. The AD import's typed domain
+controller with a WinRM credential is deprecated but works unchanged. **Downgrade** to 1.10: nothing to undo.
