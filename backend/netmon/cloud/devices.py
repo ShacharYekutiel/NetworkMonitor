@@ -19,7 +19,8 @@ only the stored inventory (`cloud_resources`); never a cloud call, never a senso
   top-level group `GROUP_NAME` (made on first need), host = its first address (else the
   resource id), enabled, no sensor: nothing is polled until an admin adds a sensor.
 - A resource no longer in the inventory (deleted, or its region / account no longer read, or in
-  a state of `GONE_STATES`: a VPN connection the cloud still lists as `deleted`) →
+  a state of `GONE_STATES`: an instance shutting down / terminated, a NAT gateway deleting /
+  deleted / failed, a transit gateway deleting / deleted, a VPN connection deleted) →
   `gone_at`, its device paused (`enabled` false) with one event; never deleted. When it comes
   back, `gone_at` is cleared and one event says so; the device stays paused (nothing starts by
   itself).
@@ -42,11 +43,21 @@ GROUP_NAME = "Cloud"
 MACHINES: dict[str, dict[str, str]] = {
     "aws": {"instance": "vm", "nat_gateway": "router", "tgw": "router", "vpn_connection": "router"},
 }
-# provider → resource type → states in which the resource no longer exists although the cloud
-# still lists it for a while ([1.11] a deleted VPN connection stays in DescribeVpnConnections
-# for some time): treated as gone, as a resource missing from the inventory
+# provider → resource type → states in which the resource is going away or gone although the
+# cloud still lists it for a while: treated as gone, as a resource missing from the inventory (no
+# device created or joined; an existing device paused with one event). AWS API reference states:
+# Instance `instanceState.name` pending | running | shutting-down | terminated | stopping |
+# stopped (a stopped instance still exists: not gone); NatGateway `state` pending | failed |
+# available | deleting | deleted (a failed one never becomes available); TransitGateway `state`
+# pending | available | modifying | deleting | deleted; VpnConnection `state` pending |
+# available | deleting | deleted.
 GONE_STATES: dict[str, dict[str, frozenset[str]]] = {
-    "aws": {"vpn_connection": frozenset({"deleted"})},
+    "aws": {
+        "instance": frozenset({"shutting-down", "terminated"}),
+        "nat_gateway": frozenset({"deleting", "deleted", "failed"}),
+        "tgw": frozenset({"deleting", "deleted"}),
+        "vpn_connection": frozenset({"deleted"}),
+    },
 }
 BATCH = 500
 

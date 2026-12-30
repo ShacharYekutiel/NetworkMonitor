@@ -10957,7 +10957,7 @@ names. New keys (no row until an admin writes one): `cloud_inventory_devices_ena
 
 | Table | Columns | Notes |
 |---|---|---|
-| `cloud_devices` | `id` identity PK, `provider`, `account_id` varchar(64), `location` varchar(32), `type`, `resource_id` varchar(255), `name`, `ips` inet[], `device_id` (FK devices ON DELETE SET NULL), `link` (CHECK `created` \| `joined` \| `pending`), `reason` (CHECK `ip_only` \| `ambiguous`; set iff pending), `candidates` int[], `first_seen`, `last_seen`, `gone_at`, `decided_by`, `decided_at`; UNIQUE (`provider`, `account_id`, `location`, `type`, `resource_id`) | H12; written by `netmon.cloud.devices.sync_account` after an inventory refresh, only while `cloud_inventory_devices_enabled` is ON. The plan's `state` is `link` + `gone_at` (a gone resource keeps its link) |
+| `cloud_devices` | `id` identity PK, `provider`, `account_id` varchar(64), `location` varchar(32), `type`, `resource_id` varchar(255), `name`, `ips` inet[], `device_id` (FK devices ON DELETE SET NULL), `link` (CHECK `created` \| `joined` \| `pending`), `reason` (CHECK `ip_only` \| `ambiguous`; set iff pending), `candidates` int[], `first_seen`, `last_seen`, `gone_at`, `decided_by`, `decided_at`; UNIQUE (`provider`, `account_id`, `location`, `type`, `resource_id`) | H12; written by `netmon.cloud.devices.sync_account` after an inventory refresh, only while `cloud_inventory_devices_enabled` is ON. The plan's `state` is `link` + `gone_at` (a gone resource keeps its link). Gone = deleted from the inventory, or still listed in a state of `GONE_STATES` (an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone): no device is created or joined for it, a linked device is paused with one event |
 | `flow_records` | `time`, `exporter_id`, `in_if`, `out_if`, `src_ip`, `dst_ip`, `protocol`, `src_port`, `dst_port`, `bytes`, `packets` (sampling-corrected), `tcp_flags` | H11; written by the flow collector only while `flow_records_enabled` is ON, bounded per UTC day by `flow_records_max_per_day`; a TimescaleDB hypertable (1-hour chunks) when the extension is there (made on the first maintenance run while the table is empty), else a plain table; retention `flow_records_retention_hours` by the flow maintenance (drop_chunks / batched DELETE) |
 
 ### Downgrade of 0055
@@ -10985,7 +10985,7 @@ keys `tunnels` by `outside_ip`). The pre-shared keys and the customer gateway co
 stored. `cloud_resource_changes` rows as for every type. `cloud_addresses` is unchanged: it indexes interface (ENI)
 addresses, and a VPN connection has no ENI in the account (its outside addresses are AWS endpoints, never the
 address of a flow-log record); the tunnels' outside addresses live in the row's `data` and, for a linked device,
-in `cloud_devices.ips`. `cloud_devices` rows with `type` `vpn_connection` (kind `router`). Sensor config
+in `cloud_devices.ips`. `cloud_devices` rows with `type` `vpn_connection` (kind `router`; state `deleted` counts as gone). Sensor config
 `resource_type` may be `vpn_connection`. A downgrade to 1.10 keeps the VPN rows in `aws_resources` (the 1.10
 collector leaves types it does not know alone; they go with their account), and refuses while a VPN connection is
 linked to the device list, like any cloud device.

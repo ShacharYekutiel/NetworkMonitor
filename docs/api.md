@@ -9572,8 +9572,8 @@ the top-level group "Cloud" (created on first need) with the resource's first ad
 joins an existing device by itself only when exactly one device matches both an address (host or a learned
 source address) and the name, and no other device matches either; any other match waits as `pending`
 (`reason` `ip_only`: one address match and no name match; `ambiguous`: anything else). A resource that is no longer
-listed pauses its device (`enabled = false`) with one event (a VPN connection that AWS still lists with state
-`deleted` counts as no longer listed); when it comes back the link is restored, the device stays paused for an
+listed pauses its device (`enabled = false`) with one event (a resource AWS still lists in a going-away state counts as no longer listed:
+an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone); when it comes back the link is restored, the device stays paused for an
 admin to resume. Nothing is deleted.
 
 `GET /api/cloud/devices?link=created|joined|pending&page=&page_size=` (admin; gate `cloud_inventory`):

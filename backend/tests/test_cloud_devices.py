@@ -226,3 +226,86 @@ def test_addresses() -> None:
         "10.0.0.2"
     ]
     assert cdev.addresses("tgw", None) == []
+
+
+# ---------------------------------------------------------------- [1.11] states that count as gone
+async def _set_state(rt: Runtime, rid: str, state: str) -> None:
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("UPDATE cloud_resources SET state = :s WHERE resource_id = :r"),
+            {"s": state, "r": rid},
+        )
+        await s.commit()
+
+
+async def _device_count(rt: Runtime) -> int:
+    async with rt.sessionmaker() as s:
+        return int((await s.execute(text("SELECT count(*) FROM devices"))).scalar_one())
+
+
+GONE_CASES = [
+    ("instance", "i-g", "running", {"private_ips": ["10.7.7.7"]}, "shutting-down"),
+    ("instance", "i-g", "running", {"private_ips": ["10.7.7.7"]}, "terminated"),
+    ("nat_gateway", "nat-g", "available", {"addresses": [{"private_ip": "10.7.7.7"}]}, "deleting"),
+    ("nat_gateway", "nat-g", "available", {"addresses": [{"private_ip": "10.7.7.7"}]}, "deleted"),
+    ("nat_gateway", "nat-g", "available", {"addresses": [{"private_ip": "10.7.7.7"}]}, "failed"),
+    ("tgw", "tgw-g", "available", {}, "deleting"),
+    ("tgw", "tgw-g", "available", {}, "deleted"),
+    ("vpn_connection", "vpn-g", "available",
+     {"tunnels": [{"outside_ip": "198.51.100.77", "status": "UP"}]}, "deleted"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("rtype, rid, live, data, gone", GONE_CASES)
+async def test_gone_state_creates_nothing_and_pauses_a_linked_device(
+    rt: Runtime, on: httpx.AsyncClient, rtype: str, rid: str, live: str, data: dict[str, Any],
+    gone: str,
+) -> None:  # fmt: skip
+    await on.put("/api/settings", json={cdev.SETTING: True})
+    # a device that would match on address and name: a resource in a gone state joins nothing
+    # (a transit gateway has no address: it would get a device of its own)
+    ips = cdev.addresses(rtype, data)
+    if ips:
+        await make_device(on, name="gone-res", host=ips[0])
+    await _res(rt, [(rtype, rid, "gone-res", data)])
+    await _set_state(rt, rid, gone)
+    devices = await _device_count(rt)
+    got = await cdev.sync_account(rt, "aws", ACCT)
+    assert got == dict.fromkeys(("created", "joined", "pending", "gone", "back"), 0)
+    assert await _rows(rt) == {} and await _device_count(rt) == devices
+    # live: linked; then the gone state: its device paused with one event, never deleted
+    await _set_state(rt, rid, live)
+    assert (await cdev.sync_account(rt, "aws", ACCT))["joined" if ips else "created"] == 1
+    did = (await _rows(rt))[rid]["device_id"]
+    await _set_state(rt, rid, gone)
+    assert (await cdev.sync_account(rt, "aws", ACCT))["gone"] == 1
+    assert (await cdev.sync_account(rt, "aws", ACCT))["gone"] == 0  # one event only
+    d = (await on.get(f"/api/devices/{did}")).json()
+    assert d["enabled"] is False
+    assert (await _rows(rt))[rid]["gone_at"] is not None
+    async with rt.sessionmaker() as s:
+        msgs = (
+            await s.execute(text("SELECT message FROM events WHERE device_id = :d"), {"d": did})
+        ).scalars().all()  # fmt: skip
+    assert len(msgs) == 1 and "no longer in the inventory" in msgs[0]
+
+
+async def test_stopped_instance_keeps_its_device(rt: Runtime, on: httpx.AsyncClient) -> None:
+    await on.put("/api/settings", json={cdev.SETTING: True})
+    await _res(rt, [("instance", "i-s", "sleeper", {"private_ips": ["10.8.8.8"]})])
+    await _set_state(rt, "i-s", "stopped")
+    assert (await cdev.sync_account(rt, "aws", ACCT))["created"] == 1
+    did = (await _rows(rt))["i-s"]["device_id"]
+    assert (await cdev.sync_account(rt, "aws", ACCT))["gone"] == 0
+    assert (await on.get(f"/api/devices/{did}")).json()["enabled"] is True
+    assert (await _rows(rt))["i-s"]["gone_at"] is None
+
+
+def test_gone_states_are_the_aws_api_values() -> None:
+    assert cdev.GONE_STATES["aws"] == {
+        "instance": {"shutting-down", "terminated"},
+        "nat_gateway": {"deleting", "deleted", "failed"},
+        "tgw": {"deleting", "deleted"},
+        "vpn_connection": {"deleted"},
+    }
+    assert "stopped" not in cdev.GONE_STATES["aws"]["instance"]

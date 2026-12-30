@@ -11562,7 +11562,7 @@ cloud resource, and the policy documents it renders grant read actions only.
   (`cloud/inventory.py`), only while `cloud_inventory_devices_enabled` is ON; it never raises into the refresh.
   Per provider a map of machine types (`MACHINES`: AWS `instance` → `vm`, `nat_gateway` / `tgw` /
   `vpn_connection` → `router`; `addresses()` per type: a VPN connection's are its tunnels' outside addresses) and of
-  states that count as gone although still listed (`GONE_STATES`: a `deleted` VPN connection). It
+  states that count as gone although still listed (`GONE_STATES`, the AWS API reference values: an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone; such a resource creates or joins no device, and a linked device is paused with one event). It
   reads the account's resources and the device list, links in batches (`BATCH`), creates devices in the group
   "Cloud" through the ORM (the kind hook of stage B applies; a gateway's kind is set explicitly), never creates a
   sensor and never deletes a device: a gone resource pauses its device with one event. Matching is conservative:
