@@ -10764,8 +10764,8 @@ Design: design-1.11.md §11; API: api.md § [1.11 stage G]. **No table, column o
 - **LDAP connections in one list**: the AD import reads an `ldap` profile's sealed data
   (`infra.credentials.open_data(p.data, profile_owner(p.id))`) in memory for one request; nothing is copied or
   stored. The AD login settings (`settings` key `ldap`) are unchanged and are shown, never edited, in the list.
-- **Connection health SNMP / SSH**: read from `sensors` / `sensor_channels` state (status, `last_check_at`,
-  `last_message`), `config_backup_status` and the credential resolution of `services/status.load_inventory`
+- **Connection health SNMP / SSH**: read from the SNMP sensors' stored state (`sensors.status`, `status_message`,
+  `last_check_at`, `last_status_change_at`), `config_backup_status` and the credential resolution of `services/status.load_inventory`
   (`CredentialOrigin`: names only).
 
 ### Upgrade notes
