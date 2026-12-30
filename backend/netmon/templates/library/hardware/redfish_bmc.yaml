@@ -1,0 +1,189 @@
+# [1.11 stage E] A server's BMC through Redfish (DMTF DSP0266), HTTP GET only (docs/design-1.11.md
+# §13). Kind `redfish_get`: a query names a standard resource; our code walks the DMTF links from
+# /redfish/v1 (Systems, Managers, Chassis → Thermal / Power, with ThermalSubsystem /
+# PowerSubsystem / Sensors as the generic fallbacks). No vendor path, no OEM section, no POST,
+# PATCH or DELETE — power, boot and settings can never be touched. Login: the device's HTTPS API
+# credential (basic, or a session token as X-Auth-Token).
+schema: 2
+id: redfish_bmc
+version: 1
+vendor: generic
+verified: false
+verified_note: "Checked against the Redfish mock (synthetic DMTF-shaped fixtures) only; not yet against a real BMC"
+name: {en: "Server hardware (Redfish)", he: "חומרת שרת (Redfish)"}
+description:
+  en: "Redfish (read-only, DMTF standard): system and BMC health, power state, temperatures, fans, power supplies, power draw"
+  he: "Redfish (קריאה בלבד, תקן DMTF): תקינות המערכת וה-BMC, מצב הפעלה, טמפרטורות, מאווררים, ספקי כוח, צריכת חשמל"
+priority: 0
+match: []
+requires: {source: redfish, feature: infra_hardware, collector: redfish}
+applies_to: {infra_kind: [bmc, server]}
+priority_class: availability
+queries:
+  - id: systems
+    name: {en: "Systems", he: "מערכות"}
+    interval_s: 120
+    timeout_s: 60
+    kind: redfish_get
+    resource: systems
+  - id: managers
+    name: {en: "Management controllers", he: "בקרי ניהול"}
+    interval_s: 600
+    timeout_s: 60
+    kind: redfish_get
+    resource: managers
+  - id: temperatures
+    name: {en: "Temperatures", he: "טמפרטורות"}
+    interval_s: 120
+    timeout_s: 60
+    kind: redfish_get
+    resource: temperatures
+  - id: fans
+    name: {en: "Fans", he: "מאווררים"}
+    interval_s: 120
+    timeout_s: 60
+    kind: redfish_get
+    resource: fans
+  - id: power_supplies
+    name: {en: "Power supplies", he: "ספקי כוח"}
+    interval_s: 120
+    timeout_s: 60
+    kind: redfish_get
+    resource: power_supplies
+  - id: power
+    name: {en: "Power draw", he: "צריכת חשמל"}
+    interval_s: 120
+    timeout_s: 60
+    kind: redfish_get
+    resource: power_control
+sensors:
+  - id: system
+    name: {en: "System health", he: "תקינות המערכת"}
+    query: systems
+    availability: true
+    channels:
+      - key: health
+        name: {en: "Health", he: "תקינות"}
+        compute: {op: value_map, field: health_rollup, map: {OK: up, Warning: warning, Critical: down}, default: unknown}
+        primary: true
+      - key: power
+        name: {en: "Power", he: "הפעלה"}
+        compute: {op: value_map, field: power_state, map: {"On": up, "Off": down}, default: warning}
+      - key: memory_gib
+        name: {en: "Memory", he: "זיכרון"}
+        unit: GiB
+        compute: {op: first, field: memory_gib}
+  - id: power
+    name: {en: "Power draw", he: "צריכת חשמל"}
+    query: power
+    channels:
+      - key: watts
+        name: {en: "Consumed", he: "נצרך"}
+        unit: W
+        compute: {op: sum, field: consumed_w}
+        primary: true
+  - id: hardware_alerts
+    name: {en: "Hardware alerts", he: "התראות חומרה"}
+    query: temperatures
+    channels:
+      - key: critical
+        name: {en: "Critical temperatures", he: "טמפרטורות קריטיות"}
+        compute: {op: count_where, where: [{field: health, op: equals, value: Critical}]}
+        down_max: 0
+        primary: true
+      - key: warning
+        name: {en: "Temperatures in warning", he: "טמפרטורות באזהרה"}
+        compute: {op: count_where, where: [{field: health, op: equals, value: Warning}]}
+        warning_max: 0
+      - key: max
+        name: {en: "Hottest", he: "החם ביותר"}
+        unit: "°C"
+        compute: {op: max, field: reading}
+instance_sets:
+  # the BMC (Managers members): health, with firmware and model as attributes
+  - id: managers
+    name: {en: "BMC", he: "BMC"}
+    query: managers
+    key: key
+    label: name
+    attributes: [firmware, model, manager_type]
+    auto_add: [[{field: key, op: regex, value: "."}]]
+    max: 16
+    missing_policy: alert
+    sensor:
+      name: {en: "BMC {label}", he: "BMC {label}"}
+      channels:
+        - key: health
+          name: {en: "Health", he: "תקינות"}
+          compute: {op: value_map, field: health, map: {OK: up, Warning: warning, Critical: down}, default: unknown}
+          primary: true
+  - id: temperatures
+    name: {en: "Temperature sensors", he: "חיישני טמפרטורה"}
+    query: temperatures
+    key: key
+    label: name
+    attributes: [chassis, upper_critical]
+    auto_add: [[{field: state, op: equals, value: Enabled}]]
+    max: 128
+    missing_policy: warning
+    sensor:
+      name: {en: "Temperature {label}", he: "טמפרטורה {label}"}
+      channels:
+        - key: reading
+          name: {en: "Reading", he: "קריאה"}
+          unit: "°C"
+          compute: {op: first, field: reading}
+          primary: true
+        - key: health
+          name: {en: "Health", he: "תקינות"}
+          compute: {op: value_map, field: health, map: {OK: up, Warning: warning, Critical: down}, default: unknown}
+  - id: fans
+    name: {en: "Fans", he: "מאווררים"}
+    query: fans
+    key: key
+    label: name
+    attributes: [chassis, units]
+    auto_add: [[{field: state, op: equals, value: Enabled}]]
+    max: 64
+    missing_policy: warning
+    sensor:
+      name: {en: "Fan {label}", he: "מאוורר {label}"}
+      channels:
+        - key: health
+          name: {en: "Health", he: "תקינות"}
+          compute: {op: value_map, field: health, map: {OK: up, Warning: warning, Critical: down}, default: unknown}
+          primary: true
+        - key: reading
+          name: {en: "Speed", he: "מהירות"}
+          compute: {op: first, field: reading}
+  - id: power_supplies
+    name: {en: "Power supplies", he: "ספקי כוח"}
+    query: power_supplies
+    key: key
+    label: name
+    attributes: [chassis, model, capacity_w]
+    auto_add: [[{field: state, op: equals, value: Enabled}]]
+    max: 16
+    missing_policy: alert
+    sensor:
+      name: {en: "Power supply {label}", he: "ספק כוח {label}"}
+      channels:
+        - key: health
+          name: {en: "Health", he: "תקינות"}
+          compute: {op: value_map, field: health, map: {OK: up, Warning: warning, Critical: down}, default: unknown}
+          primary: true
+        - key: output
+          name: {en: "Output", he: "תפוקה"}
+          unit: W
+          compute: {op: first, field: output_w}
+views:
+  - id: temperatures
+    title: {en: "Temperatures", he: "טמפרטורות"}
+    set: temperatures
+    columns:
+      - {field: label, title: {en: "Sensor", he: "חיישן"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: channel.reading, title: {en: "Reading", he: "קריאה"}}
+      - {field: attr.upper_critical, title: {en: "Critical at", he: "קריטי ב-"}}
+    default_sort: [{field: channel.reading, dir: desc}]
+    card_fields: [status, channel.reading]
