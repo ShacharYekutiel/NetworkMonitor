@@ -11,7 +11,12 @@ import { Field, Select } from '../../ui';
 export function useInfraKindField(
   device: { id: number } | undefined,
   open: boolean,
-): { node: ReactNode; patch: () => { infra_kind?: InfraKind | null } } {
+): {
+  node: ReactNode;
+  patch: () => { infra_kind?: InfraKind | null };
+  /** [1.11 stage G] the kind chosen in the form (null = a network device) */
+  value: InfraKind | null;
+} {
   const ti = useInfraT();
   const on = useInfraAreasOn();
   const initial = device ? deviceInfraKind(device) : null;
@@ -41,5 +46,5 @@ export function useInfraKindField(
       </Select>
     </Field>
   ) : null;
-  return { node, patch: () => (on && kind !== base ? { infra_kind: kind } : {}) };
+  return { node, patch: () => (on && kind !== base ? { infra_kind: kind } : {}), value: kind };
 }

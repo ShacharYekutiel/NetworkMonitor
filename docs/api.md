@@ -9421,3 +9421,13 @@ and Active Directory sign-in is configured, the sign-in directory as a read-only
 `ldap.servers` / `ldap.domain`; edited only in Settings › Active Directory). Shared logins are still created,
 edited and deleted through `/api/credential-accounts` (unchanged contract: write-only password, `password_set`
 only, `409 account_in_use`). The "LDAP (Exchange)" kind is labelled "LDAP": one kind for every LDAP directory.
+
+### The device form by kind (UI only)
+
+No API change. While infrastructure is in use the device form offers the infrastructure credential sections
+for the kind chosen in its Kind field (`frontend/src/lib/credentialKinds.ts`): none = a network device → HTTPS
+API; server / vm → WinRM, SQL Server, LDAP, PowerShell, HTTPS API; hypervisor → vSphere, HTTPS API; storage →
+storage API, HTTPS API; bmc → HTTPS API; service → all. A section whose credential is set on the device
+(`GET /api/devices/{id}/node-credentials`, `mode` other than `inherit`) is always shown; "Show all connection
+types" shows the rest. SNMP and SSH stay on every kind; the group form shows every section. A hidden section
+sends nothing (an untouched section never does).

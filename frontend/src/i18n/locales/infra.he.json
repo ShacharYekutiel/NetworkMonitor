@@ -1024,7 +1024,8 @@
       "doneNone": "הגרסה נבדקה מחדש: לא זוהתה.",
       "failed": "לא ניתן היה לבדוק את הגרסה מחדש: {{reason}}"
     },
-    "applyServiceHint": "תבניות שירות (VMware,‏ NetApp,‏ Windows,‏ SQL Server ועוד) לא מוחלות כאן: יש לשייך אותן בלשונית „{{tab}}” של ההתקן › „{{bind}}”."
+    "applyServiceHint": "תבניות שירות (VMware,‏ NetApp,‏ Windows,‏ SQL Server ועוד) לא מוחלות כאן: יש לשייך אותן בלשונית „{{tab}}” של ההתקן › „{{bind}}”.",
+    "showAllCreds": "הצגת כל סוגי החיבור"
   },
   "protect": {
     "title": "הגנות",

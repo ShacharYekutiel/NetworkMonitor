@@ -159,6 +159,12 @@ Scope (§7 row G, owner-approved): credentials in one mechanism, LDAP connection
 | service | HTTPS API, vSphere, storage API, WinRM, SQL Server, LDAP, PowerShell |
 | unknown | all |
 
+As built (2026-12-30): the filter applies to the infrastructure sections (`frontend/src/lib/credentialKinds.ts`,
+`credentialKindsFor`). SNMP and SSH stay on every kind, `bmc` and `service` included: they are the network form's
+own sections, inherited by default, and hiding them would change the network form (and the stored SNMP/SSH
+choice of a device would vanish from view when its kind changes). The device's stored stage-B `kind` is not in
+the device answer, so the kind is the form's kind field (empty = a network device: the HTTPS API section only).
+
 ### 11.3 API changes (all additive; nothing removed)
 
 - `POST /api/discovery/ad-import/{ou-tree,preview}`, `POST /api/discovery/ad-import`: `source: "ldap_profile"` with `credential: {profile_id}`; no other connection field (`422` per field, as `login_settings`). `GET /api/discovery/ad-import/sources` gains `ldap_profiles: [{id, name, hosts, domain, security}]` (no username, no password, no `*_set`). `winrm_credential` deprecated.

@@ -87,7 +87,8 @@ beforeEach(async () => {
   setLanguage('en', false);
   await i18n.changeLanguage('en');
   server = {
-    device: mkDevice('vm'),
+    // [1.11 stage G] a kind whose form offers vSphere and the HTTPS API
+    device: mkDevice('hypervisor'),
     creds: [nodeState('http_api'), nodeState('vsphere')],
     fail: {},
   };
@@ -232,7 +233,7 @@ describe('device form infra kind: the stored kind changes while the form is open
     const { live } = renderPage();
     const dlg = await screen.findByRole('dialog');
     const sel = (await within(dlg).findByTestId('device-infra-kind')) as HTMLSelectElement;
-    expect(sel.value).toBe('vm');
+    expect(sel.value).toBe('hypervisor');
     fireEvent.change(sel, { target: { value: 'server' } });
     const before = gets('/api/devices/7');
     server.device = mkDevice('storage');

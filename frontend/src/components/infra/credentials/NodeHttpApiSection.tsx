@@ -40,6 +40,8 @@ import { useWinrmNodeField } from './NodeWinrmSection';
 import { useDbNodeField } from './NodeDbSection';
 import { useLdapNodeField, usePsrpNodeField } from './NodeExchangeSections';
 import { useNodeCredInit } from './nodeCredInit';
+import type { InfraKind } from '../../../api/infra';
+import { credentialShown, NODE_CRED_KINDS } from '../../../lib/credentialKinds';
 
 export const HTTP_API = 'http_api';
 
@@ -77,7 +79,10 @@ export function useHttpApiNodeField(
   type: NodeType,
   node: { id: number; name: string } | undefined,
   open: boolean,
+  /** [1.11 stage G] the device form's kind (null = a network device); undefined = every section */
+  kind?: InfraKind | null,
 ): { node: ReactNode; valid: boolean; save: (id: number) => Promise<void> } {
+  const ti = useInfraT();
   const http = useHttpApiOnlyField(type, node, open);
   const vs = useVsphereNodeField(type, node, open);
   const sto = useStorageNodeField(type, node, open);
@@ -87,12 +92,46 @@ export function useHttpApiNodeField(
   const ldap = useLdapNodeField(type, node, open);
   const psrp = usePsrpNodeField(type, node, open);
   const parts = [http, vs, sto, win, db, ldap, psrp];
+  // [1.11 stage G] only the sections for the kind; a set one always; "Show all connection types"
+  const on = useInfraAreasOn();
+  const { isAdmin } = useAuth();
+  const stored = useQuery({
+    queryKey: qkF0.nodeCreds(type, node?.id ?? 0),
+    queryFn: () => f0Api.nodeCredentials(type, node!.id),
+    enabled: open && on && isAdmin && !!node && kind !== undefined,
+  });
+  const set = new Set(
+    (stored.data?.items ?? []).filter((x) => x.mode !== 'inherit').map((x) => x.kind),
+  );
+  const [showAll, setShowAll] = useState(false);
+  const [shownFor, setShownFor] = useState<{ open: boolean; id: number | null }>({
+    open,
+    id: node?.id ?? null,
+  });
+  if (shownFor.open !== open || shownFor.id !== (node?.id ?? null)) {
+    setShownFor({ open, id: node?.id ?? null });
+    setShowAll(false);
+  }
+  const shown = parts.map(
+    (x, i) => !!x.node && credentialShown(NODE_CRED_KINDS[i], kind, set, showAll),
+  );
+  const hidden = parts.some((x, i) => !!x.node && !shown[i]);
   return {
     node: parts.some((x) => x.node) ? (
       <>
-        {parts.map((x, i) => (
-          <Fragment key={i}>{x.node}</Fragment>
-        ))}
+        {parts.map((x, i) => (shown[i] ? <Fragment key={i}>{x.node}</Fragment> : null))}
+        {hidden && (
+          <div>
+            <button
+              type="button"
+              className="text-[13px] text-accent-ink hover:underline"
+              onClick={() => setShowAll(true)}
+              data-testid="cred-show-all"
+            >
+              {ti('f0.showAllCreds')}
+            </button>
+          </div>
+        )}
       </>
     ) : null,
     valid: parts.every((x) => x.valid),
