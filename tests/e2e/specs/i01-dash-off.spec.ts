@@ -290,8 +290,8 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
           await Promise.all([expect(today.getByTestId('menu-button')).toBeVisible(), expect(now.getByTestId('menu-button')).toBeVisible()]);
           if (route === '/settings?tab=features') {
             // the allowance is that one row, OFF, right after "lag" (its predecessor in the Network group)
-            await expect(now.locator('li[data-feature="aws_flow_logs"]')).toHaveCount(1);
-            expect(await now.locator('li[data-feature="aws_flow_logs"]').evaluate((li) => li.previousElementSibling?.getAttribute('data-feature'))).toBe('lag');
+            await expect(now.locator('li[data-feature="cloud_traffic"]')).toHaveCount(1);
+            expect(await now.locator('li[data-feature="cloud_traffic"]').evaluate((li) => li.previousElementSibling?.getAttribute('data-feature'))).toBe('lag');
             lagRow = (await bodyDump(today, [], 'li[data-feature="lag"]')).map(relTime).map(as190).map(asNav190); // as `a`
           }
           // STAGE_D_ADDITIONS templates-service (1.8.0 side): the 1.8.0 page, served against this backend, renders
@@ -354,15 +354,15 @@ test('1.8.0 SPA vs this SPA, same backend, toggles OFF: touched pages, menu and 
   }
 });
 
-// [1.10.0] part 2 (architecture § 15.2.15): the Flows page and its ☰ entry follow `flows` OR `aws_flow_logs`. With
+// [1.10.0] part 2 (architecture § 15.2.15): the Flows page and its ☰ entry follow `flows` OR `cloud_traffic`. With
 // both OFF they are 1.8.0's — the page is the feature-off notice (no source switch, no cloud view) and the menu
 // has no /flows link — so the flow-log feature adds nothing there while OFF (its only OFF trace is the Features
 // switch row, AWS_ADDITIONS features-row:aws_flow_logs).
-test('flows and aws_flow_logs OFF: /flows and the ☰ menu are 1.8.0\'s (en 1280 px, he 390 px)', async ({ browser }) => {
+test('flows and cloud_traffic OFF: /flows and the ☰ menu are 1.8.0\'s (en 1280 px, he 390 px)', async ({ browser }) => {
   test.setTimeout(300_000);
   const f0 = await publicFeatures(admin);
   try {
-    if (f0.flows || f0.aws_flow_logs) await setFeatures(admin, { flows: false, aws_flow_logs: false });
+    if (f0.flows || f0.cloud_traffic) await setFeatures(admin, { flows: false, cloud_traffic: false });
     for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       const today = await signedIn(browser, ADMIN, width);
       if (!adminState) adminState = await saveAccount(today);
@@ -394,7 +394,7 @@ test('flows and aws_flow_logs OFF: /flows and the ☰ menu are 1.8.0\'s (en 1280
       await now.context().close();
     }
   } finally {
-    if (f0.flows || f0.aws_flow_logs) await setFeatures(admin, { flows: !!f0.flows, aws_flow_logs: !!f0.aws_flow_logs });
+    if (f0.flows || f0.cloud_traffic) await setFeatures(admin, { flows: !!f0.flows, cloud_traffic: !!f0.cloud_traffic });
   }
 });
 
@@ -457,8 +457,8 @@ test('F0 pieces are invisible while OFF: server page, Templates, sensor types, F
   const dev = fx!.deviceIds[0];
   // [infra-S6] + infra_mgmt_cmdlets: a switch in the same section (nested under Applications), not an area, so not in
   // dash.ts INFRA_FEATURES (whose users turn areas ON)
-  // [1.10] + aws_inventory: its switch is in the same section (not a template area either)
-  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets', 'aws_inventory'];
+  // [1.10] + cloud_inventory: its switch is in the same section (not a template area either)
+  const sectionFeatures: readonly string[] = [...INFRA_FEATURES, 'infra_mgmt_cmdlets', 'cloud_inventory'];
   const registered = Object.keys(await publicFeatures(admin)).filter((n) => sectionFeatures.includes(n));
   const types = (await admin.get('/api/sensor-types')).items as any[];
   expect(types.filter((t) => 'binding_only' in t || 'source' in t), 'no binding-only type listed while OFF').toEqual([]);

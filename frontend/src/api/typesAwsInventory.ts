@@ -1,4 +1,4 @@
-// [1.10] AWS inventory (feature `aws_inventory`): the accounts read by the inventory and the
+// [1.10] AWS inventory (feature `cloud_inventory`): the accounts read by the inventory and the
 // refresh status (/api/cloud/*). Field names are exact. The ExternalId is write-only: responses
 // carry `access.external_id_set`, never the value.
 import type { AwsAccessMode, AwsIdentity, AwsTestStep } from './types';
@@ -259,3 +259,39 @@ export type CloudChangeQuery = {
 };
 
 export type CloudChangePage = { items: CloudChange[]; next_cursor: string | null };
+
+/** [1.11 stage I, H12] a cloud machine / gateway linked to the device list (GET /api/cloud/devices) */
+export type CloudDeviceLink = 'created' | 'joined' | 'pending';
+export type CloudDevice = {
+  id: number;
+  provider: string;
+  account_id: string;
+  location: string;
+  type: string;
+  /** the device kind it maps to (`vm` for an instance, `router` for a gateway) */
+  kind: string | null;
+  resource_id: string;
+  name: string | null;
+  ips: string[];
+  device_id: number | null;
+  device_name: string | null;
+  link: CloudDeviceLink;
+  /** why a match waits for approval: one address only, or several possible devices */
+  reason: 'ip_only' | 'ambiguous' | null;
+  candidates: { id: number; name: string | null }[];
+  gone: boolean;
+  first_seen: string | null;
+  last_seen: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+};
+export type CloudDevicePage = {
+  /** the setting `cloud_inventory_devices_enabled` */
+  enabled: boolean;
+  /** matches waiting for approval (all pages) */
+  pending: number;
+  items: CloudDevice[];
+  total: number;
+  page: number;
+  page_size: number;
+};

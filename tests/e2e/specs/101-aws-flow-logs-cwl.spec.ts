@@ -7,7 +7,7 @@
 //   the ingestion-time cursor across a backend restart: the events read before are not counted again, new
 //   events once; an event delivered later than 80 % of the overlap → late_risk on the source and in the Flows
 //   banner; an event that becomes visible to FilterLogEvents only after a poll is counted by the next poll, once
-//   (the event-id tail); the stubs saw no request outside the read-only allowlist. Leaves aws_flow_logs OFF.
+//   (the event-id tail); the stubs saw no request outside the read-only allowlist. Leaves cloud_traffic OFF.
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -29,7 +29,7 @@ const ADMIN_CWL = { username: 'qa-flowlogs-cwl-admin', password: 'Flowlogs-cwl-1
 const SRC = 'qa-prod-cwl';
 let admin: Api;
 let api: Api;
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let conn: any;
 let seq0 = 0;
 let n = 0;
@@ -52,7 +52,7 @@ test.beforeAll(async () => {
   admin = await apiAs();
   api = await ensureAdminUser(admin, ADMIN_CWL);
   was = await flowFeatures(admin);
-  await setFlowFeatures(admin, { aws_flow_logs: true });
+  await setFlowFeatures(admin, { cloud_traffic: true });
   await deleteSources(admin, [SRC]);
   conn = await ensureFlowConnection(admin);
   const t = Math.floor(Date.now() / 1000) - 600;
@@ -74,16 +74,16 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!admin) return;
-  await setFlowFeatures(admin, { aws_flow_logs: true }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: true }).catch(() => undefined);
   await deleteSources(admin, [SRC]).catch(() => undefined);
-  const c = ((await admin.get('/api/aws/connections')) as any[]).find((x) => x.name === CONN_NAME);
-  if (c) await raw(admin, 'DELETE', `/api/aws/connections/${c.id}`);
-  await setFlowFeatures(admin, { aws_flow_logs: false, flows: was.flows }).catch(() => undefined);
+  const c = ((await admin.get('/api/cloud/connections')) as any[]).find((x) => x.name === CONN_NAME);
+  if (c) await raw(admin, 'DELETE', `/api/cloud/connections/${c.id}`);
+  await setFlowFeatures(admin, { cloud_traffic: false, flows: was.flows }).catch(() => undefined);
 });
 
 test('CloudWatch Logs source with a typed field list: a refused FilterLogEvents fails at `filter`; Test green (DescribeFlowLogs optional) → Save', async ({ page }) => {
   test.setTimeout(180_000);
-  await loginViaApi(page, ADMIN_CWL, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_CWL, '/settings?tab=cloud');
   await expect(page.getByTestId('flowlog-sources-card')).toBeVisible({ timeout: 20_000 });
   await page.getByTestId('flowlog-add').click();
   const form = page.getByTestId('flowlog-source-form');
@@ -143,7 +143,7 @@ test('every variable of a flow-log hint text is in the hint values (logs_permiss
   await flowMock({ modes: { logs: { denied_groups: [DENIED_GROUP] } } });
   let r: any;
   try {
-    r = await raw(api, 'POST', '/api/aws/flowlogs/test', {
+    r = await raw(api, 'POST', '/api/cloud/test', { target: 'traffic_source', 
       source_id: null,
       source: { name: 'qa-hint-check', destination: 'cwl', connection_id: conn.id, region: REGION, log_group: DENIED_GROUP, fields: CWL_FIELDS },
     });
@@ -170,7 +170,7 @@ test('poll → AWS scope data from the log group; the Flows page shows the searc
   await pollAndWait(api, s.id);
   await expect.poll(async () => cloudTotals(api, `source_id=${s.id}`), { timeout: 60_000 })
     .toEqual({ accept: 2850, reject: 300, total: 3150 });
-  const src = await api.get(`/api/aws/flowlogs/sources/${s.id}`);
+  const src = await api.get(`/api/cloud/traffic/sources/${s.id}`);
   expect(src.stats.counters).toMatchObject({ events: 4, records: 4 });
   expect(src.health).toBe('ok');
   expect(src.detected).toMatchObject({ describe: 'denied', field_source: 'admin' });
@@ -185,7 +185,7 @@ test('poll → AWS scope data from the log group; the Flows page shows the searc
 });
 
 // [1.10.0 search] `source = <name>` typed in the bar (a pin field: served from the summaries, architecture
-// § 15.2.26 basis rule); the bar checks every expression with GET /api/flows/cloud/filter before it applies it.
+// § 15.2.26 basis rule); the bar checks every expression with GET /api/flows/search/filter?source=cloud before it applies it.
 test('the search bar: `source = <name>` + Enter → q in the URL, this source\'s talkers, Rejected, Breakdown by ENI', async ({ page }) => {
   test.setTimeout(150_000);
   const s = await sourceByName(api, SRC);
@@ -217,7 +217,7 @@ test('cursor across a restart: events read before are not counted again, new eve
   test.skip(!canRestart(), 'BACKEND_RESTART (run.sh) not available');
   test.setTimeout(240_000);
   const s = await sourceByName(api, SRC);
-  const cur0 = (await api.get(`/api/aws/flowlogs/sources/${s.id}`)).stats;
+  const cur0 = (await api.get(`/api/cloud/traffic/sources/${s.id}`)).stats;
   restartBackend();
   await pollAndWait(api, s.id);
   expect(await cloudTotals(api, `source_id=${s.id}`), 'restart + poll: no event counted twice').toEqual({ accept: 2850, reject: 300, total: 3150 });
@@ -230,7 +230,7 @@ test('cursor across a restart: events read before are not counted again, new eve
     .toEqual({ accept: 2850 + 600, reject: 300, total: 3750 });
   await pollAndWait(api, s.id);
   expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 3450, reject: 300, total: 3750 });
-  const st = (await api.get(`/api/aws/flowlogs/sources/${s.id}`)).stats;
+  const st = (await api.get(`/api/cloud/traffic/sources/${s.id}`)).stats;
   expect(st.counters.events - cur0.counters.events).toBe(2);
 });
 
@@ -246,7 +246,7 @@ test('an event delivered later than 80 % of the overlap: late_risk on the source
   expect(src.health_reasons).toContain('late_risk');
   expect(src.stats.delay_max_s).toBeGreaterThan(960);
   expect(await cloudTotals(api, `source_id=${s.id}`)).toEqual({ accept: 3450 + 77, reject: 300, total: 3827 });
-  await loginViaApi(page, ADMIN_CWL, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN_CWL, '/settings?tab=cloud');
   const row = page.locator(`tr[data-source="${SRC}"]`);
   await expect(row.locator('[data-health="warning"]')).toBeVisible({ timeout: 20_000 });
   await expect(row.getByTestId('health-reasons')).toContainText(tr('awsFlow.reason.late_risk'));
@@ -267,7 +267,7 @@ test('delayed visibility: an event visible only after a poll is counted by the n
   test.setTimeout(180_000);
   const s = await sourceByName(api, SRC);
   const before = await cloudTotals(api, `source_id=${s.id}`);
-  const c0 = (await api.get(`/api/aws/flowlogs/sources/${s.id}`)).stats.counters;
+  const c0 = (await api.get(`/api/cloud/traffic/sources/${s.id}`)).stats.counters;
   const now = Math.floor(Date.now() / 1000);
   // A: visible, ingested 90 s ago; B: ingested 80 s ago but not yet visible to FilterLogEvents (inside the
   // tail); C: ingested 400 s ago and not visible (beyond cwl_safety_s + cwl_tail_s once it shows up)
@@ -289,7 +289,7 @@ test('delayed visibility: an event visible only after a poll is counted by the n
   await pollAndWait(api, s.id);
   expect(await cloudTotals(api, `source_id=${s.id}`))
     .toEqual({ accept: before.accept + 78, reject: before.reject, total: before.total + 78 });
-  const c1 = (await api.get(`/api/aws/flowlogs/sources/${s.id}`)).stats.counters;
+  const c1 = (await api.get(`/api/cloud/traffic/sources/${s.id}`)).stats.counters;
   expect(c1.events - c0.events, 'events accepted: A and B').toBe(2);
 });
 

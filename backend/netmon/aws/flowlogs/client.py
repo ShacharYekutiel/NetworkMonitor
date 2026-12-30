@@ -2,7 +2,7 @@
 
 `AwsCaller` signs (SigV4; service `s3` with a single-encoded path and `x-amz-content-sha256`),
 sends through a `transport.make_client(cfg, operations=FLOWLOG_OPERATIONS)` client, caps each
-response page (`aws_flowlogs_max_page_mb`) and maps errors to the api.md codes. AWS error
+response page (`cloud_traffic_max_page_mb`) and maps errors to the api.md codes. AWS error
 **messages** are read in memory for classification only: the `AwsError` raised carries our
 own text and the AWS error code (`aws_type`), never AWS's wording."""
 

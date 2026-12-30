@@ -66,7 +66,7 @@ def tags_of(item: Item) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Row:
-    """One `aws_resources` row before the collector adds account, region and timestamps."""
+    """One `cloud_resources` row before the collector adds account, region and timestamps."""
 
     type: str
     resource_id: str

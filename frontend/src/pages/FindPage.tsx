@@ -236,7 +236,7 @@ export function FindPage() {
   const { t } = useTranslation();
   const [params, setParams] = useSearchParams();
   const infraOn = useInfraAreasOn(); // [idea-S2]
-  const aws = useInfraFeature('aws_inventory');
+  const aws = useInfraFeature('cloud_inventory');
   const awsOn = aws.on;
   const system = infraOn || awsOn;
   // [1.10 T2] the top bar sends `?q=` for any text: while the system search is on, a `q` that is not

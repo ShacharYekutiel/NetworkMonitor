@@ -95,7 +95,7 @@ function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
         },
       };
     if (m === 'GET' && p === '/api/flows/exporters') return { status: 200, body: { items: [] } };
-    if (m === 'GET' && p === '/api/flows/device/filter') {
+    if (m === 'GET' && p === '/api/flows/search/filter' && queryOf(url).source === 'device') {
       const f = qy.filter ?? '';
       if (f.startsWith('tcp_flags'))
         return {
@@ -123,7 +123,7 @@ function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
         };
       return { status: 200, body: deviceInfo(f) };
     }
-    if (m === 'GET' && p === '/api/flows/device/records/status')
+    if (m === 'GET' && p === '/api/flows/search/records/status' && queryOf(url).source === 'device')
       return {
         status: 200,
         body: {
@@ -133,7 +133,7 @@ function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
           rollup: 'table',
         },
       };
-    if (m === 'GET' && p === '/api/flows/device/records')
+    if (m === 'GET' && p === '/api/flows/search/records' && queryOf(url).source === 'device')
       return {
         status: 200,
         body: {
@@ -152,7 +152,7 @@ function setup(prefs: Record<string, unknown> = {}, searchOn = true): Call[] {
           filter: deviceInfo(qy.filter ?? ''),
         },
       };
-    if (m === 'GET' && p === '/api/flows/device/suggest')
+    if (m === 'GET' && p === '/api/flows/search/suggest' && queryOf(url).source === 'device')
       return {
         status: 200,
         body: { field: qy.field, items: [], truncated: false, names: 'inventory' },
@@ -257,7 +257,11 @@ describe('[1.10.0 search, on-prem] the Flows search bar in the device scope', ()
     expect((await within(rows).findByTestId('rec-src')).textContent).toBe('10.0.0.1 (pc-1)');
     expect(within(rows).getByTestId('rec-port').textContent).toBe('53 (dns)');
     expect(within(rows).getByTestId('rec-exporter').textContent).toBe('core-sw (10.0.0.254)');
-    const rq = queryOf(calls.find((c) => pathOf(c.url) === '/api/flows/device/records')!.url);
+    const rq = queryOf(
+      calls.find(
+        (c) => pathOf(c.url) === '/api/flows/search/records' && queryOf(c.url).source === 'device',
+      )!.url,
+    );
     expect(rq.filter).toBe('port = 443');
     expect(Date.parse(rq.until!) - Date.parse(rq.since!)).toBe(86_400_000);
     expect((await screen.findByTestId('device-search-basis')).textContent).toBe(
@@ -303,7 +307,7 @@ describe('[1.10.0 search, on-prem] the Flows search bar in the device scope', ()
       'TCP flags cannot be searched for on-prem flows: the summaries do not keep it',
     );
     expect(where).not.toContain('q=');
-    expect(calls.some((c) => c.url.includes('/flows/cloud/filter'))).toBe(false);
+    expect(calls.some((c) => c.url.includes('source=cloud'))).toBe(false);
     fireEvent.click(screen.getByTestId('filter-add'));
     const panel = await screen.findByTestId('filter-add-panel');
     expect(panel.textContent).toContain('Exporter');
@@ -339,8 +343,10 @@ describe('[1.10.0 search, on-prem] the Flows search bar in the device scope', ()
       ],
     });
     // the saved filters are checked with the device grammar
-    expect(calls.some((c) => c.url.includes('/flows/device/filter?filter=port+%3D+53'))).toBe(true);
-    expect(calls.some((c) => c.url.includes('/flows/cloud/filter'))).toBe(false);
+    expect(
+      calls.some((c) => c.url.includes('/flows/search/filter?source=device&filter=port+%3D+53')),
+    ).toBe(true);
+    expect(calls.some((c) => c.url.includes('source=cloud'))).toBe(false);
   });
 
   it('the toggle OFF (default): the device page is 1.9 — no bar, no clickable values, no /device/ request', async () => {

@@ -20,7 +20,7 @@ const conns = [mkConn(1, 'Default', { is_default: true, region: 'eu-west-1' })];
 function routes(extra: Route = () => undefined): Route {
   return (m, url, body) =>
     extra(m, url, body) ??
-    (m === 'GET' && url === '/api/aws/connections' ? { status: 200, body: conns } : undefined);
+    (m === 'GET' && url === '/api/cloud/connections' ? { status: 200, body: conns } : undefined);
 }
 
 const type = (id: string, value: string) =>
@@ -67,8 +67,8 @@ describe('[1.10.0] FlowLogSourceForm', () => {
   it('test_required: an enabled source saves only after a successful Test, with its test_id', async () => {
     const calls = mockAwsFetch(
       routes((m, url) => {
-        if (m === 'POST' && url === '/api/aws/flowlogs/test') return { status: 200, body: okTest };
-        if (m === 'POST' && url === '/api/aws/flowlogs/sources')
+        if (m === 'POST' && url === '/api/cloud/test') return { status: 200, body: okTest };
+        if (m === 'POST' && url === '/api/cloud/traffic/sources')
           return { status: 201, body: mkSource(9) };
         return undefined;
       }),
@@ -97,20 +97,20 @@ describe('[1.10.0] FlowLogSourceForm', () => {
     await waitFor(() => expect(screen.getByTestId('flowlog-save')).not.toBeDisabled());
     fireEvent.click(screen.getByTestId('flowlog-save'));
     await waitFor(() => expect(onSaved).toHaveBeenCalled());
-    const test = calls.find((c) => c.url === '/api/aws/flowlogs/test')!.body as {
+    const test = calls.find((c) => c.url === '/api/cloud/test')!.body as {
       source_id: null;
       source: Record<string, unknown>;
     };
     expect(test.source_id).toBeNull();
     expect(test.source).toMatchObject({ bucket: 'example-flow-logs', prefix: 'central/' });
-    const created = calls.find((c) => c.url === '/api/aws/flowlogs/sources')!.body;
+    const created = calls.find((c) => c.url === '/api/cloud/traffic/sources')!.body;
     expect(created).toMatchObject({ enabled: true, test_id: 't_5f0c', prefix: 'central/' });
   });
 
   it('a changed bucket invalidates the Test; the server 422 test_required is explained', async () => {
     mockAwsFetch(
       routes((m, url) =>
-        m === 'PATCH' && url === '/api/aws/flowlogs/sources/1'
+        m === 'PATCH' && url === '/api/cloud/traffic/sources/1'
           ? {
               status: 422,
               body: {
@@ -136,7 +136,7 @@ describe('[1.10.0] FlowLogSourceForm', () => {
   it('a failing Test shows the failing step with its hint and values', async () => {
     mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/flowlogs/test'
+        m === 'POST' && url === '/api/cloud/test'
           ? { status: 200, body: failedListTest }
           : undefined,
       ),
@@ -177,7 +177,7 @@ describe('[1.10.0] FlowLogSourceForm', () => {
   it('Expected IAM policies: fetched when opened, copy buttons per part', async () => {
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/flowlogs/policies'
+        m === 'POST' && url === '/api/cloud/policy'
           ? {
               status: 200,
               body: {
@@ -193,13 +193,13 @@ describe('[1.10.0] FlowLogSourceForm', () => {
     );
     renderForm({ source: mkSource(1) });
     const panel = await screen.findByTestId('flowlog-policies');
-    expect(calls.some((c) => c.url === '/api/aws/flowlogs/policies')).toBe(false);
+    expect(calls.some((c) => c.url === '/api/cloud/policy')).toBe(false);
     (panel as HTMLDetailsElement).open = true;
     fireEvent(panel, new Event('toggle'));
     await waitFor(() => expect(panel.querySelector('[data-policy="reader_policy"]')).toBeTruthy());
     expect(panel.querySelector('[data-policy="bucket_policy"]')).toBeNull();
     expect(within(panel).getByTestId('copy-hop_trust_policy')).toBeInTheDocument();
-    expect(calls.find((c) => c.url === '/api/aws/flowlogs/policies')!.body).toMatchObject({
+    expect(calls.find((c) => c.url === '/api/cloud/policy')!.body).toMatchObject({
       source_id: 1,
       source: { bucket: 'example-flow-logs' },
     });
@@ -240,9 +240,9 @@ describe('[1.10.0 search] A: Store records for search in the source form', () =>
   it('OFF by default; "Run Test" until a Test, then the estimate; turning it on is saved', async () => {
     const calls = mockAwsFetch(
       routes((m, url) => {
-        if (m === 'POST' && url === '/api/aws/flowlogs/test')
+        if (m === 'POST' && url === '/api/cloud/test')
           return { status: 200, body: okTestWithEstimate };
-        if (m === 'PATCH' && url === '/api/aws/flowlogs/sources/1')
+        if (m === 'PATCH' && url === '/api/cloud/traffic/sources/1')
           return { status: 200, body: mkSource(1, { raw_store: true }) };
         return undefined;
       }),
@@ -272,7 +272,7 @@ describe('[1.10.0 search] A: Store records for search in the source form', () =>
   it('a new source is created with raw_store false unless turned on; the toggle is never blocked', async () => {
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/flowlogs/sources'
+        m === 'POST' && url === '/api/cloud/traffic/sources'
           ? { status: 201, body: mkSource(9) }
           : undefined,
       ),

@@ -1,6 +1,6 @@
 // [1.10.0] VPC Flow Logs: every health reason a source can carry reads in words — on Settings › AWS
 // (HealthChip) and in the Flows degradation banner (count null) — in en and he, never a raw code
-// (the banner once showed "limit:aws_flowlogs_max_object_mb"). The plain reasons are read from the
+// (the banner once showed "limit:cloud_traffic_max_object_mb"). The plain reasons are read from the
 // backend's own code, so a new one without text fails here.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

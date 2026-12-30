@@ -36,7 +36,7 @@ const zero = Object.fromEntries(FLOWLOG_COUNTERS.map((k) => [k, 0])) as Record<
   number
 >;
 
-/** api.md "Example POST /api/aws/flowlogs/sources (S3)" as stored. */
+/** api.md "Example POST /api/cloud/traffic/sources (S3)" as stored. */
 export function mkSource(id: number, extra: Partial<FlowLogSource> = {}): FlowLogSource {
   return {
     id,
@@ -416,7 +416,7 @@ export const cloudFlowRoutes: Route = (m, url) => {
   const p = pathOf(url);
   if (p === '/api/flows/cloud/status') return { status: 200, body: cloudStatus };
   // [1.10.0 search] the stand-in analysis; `prt` is the api.md unknown-field example
-  if (p === '/api/flows/cloud/filter') {
+  if (p === '/api/flows/search/filter' && queryOf(url).source === 'cloud') {
     const f = queryOf(url).filter ?? '';
     return / prt /.test(f)
       ? { status: 422, body: { error: prtError } }
@@ -538,7 +538,7 @@ const COARSE: Record<string, keyof FilterCoarse> = {
 };
 
 /**
- * A stand-in for GET /api/flows/cloud/filter in unit tests (the real analysis is the server's): the
+ * A stand-in for GET /api/flows/search/filter?source=cloud in unit tests (the real analysis is the server's): the
  * top-level ` AND ` list of plain `field = value` / `NOT field = value` comparisons become simple
  * conjuncts (code-point positions), anything else one non-simple conjunct.
  */
@@ -634,7 +634,7 @@ export const prtError = {
   ],
 };
 
-/** api.md "Example GET /api/flows/cloud/records?filter=port = 3343 AND instance = sql-node-2…". */
+/** api.md "Example GET /api/flows/search/records?source=cloud?filter=port = 3343 AND instance = sql-node-2…". */
 export const recordA: FlowRecord = {
   id: '48211907',
   start: '2026-12-10T14:10:00Z',
@@ -717,7 +717,7 @@ export function recordPage(
   };
 }
 
-/** api.md "Example GET /api/flows/cloud/suggest?q=web". */
+/** api.md "Example GET /api/flows/search/suggest?source=cloud?q=web". */
 export const suggestWeb: FlowSuggest = {
   field: 'any',
   truncated: false,

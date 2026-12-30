@@ -564,6 +564,26 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       },
     ],
   },
+  // --- [1.11 stage I, H11] Flows → raw flow records (the device source of the search)
+  {
+    id: 'flowRecords',
+    tab: 'flows',
+    titleKey: 'settings3.flowRecordsTitle',
+    feature: ['flows'],
+    terms: ['netflow', 'sflow', 'ipfix', 'raw', 'records', 'search'],
+    fields: [
+      {
+        labelKey: 'settings3.flow_records_enabled',
+        hintKey: 'settings3.flow_records_enabledHint',
+        terms: ['flow_records_enabled'],
+      },
+      {
+        labelKey: 'settings3.flow_records_retention_hours',
+        terms: ['flow_records_retention_hours'],
+      },
+      { labelKey: 'settings3.flow_records_max_per_day', terms: ['flow_records_max_per_day'] },
+    ],
+  },
   // --- New devices
   {
     id: 'newDevices',
@@ -657,7 +677,7 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
   // fall back to the list.
   {
     id: 'awsConnections',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'aws.connections.title',
     hintKey: 'aws.tabIntro',
     terms: ['aws', 'iam', 'connection', 'default', 'account', 'arn'],
@@ -671,7 +691,7 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
   },
   {
     id: 'awsConnection',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'aws.form.titleNew',
     fallback: 'awsConnections',
     terms: [
@@ -715,7 +735,7 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
   },
   {
     id: 'awsCertificate',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'aws.cert.title',
     fallback: 'awsConnections',
     terms: [
@@ -739,7 +759,7 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
   },
   {
     id: 'awsPolicies',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'aws.policies.title',
     hintKey: 'aws.policies.intro',
     fallback: 'awsConnections',
@@ -754,19 +774,19 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
     ],
     fields: [],
   },
-  // --- [1.10] Settings → AWS → AWS inventory: in the index only while `aws_inventory` is ON
+  // --- [1.10] Settings → AWS → AWS inventory: in the index only while `cloud_inventory` is ON
   {
     id: 'awsInventory',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'awsInventory.title',
     hintKey: 'awsInventory.intro',
-    infraFeature: 'aws_inventory',
+    infraFeature: 'cloud_inventory',
     terms: ['aws', 'inventory', 'account', 'region', 'vpc', 'describe', 'cloud map'],
     fields: [
       { labelKey: 'awsInventory.accounts.add', terms: ['account id', 'externalid'] },
       {
         labelKey: 'awsInventory.limits.tagKeys',
-        terms: ['tag', 'aws_inventory_tag_keys'],
+        terms: ['tag', 'cloud_inventory_tag_keys'],
         anchor: 'inv-limits',
       },
       ...INVENTORY_LIMITS.map(({ key: k }) => ({
@@ -777,14 +797,31 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       })),
     ],
   },
-  // --- [1.10.0] Settings → AWS → VPC Flow Logs (only while aws_flow_logs is ON). The source form
+  // --- [1.11 stage I, H12] Settings → Cloud → Cloud devices (only while cloud_inventory is ON)
+  {
+    id: 'cloudDevices',
+    tab: 'cloud',
+    titleKey: 'cloudDevices.title',
+    hintKey: 'cloudDevices.intro',
+    infraFeature: 'cloud_inventory',
+    terms: ['cloud', 'instance', 'vm', 'gateway', 'nat', 'transit', 'device list', 'approve'],
+    fields: [
+      {
+        labelKey: 'cloudDevices.settingLabel',
+        terms: ['cloud_inventory_devices_enabled'],
+        anchor: 'setting-cloud_inventory_devices_enabled',
+      },
+      { labelKey: 'cloudDevices.pendingTitle' },
+    ],
+  },
+  // --- [1.10.0] Settings → AWS → VPC Flow Logs (only while cloud_traffic is ON). The source form
   // is a drawer opened on demand: its results fall back to the card.
   {
     id: 'awsFlowLogs',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'awsFlow.title',
     hintKey: 'awsFlow.intro',
-    feature: ['aws_flow_logs'],
+    feature: ['cloud_traffic'],
     terms: [
       'vpc',
       'flow logs',
@@ -823,7 +860,7 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
       {
         labelKey: 'awsFlow.limits.exposurePorts',
         hintKey: 'awsFlow.limits.exposurePortsHint',
-        terms: ['sensitive', 'ports', 'aws_flowlogs_exposure_sensitive_ports'],
+        terms: ['sensitive', 'ports', 'cloud_traffic_exposure_sensitive_ports'],
         anchor: 'flowlog-limits',
       },
       ...allFlowLogLimits().map(({ key: k }) => ({
@@ -836,10 +873,10 @@ export const SETTINGS_CARDS: SettingsCardDef[] = [
   },
   {
     id: 'awsFlowLogSource',
-    tab: 'aws',
+    tab: 'cloud',
     titleKey: 'awsFlow.form.titleNew',
     fallback: 'awsFlowLogs',
-    feature: ['aws_flow_logs'],
+    feature: ['cloud_traffic'],
     terms: ['vpc', 'flow logs', 's3', 'cloudwatch', 'bucket', 'log group', 'prefix', 'hive'],
     fields: [
       {

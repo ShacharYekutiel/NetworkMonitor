@@ -1,4 +1,4 @@
-"""[1.10.0] part 2: flow-log sources — storage, validation (data-model `aws_flowlog_sources`),
+"""[1.10.0] part 2: flow-log sources — storage, validation (data-model `cloud_traffic_sources`),
 `source_hash` (the Test binding), the API shape and the stats document."""
 
 from __future__ import annotations
@@ -64,17 +64,17 @@ COUNTERS = (
 # counters the Flows banner reports (`degraded`), with the setting to raise when one applies
 DEGRADING = {
     "skipped_old": None,
-    "failed_objects": "aws_flowlogs_retry_failed",
-    "too_large": "aws_flowlogs_max_object_mb",
+    "failed_objects": "cloud_traffic_retry_failed",
+    "too_large": "cloud_traffic_max_object_mb",
     "skipdata": None,
     "parse_errors": None,
-    "deferred_pages": "aws_flowlogs_max_list_pages",
-    "deferred_partitions": "aws_flowlogs_max_partitions",
+    "deferred_pages": "cloud_traffic_max_list_pages",
+    "deferred_partitions": "cloud_traffic_max_partitions",
     "deferred_polls": None,
-    "tail_overflow": "aws_flowlogs_cwl_tail_max",
-    "eni_limit": "aws_flowlogs_max_enis_per_vpc",
-    "vpc_limit": "aws_flowlogs_max_vpcs",
-    "aggregation_overflow": "aws_flowlogs_max_keys_per_batch",
+    "tail_overflow": "cloud_traffic_cwl_tail_max",
+    "eni_limit": "cloud_traffic_max_enis_per_vpc",
+    "vpc_limit": "cloud_traffic_max_vpcs",
+    "aggregation_overflow": "cloud_traffic_max_keys_per_batch",
     "too_old": None,
     "conv_too_old": None,
     "changed_after_read": None,
@@ -153,7 +153,7 @@ HASH_FIELDS = (
 RESET_S3 = ("bucket", "prefix", "bucket_owner")
 RESET_CWL = ("log_group", "stream_prefix")
 
-_SELECT = "SELECT * FROM aws_flowlog_sources"
+_SELECT = "SELECT * FROM cloud_traffic_sources"
 
 
 def _json(v: Any) -> Any:
@@ -204,7 +204,7 @@ _VALS = ", ".join(f"CAST(:{k} AS jsonb)" if k == "access" else f":{k}" for k in 
 
 async def insert(session: Any, row: dict[str, Any]) -> int:
     res = await session.execute(
-        text(f"INSERT INTO aws_flowlog_sources ({_COLS}) VALUES ({_VALS}) RETURNING id"),  # noqa: S608
+        text(f"INSERT INTO cloud_traffic_sources ({_COLS}) VALUES ({_VALS}) RETURNING id"),  # noqa: S608
         _params(row),
     )
     return int(res.scalar_one())
@@ -215,14 +215,14 @@ async def update(session: Any, source_id: int, row: dict[str, Any]) -> None:
         f"{k} = CAST(:{k} AS jsonb)" if k == "access" else f"{k} = :{k}" for k in EDITABLE
     )
     await session.execute(
-        text(f"UPDATE aws_flowlog_sources SET {sets}, updated_at = now() WHERE id = :id"),  # noqa: S608
+        text(f"UPDATE cloud_traffic_sources SET {sets}, updated_at = now() WHERE id = :id"),  # noqa: S608
         {**_params(row), "id": source_id},
     )
 
 
 async def name_taken(session: Any, name: str, exclude: int | None = None) -> bool:
     res = await session.execute(
-        text("SELECT 1 FROM aws_flowlog_sources WHERE lower(name) = lower(:n) AND id <> :x"),
+        text("SELECT 1 FROM cloud_traffic_sources WHERE lower(name) = lower(:n) AND id <> :x"),
         {"n": name, "x": exclude or 0},
     )
     return res.first() is not None
@@ -230,7 +230,7 @@ async def name_taken(session: Any, name: str, exclude: int | None = None) -> boo
 
 async def count(session: Any) -> int:
     return int(
-        (await session.execute(text("SELECT count(*) FROM aws_flowlog_sources"))).scalar_one()
+        (await session.execute(text("SELECT count(*) FROM cloud_traffic_sources"))).scalar_one()
     )
 
 

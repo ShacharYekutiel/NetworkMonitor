@@ -10886,3 +10886,90 @@ the "LDAP (Exchange)" kind reads "LDAP"; Discovery opens with an "Add devices" c
 it); the device form offers the infrastructure credential sections of its kind ("Show all connection types" for
 the rest); the connection health page (where shown) gains SNMP and SSH tables. The AD import's typed domain
 controller with a WinRM credential is deprecated but works unchanged. **Downgrade** to 1.10: nothing to undo.
+
+## [1.11 stage I] Shared cloud layer (migration 0055, PLACEHOLDER `CLOUD-LAYER`)
+
+Design: design-1.11.md §10, §12 (H10–H13). Code: `netmon.migrations.versions.0055_cloud_layer`,
+`netmon.cloud.devices`, `netmon.flows.storage` / `worker` / `search`, `netmon.aws.policies`; API: api.md
+§ "[1.11 stage I] Shared cloud layer".
+
+### Renamed in place (rows, ids, values and ciphertext kept; nothing copied)
+
+| 1.10 | 1.11 | Column changes |
+|---|---|---|
+| `aws_connections` | `cloud_connections` | + `provider text NOT NULL DEFAULT 'aws'` (CHECK `provider IN ('aws')`) |
+| `aws_accounts` | `cloud_accounts` | + `provider`; `account_id` char(12) → varchar(64); the 12-digit check applies to `provider = 'aws'` |
+| `aws_resources` | `cloud_resources` | + `provider`; `vpc_id` → `network`, `region` → `location`; `account_id` varchar(64) |
+| `aws_resource_changes` | `cloud_resource_changes` | as `cloud_resources` |
+| `aws_refresh_id_seq` | `cloud_refresh_id_seq` | — |
+| `aws_flowlog_sources` | `cloud_traffic_sources` | + `provider` |
+| `aws_flowlog_objects` | `cloud_traffic_objects` | — |
+| `aws_flowlog_cwl_tail` | `cloud_traffic_tail` | — |
+| `aws_flow_interfaces` | `cloud_traffic_interfaces` | — |
+| `aws_flow_records` (+ `_id_seq`, day partitions `_pYYYYMMDD`) | `cloud_traffic_records` (+ `_id_seq`, `_pYYYYMMDD`) | — (hypertable or partitioned parent; every partition renamed) |
+
+Constraints, indexes and sequences named after a renamed table follow it (`aws_` → `cloud_` prefix; the resources'
+`…_vpc` index → `…_network`). A partition index whose new name would pass 63 bytes keeps its old name; its comment
+then reads `netmon:name-before-0055:<name>` so the downgrade restores it exactly. Secrets are untouched: their AAD
+is `aad_scope` + field name, not the table name.
+
+### One address index: `cloud_addresses` (replaces `aws_ip_index` and `aws_flow_addresses`)
+
+| Column | Type | Notes |
+|---|---|---|
+| `provider` | text NOT NULL DEFAULT `'aws'` | CHECK `IN ('aws')` |
+| `ip` | inet NOT NULL | |
+| `interface_id` | varchar(64) NOT NULL | 1.10 `eni_id` |
+| `origin` | text NOT NULL | `inventory` (1.10 `aws_ip_index`) or `record` / `learned` / `lookup` (1.10 `aws_flow_addresses`) |
+| `traffic_key` | varchar(128) NULL | 1.10 `cloud_key`; only for non-inventory rows |
+| `account_id`, `location`, `network`, `subnet`, `name`, `kind` | | inventory rows only (`kind`: `private` / `secondary` / `public` / `ipv6`) |
+| `last_seen` | timestamptz NULL | non-inventory rows only |
+
+`cloud_addresses_shape_check` enforces the two row shapes. Unique: (`ip`, `interface_id`) for inventory rows,
+(`traffic_key`, `ip`) for the others. Rows are moved in batches (`batch_size`, as 0050) and the two 1.10 tables are
+dropped; the downgrade recreates them and moves the rows back.
+
+### `flow_exporters`
+
+Kinds `aws_vpc` / `aws_unresolved` → `cloud_network` / `cloud_unresolved` (`flow_exporters_kind_check`); new
+`provider text NULL` (`'aws'` on cloud rows, NULL on device rows; CHECK `(kind = 'device') = (provider IS NULL)`).
+`account_id`, `region` and `vpc_id` keep their names and values: they hold the provider's own identifiers of a
+traffic source (the plan's rename to `location` / `network` was not done, so no index or query of the record
+store changes).
+
+### Sensors
+
+Type `aws_tgw_attachment` → `cloud_resource_state`; config `attachment_id` → `resource_id`, `region` →
+`location`, + `provider` (`aws`) and `resource_type` (`tgw_attachment`). `sensors_type_check` follows. State,
+interval, thresholds, channels and history are unchanged.
+
+### Settings keys (rows renamed: same value, same `updated_at`)
+
+`feature_aws_inventory_enabled` → `feature_cloud_inventory_enabled`, `feature_aws_flow_logs_enabled` →
+`feature_cloud_traffic_enabled`, `aws_inventory_*` → `cloud_inventory_*`, `aws_flowlogs_*` → `cloud_traffic_*`,
+`aws_change_retention_days` → `cloud_change_retention_days`, `aws_deleted_keep_days` → `cloud_deleted_keep_days`.
+The AWS-only keys (`aws_cert_expiring_days`, `aws_http_*`, `aws_stream_*`, `aws_metadata_timeout_s`) keep their
+names. New keys (no row until an admin writes one): `cloud_inventory_devices_enabled` (bool, `false`),
+`flow_records_enabled` (bool, `false`), `flow_records_retention_hours` (int, `24`, 1–720),
+`flow_records_max_per_day` (int, `10000000`, 10 000–1 000 000 000).
+
+### New tables
+
+| Table | Columns | Notes |
+|---|---|---|
+| `cloud_devices` | `id` identity PK, `provider`, `account_id` varchar(64), `location` varchar(32), `type`, `resource_id` varchar(255), `name`, `ips` inet[], `device_id` (FK devices ON DELETE SET NULL), `link` (CHECK `created` \| `joined` \| `pending`), `reason` (CHECK `ip_only` \| `ambiguous`; set iff pending), `candidates` int[], `first_seen`, `last_seen`, `gone_at`, `decided_by`, `decided_at`; UNIQUE (`provider`, `account_id`, `location`, `type`, `resource_id`) | H12; written by `netmon.cloud.devices.sync_account` after an inventory refresh, only while `cloud_inventory_devices_enabled` is ON. The plan's `state` is `link` + `gone_at` (a gone resource keeps its link) |
+| `flow_records` | `time`, `exporter_id`, `in_if`, `out_if`, `src_ip`, `dst_ip`, `protocol`, `src_port`, `dst_port`, `bytes`, `packets` (sampling-corrected), `tcp_flags` | H11; written by the flow collector only while `flow_records_enabled` is ON, bounded per UTC day by `flow_records_max_per_day`; a TimescaleDB hypertable (1-hour chunks) when the extension is there (made on the first maintenance run while the table is empty), else a plain table; retention `flow_records_retention_hours` by the flow maintenance (drop_chunks / batched DELETE) |
+
+### Downgrade of 0055
+
+Refused (`RuntimeError`, "0055 downgrade refused …") while `cloud_devices` or `flow_records` holds a row, unless
+`NETMON_FORCE_DOWNGRADE=1`. Then every step is reversed exactly: the names, the column names and types, the
+constraints and indexes, the two address tables with their rows, the exporter kinds, the sensors' type and config,
+the settings keys; `provider`, `cloud_devices` and `flow_records` are dropped. Devices created for cloud resources
+stay as ordinary devices. Tested byte for byte (rows, columns, constraints, indexes) from the head down to 0054 and
+up again with seed data on TimescaleDB and plain PostgreSQL.
+
+### New audit actions
+
+`cloud_device.approve`, `cloud_device.reject` (entity `cloud_device`). The 1.10 entity names `aws_connection`,
+`aws_flowlog_source` and `aws_account` are kept.

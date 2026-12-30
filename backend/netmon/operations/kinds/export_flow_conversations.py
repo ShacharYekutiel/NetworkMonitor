@@ -1,7 +1,7 @@
 """[1.10.0 search, on-prem] `export.flow_conversations_csv` (architecture § 15.2.34): the matching
 conversation rows of a device-scope flow filter as a background CSV — the same columns, name and
-bytes as the direct `GET /api/flows/device/records.csv`, complete up to
-`aws_flowlogs_export_max_rows` (beyond: `counters.truncated` and a last line saying so). Built page
+bytes as the direct `GET /api/flows/search/records.csv?source=device`, complete up to
+`cloud_traffic_export_max_rows` (beyond: `counters.truncated` and a last line saying so). Built page
 by page through the search guard, cancel between pages. Any role; feature `flows`. Audited
 `flow_conversations.export` (background, the row count)."""
 
@@ -83,8 +83,8 @@ class FlowConversationsCsv:
 
         chk = await self._checked(ctx, data)
         cfg = chk["cfg"]
-        mx = fls.num(cfg, "aws_flowlogs_export_direct_max_rows")
-        w = dsearch.window(ctx.rt, cfg, chk["since"], chk["until"])
+        mx = fls.num(cfg, "cloud_traffic_export_direct_max_rows")
+        w = dsearch.window(ctx.rt, cfg, chk["since"], chk["until"], records=True)
         cond, params = dsearch.where(chk["res"], w, chk["ids"])
         rows: int | None
         try:
@@ -125,8 +125,8 @@ class FlowConversationsCsv:
                 await h.finish("failed", error_code=e.code, error=e.message)
                 return
             ids = await query.exporter_ids(s, data.exporter_id, None)
-        w = dsearch.window(rt, cfg, since, until)
-        mx = fls.num(cfg, "aws_flowlogs_export_max_rows")
+        w = dsearch.window(rt, cfg, since, until, records=True)
+        mx = fls.num(cfg, "cloud_traffic_export_max_rows")
         rows = 0
         truncated = False
         h.progress(0, None)
@@ -146,7 +146,7 @@ class FlowConversationsCsv:
                     return
                 if truncated:
                     line = csv_line(
-                        [f"# truncated: more than {mx} rows (aws_flowlogs_export_max_rows)"]
+                        [f"# truncated: more than {mx} rows (cloud_traffic_export_max_rows)"]
                     )
                     await asyncio.to_thread(wr.write, line.encode("utf-8"))
                 size = await asyncio.to_thread(wr.commit)

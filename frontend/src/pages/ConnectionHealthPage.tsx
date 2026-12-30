@@ -398,8 +398,8 @@ export function ConnectionHealthPage() {
   const d = q.data;
   const any =
     !!d &&
-    (d.aws_connections.length > 0 ||
-      (d.aws_accounts?.length ?? 0) > 0 ||
+    (d.cloud_connections.length > 0 ||
+      (d.cloud_accounts?.length ?? 0) > 0 ||
       (d.infra?.length ?? 0) > 0 ||
       (d.paused_credentials?.length ?? 0) > 0 ||
       (d.snmp?.length ?? 0) > 0 ||
@@ -423,8 +423,8 @@ export function ConnectionHealthPage() {
             ))}
           </div>
           {!any && <Empty>{ti('connHealth.none')}</Empty>}
-          <AwsConnections rows={d.aws_connections} />
-          {d.aws_accounts && <AwsAccounts rows={d.aws_accounts} />}
+          <AwsConnections rows={d.cloud_connections} />
+          {d.cloud_accounts && <AwsAccounts rows={d.cloud_accounts} />}
           {d.infra && <Infra rows={d.infra} />}
           {d.paused_credentials && <Paused rows={d.paused_credentials} />}
           {d.snmp && <Snmp rows={d.snmp} />}

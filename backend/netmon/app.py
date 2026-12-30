@@ -24,10 +24,11 @@ from netmon.api import (  # [3]
     assistant_settings,  # [3b]
     audit,
     auth,
-    aws_connections,  # [4] shared AWS connections
-    aws_flowlogs,  # [1.10.0] part 2: VPC Flow Logs
     chatack,
-    cloud,  # [1.10] AWS inventory (feature aws_inventory)
+    cloud,  # [1.10] AWS inventory (feature cloud_inventory)
+    cloud_common,  # [1.11 stage I] one stepped Test and one policy endpoint of the cloud layer
+    cloud_connections,  # [4] shared AWS connections
+    cloud_traffic,  # [1.10.0] part 2: VPC Flow Logs ([1.11 stage I] cloud traffic logs)
     configbackup,
     conn_profiles,  # [profiles]
     connhealth,  # [idea-S4] connection health (no toggle of its own)
@@ -136,13 +137,13 @@ UPLOAD_PATHS = {"/api/sso/kerberos/keytab"}
 
 def is_upload_path(path: str) -> bool:
     """[4] multipart uploads: the keytab and the Roles Anywhere certificate of a connection
-    (`/api/aws/connections/{id}/cert`)."""
+    (`/api/cloud/connections/{id}/cert`, [1.11 stage I]; `/api/aws/...` in 1.10)."""
     if path in UPLOAD_PATHS:
         return True
     parts = path.split("/")
     return (
         len(parts) == 6
-        and parts[1:4] == ["api", "aws", "connections"]
+        and parts[1:4] == ["api", "cloud", "connections"]
         and parts[4].isdigit()
         and parts[5] == "cert"
     )
@@ -216,11 +217,12 @@ ROUTERS = (
     assistant_chat.router,  # [3b]
     assistant_export.router,  # [1.8.0]
     assistant_settings.router,  # [3b] connection, test, usage, knowledge
-    aws_connections.router,  # [4] shared AWS connections (PR 4-0a; 1.10.0)
-    aws_flowlogs.router,  # [1.10.0] part 2: VPC Flow Logs configuration
-    cloud.router,  # [1.10] AWS inventory (feature aws_inventory)
-    find.router,  # [idea-S2] viewer; on while an infra area or aws_inventory is ON
-    connhealth.router,  # [idea-S4] viewer; on while an infra area or aws_inventory is ON
+    cloud_connections.router,  # [4] shared AWS connections (PR 4-0a; 1.10.0)
+    cloud_traffic.router,  # [1.10.0] part 2: VPC Flow Logs configuration
+    cloud.router,  # [1.10] AWS inventory (feature cloud_inventory)
+    cloud_common.router,  # [1.11 stage I] POST /api/cloud/test, POST /api/cloud/policy
+    find.router,  # [idea-S2] viewer; on while an infra area or cloud_inventory is ON
+    connhealth.router,  # [idea-S4] viewer; on while an infra area or cloud_inventory is ON
     template_sync.router,  # [idea-S5] admin only
     upgrade_report.router,  # [1.11] admin only, read-only
     device_kind.router,  # [1.11 stage B] the one device-kind field

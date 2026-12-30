@@ -29,8 +29,8 @@ ID_RE = {
     "vpc": re.compile(r"^(vpc-[0-9a-f]{8,17}|unresolved:[0-9]+)$"),
     "account": re.compile(r"^[0-9]{12}$"),
 }
-# [1.10.0] the candidates of an ambiguous name: setting `aws_flowlogs_filter_candidates_max`
-CANDIDATES_KEY = "aws_flowlogs_filter_candidates_max"
+# [1.10.0] the candidates of an ambiguous name: setting `cloud_traffic_filter_candidates_max`
+CANDIDATES_KEY = "cloud_traffic_filter_candidates_max"
 ABSENT_FIELDS = {"tcp_flags": "tcp-flags", "flow_direction": "flow-direction"}
 
 
@@ -78,8 +78,8 @@ class _Ctx:
             self.available = bool(self.lookup.available())
         except Exception:  # noqa: BLE001
             self.available = False
-        self.timeout = fls.num(cfg, "aws_flowlogs_lookup_timeout_ms") / 1000
-        self.max_exp = fls.num(cfg, "aws_flowlogs_filter_max_expansion")
+        self.timeout = fls.num(cfg, "cloud_traffic_lookup_timeout_ms") / 1000
+        self.max_exp = fls.num(cfg, "cloud_traffic_filter_max_expansion")
         self.max_cands = fls.num(cfg, CANDIDATES_KEY)
         self.errors: list[fl.FilterError] = []
 
@@ -176,11 +176,11 @@ async def _ids_of(ctx: _Ctx, f: str, v: fl.Value) -> tuple[list[str], str | None
             fl.FilterError(
                 "lookup_timeout",
                 f"The inventory did not answer in time for '{raw}' "
-                "(aws_flowlogs_lookup_timeout_ms)",
+                "(cloud_traffic_lookup_timeout_ms)",
                 v.start,
                 v.end,
                 field=f,
-                setting="aws_flowlogs_lookup_timeout_ms",
+                setting="cloud_traffic_lookup_timeout_ms",
             )
         )
         return None
@@ -215,7 +215,7 @@ async def _pairs(
         await session.execute(
             text(
                 "SELECT i.cloud_key, array_agg(DISTINCT i.if_index) AS ifs FROM "
-                f"aws_flow_interfaces i WHERE {where} GROUP BY i.cloud_key "  # noqa: S608
+                f"cloud_traffic_interfaces i WHERE {where} GROUP BY i.cloud_key "  # noqa: S608
                 "ORDER BY i.cloud_key"
             ),
             params,
@@ -259,8 +259,9 @@ async def _expand(ctx: _Ctx, f: str, ids: list[str]) -> Expansion:
         usids = [int(i.split(":", 1)[1]) for i in ids if i.startswith("unresolved:")]
         rows = await s.execute(
             text(
-                "SELECT id FROM flow_exporters WHERE (kind = 'aws_vpc' AND vpc_id = ANY(:v)) OR "
-                "(kind = 'aws_unresolved' AND source_id = ANY(:u)) ORDER BY id"
+                "SELECT id FROM flow_exporters WHERE (kind = 'cloud_network' AND vpc_id = "
+                "ANY(:v)) OR "
+                "(kind = 'cloud_unresolved' AND source_id = ANY(:u)) ORDER BY id"
             ),
             {"v": vpcs, "u": usids},
         )
@@ -270,7 +271,7 @@ async def _expand(ctx: _Ctx, f: str, ids: list[str]) -> Expansion:
     col = "account_id" if f == "account" else "region"
     rows = await s.execute(
         text(
-            f"SELECT id FROM flow_exporters WHERE kind = 'aws_vpc' AND {col} = ANY(:v) "  # noqa: S608
+            f"SELECT id FROM flow_exporters WHERE kind = 'cloud_network' AND {col} = ANY(:v) "  # noqa: S608
             "ORDER BY id"
         ),
         {"v": ids},
@@ -302,11 +303,11 @@ async def resolve(rt: Any, session: Any, parsed: fl.Parsed, cfg: dict[str, Any])
                     fl.FilterError(
                         "too_many_matches",
                         f"'{v.raw}' matches more than {ctx.max_exp} interfaces / ids "
-                        "(aws_flowlogs_filter_max_expansion)",
+                        "(cloud_traffic_filter_max_expansion)",
                         v.start,
                         v.end,
                         field=c.field,
-                        setting="aws_flowlogs_filter_max_expansion",
+                        setting="cloud_traffic_filter_max_expansion",
                     )
                 )
             if exp.empty():

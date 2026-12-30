@@ -5,8 +5,8 @@ change re-entry").
 
 Two levels, both pure:
 
-- **Connection** (`PATCH /api/aws/connections/{id}`, `POST /api/aws/connections/test` with
-  `connection_id` and a draft `connection`): an endpoint override or the custom proxy URL of the
+- **Connection** (`PATCH /api/cloud/connections/{id}`, `POST /api/cloud/test` target
+  `connection` with `connection_id` and a draft `connection`): an endpoint override or the custom proxy URL of the
   connection is added or changed, or the auth mode changes so that stored material it did not
   use before is now used while any endpoint (the connection's own, or one of a consumer that
   uses the connection) is configured → the stored material must be entered in the same request

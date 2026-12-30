@@ -3,7 +3,7 @@
 
 A `test_id` (128-bit, 30 min, in memory) is bound to `(kind, user id, SHA-256 of the canonical
 connection fields)`; kinds: `assistant`, `kb`, `aws_connection`, `aws_flowlog_source` ([1.10.0]
-part 2: 15 min, `FLOWLOG_TTL`) (later `aws_inventory` …).
+part 2: 15 min, `FLOWLOG_TTL`) (later `cloud_inventory` …).
 The per-admin rate limit (10 tests per 10 min) is shared by every kind."""
 
 from __future__ import annotations

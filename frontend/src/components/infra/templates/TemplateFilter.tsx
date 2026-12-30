@@ -36,18 +36,30 @@ export function TemplateFilter({
   const ti = useInfraT();
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-    <div role="tablist" aria-label={ti('f0.tpl.filter.label')} className={cx(SEG_TRACK, 'inline-flex')} data-testid="tpl-filter">
-      {(['all', 'service'] as const).map((k) => (
-        <button key={k} type="button" role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={tabClass(value === k)}>
-          {ti(`f0.tpl.filter.${k}`)}
-        </button>
-      ))}
-    </div>
-    {count !== undefined && (
-      <span className="text-[13px] text-ink-muted" data-testid="tpl-service-count">
-        {ti('f0.tpl.filter.count', { count })}
-      </span>
-    )}
+      <div
+        role="tablist"
+        aria-label={ti('f0.tpl.filter.label')}
+        className={cx(SEG_TRACK, 'inline-flex')}
+        data-testid="tpl-filter"
+      >
+        {(['all', 'service'] as const).map((k) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={value === k}
+            onClick={() => onChange(k)}
+            className={tabClass(value === k)}
+          >
+            {ti(`f0.tpl.filter.${k}`)}
+          </button>
+        ))}
+      </div>
+      {count !== undefined && (
+        <span className="text-[13px] text-ink-muted" data-testid="tpl-service-count">
+          {ti('f0.tpl.filter.count', { count })}
+        </span>
+      )}
     </div>
   );
 }

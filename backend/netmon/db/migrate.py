@@ -89,21 +89,25 @@ LINEAGE_MARKERS: tuple[tuple[str, str, str | None], ...] = (
     ("operations", "reports", "configured_by"),  # [ops-sched]
     # [1.10.0] `0043_aws_connections` (was `0013_phase4_aws_connections` on the phase4-0a branch,
     # after 1.4.2's 0012; a phase4-0a test database stamped `0013` has this table and is refused)
-    ("aws_connections", "aws_connections", None),
+    # [1.11 stage I] `0055_cloud_layer` renames the AWS tables in place: a marker table is present
+    # under either name ("old|new"; the rename keeps the object, so the lineage is the same)
+    ("aws_connections", "aws_connections|cloud_connections", None),
     # [1.10.0] `0044_aws_inventory` (numbers are taken in the order migrations land on `aws`)
-    ("aws_inventory", "aws_accounts", None),
+    ("aws_inventory", "aws_accounts|cloud_accounts", None),
     # [1.10.0] part 2: `0045_aws_flow_logs` (after 0044_aws_inventory; a database stamped by
     # another numbering of the flow-log migration is refused unchanged)
-    ("aws_flow_logs", "aws_flowlog_sources", None),
+    ("aws_flow_logs", "aws_flowlog_sources|cloud_traffic_sources", None),
     # [idea-S9] shared credential accounts (a database stamped by another numbering is refused)
     ("credential_accounts", "credential_accounts", None),
     # [1.10.0 search] `0048_aws_flow_records`: the column, not the table (the plain-PostgreSQL
     # bootstrap re-creates the table, so only the column is created by the migration alone)
-    ("aws_flow_records", "aws_flowlog_sources", "raw_store"),
+    ("aws_flow_records", "aws_flowlog_sources|cloud_traffic_sources", "raw_store"),
     # [idea-S5] device templates kept in sync
     ("template_sync", "device_template_sync", None),
     # [1.11 stage A] template links for both schemas
     ("template_links", "discovery_rules", None),
+    # [1.11 stage I] the shared cloud layer
+    ("cloud_layer", "cloud_devices", None),
 )
 
 
@@ -116,6 +120,8 @@ def _revision_by_slug(script: ScriptDirectory, slug: str) -> str | None:
 
 
 def _marker_present(sync_conn, table: str, column: str | None) -> bool:  # type: ignore[no-untyped-def]
+    if "|" in table:  # [1.11 stage I] a table renamed by a later migration: either name
+        return any(_marker_present(sync_conn, t, column) for t in table.split("|"))
     if column is None:
         sql = "SELECT to_regclass(:t) IS NOT NULL"
         return bool(sync_conn.execute(text(sql), {"t": f"public.{table}"}).scalar())
@@ -146,9 +152,12 @@ def lineage_mismatch(sync_conn, cfg: Config) -> str | None:  # type: ignore[no-u
         rev = _revision_by_slug(script, slug)
         if rev is None:
             continue
-        present = _marker_present(sync_conn, table, column)
+        names = table.split("|")
+        found = [t for t in names if _marker_present(sync_conn, t, column)]
+        present = bool(found)
         if (rev in reached) != present:
-            obj = f"{table}.{column}" if column else f"table {table}"
+            shown = found[0] if found else names[0]  # the name the database has (1.10's if none)
+            obj = f"{shown}.{column}" if column else f"table {shown}"
             state = "missing" if rev in reached else "present"
             wrong.append(f"{obj} {state} (migration {rev}_{slug})")
     if not wrong:

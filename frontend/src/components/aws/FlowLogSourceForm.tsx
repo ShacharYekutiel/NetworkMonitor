@@ -142,7 +142,7 @@ export function FlowLogSourceForm({
   source: FlowLogSource | null;
   /** a Discover row's prefill (new source only) */
   prefill?: FlowLogSourceIn | null;
-  /** `aws_flowlogs_require_test` (protection, ON by default) */
+  /** `cloud_traffic_require_test` (protection, ON by default) */
   requireTest: boolean;
   onClose: () => void;
   onSaved: (s: FlowLogSource) => void;

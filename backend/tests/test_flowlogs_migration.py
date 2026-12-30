@@ -196,6 +196,6 @@ async def test_upgrade_downgrade(mode: str, rt: Runtime, monkeypatch: pytest.Mon
 def test_lineage_marker() -> None:
     from netmon.db.migrate import LINEAGE_MARKERS
 
-    assert ("aws_flow_logs", "aws_flowlog_sources", None) in LINEAGE_MARKERS
+    assert ("aws_flow_logs", "aws_flowlog_sources|cloud_traffic_sources", None) in LINEAGE_MARKERS
     rev, down = revision_of("P4-FL")
     assert down in _lineage(migration_head()) and rev in _lineage(migration_head())

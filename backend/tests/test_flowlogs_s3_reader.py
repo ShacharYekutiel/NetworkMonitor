@@ -66,10 +66,10 @@ async def test_end_to_end_and_no_reread(rt: Runtime, admin: httpx.AsyncClient, f
     assert out["committed"]["nodata"] == 2
     t = await totals(rt)
     assert t["flow_app_1m"] == 1000 + 2000 + 60 + 60
-    reg = await rows(rt, "SELECT key, state, records FROM aws_flowlog_objects ORDER BY key")
+    reg = await rows(rt, "SELECT key, state, records FROM cloud_traffic_objects ORDER BY key")
     assert [(r.state, r.records) for r in reg] == [("done", 2), ("done", 2)]
     kinds = await rows(rt, "SELECT kind, action, cloud_key FROM flow_exporters ORDER BY ext_key")
-    assert {k.kind for k in kinds} == {"aws_unresolved"}  # v2: no vpc-id, no DescribeFlowLogs
+    assert {k.kind for k in kinds} == {"cloud_unresolved"}  # v2: no vpc-id, no DescribeFlowLogs
     src = await source(rt, sid)
     assert src["health"] in ("ok", "warning") and src["detected"]["layout"] == "plain"
     assert src["stats"]["counters"]["objects"] == 2
@@ -93,7 +93,7 @@ async def test_crash_between_write_and_commit(
     rt.flowlogs.fail_after_write = crash
     out = await poll(rt, sid)
     assert not out["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flowlog_objects") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_objects") == 0
     assert sum((await totals(rt)).values()) == 0
     rt.flowlogs.fail_after_write = None
     rt.flowlogs.reset_state()  # a restart
@@ -138,7 +138,7 @@ async def test_late_old_etag_failed_retry(
     if old_t.date() == rt.clock.now().date():
         assert out["counters"]["skipped_old"] == 1
         st = await scalar(
-            rt, "SELECT state || '/' || reason FROM aws_flowlog_objects WHERE key = :k", k=old
+            rt, "SELECT state || '/' || reason FROM cloud_traffic_objects WHERE key = :k", k=old
         )
         assert st == "skipped/too_old"
     # ETag changed after `done`: counted, not re-read
@@ -154,7 +154,7 @@ async def test_late_old_etag_failed_retry(
     r = (
         await rows(
             rt,
-            "SELECT state, reason, attempts, retry_at FROM aws_flowlog_objects WHERE key = :k",
+            "SELECT state, reason, attempts, retry_at FROM cloud_traffic_objects WHERE key = :k",
             k=k3,
         )
     )[0]
@@ -162,11 +162,13 @@ async def test_late_old_etag_failed_retry(
     before = (await totals(rt))["flow_app_1m"]
     await execute(
         rt,
-        "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
+        "UPDATE cloud_traffic_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
         k=k3,
     )
     out = await poll(rt, sid)
-    assert await scalar(rt, "SELECT state FROM aws_flowlog_objects WHERE key = :k", k=k3) == "done"
+    assert (
+        await scalar(rt, "SELECT state FROM cloud_traffic_objects WHERE key = :k", k=k3) == "done"
+    )
     assert (await totals(rt))["flow_app_1m"] == before + 760
 
 
@@ -176,7 +178,7 @@ async def test_unsupported_bomb_foreign_and_budgets(
     mock = fl_env["mock"]
     await admin.put(
         "/api/settings",
-        json={"aws_flowlogs_max_decompressed_mb": 64, "aws_flowlogs_batch_objects": 1},
+        json={"cloud_traffic_max_decompressed_mb": 64, "cloud_traffic_batch_objects": 1},
     )
     t = rt.clock.now() - timedelta(minutes=15)
     put(mock, build.key("central/", ACCT, REGION, FL, t, ext=".log.parquet"), build.PARQUET)
@@ -192,17 +194,17 @@ async def test_unsupported_bomb_foreign_and_budgets(
     assert c["unsupported_format"] == 1 and c["foreign_keys"] == 1
     assert c["too_large"] == 1 and c["failed_objects"] == 1
     assert out["committed"]["objects"] == 3
-    reasons = {r.reason for r in await rows(rt, "SELECT reason FROM aws_flowlog_objects")}
+    reasons = {r.reason for r in await rows(rt, "SELECT reason FROM cloud_traffic_objects")}
     assert reasons >= {"unsupported_format", "too_large", None}
     src = await source(rt, sid)
-    assert "limit:aws_flowlogs_max_decompressed_mb" in src["health_reasons"]
+    assert "limit:cloud_traffic_max_decompressed_mb" in src["health_reasons"]
     ev = await rows(rt, "SELECT message FROM events WHERE kind = 'system'")
-    assert any("aws_flowlogs_max_decompressed_mb" in e.message for e in ev)
+    assert any("cloud_traffic_max_decompressed_mb" in e.message for e in ev)
 
 
 async def test_list_page_budget_defers(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
     mock = fl_env["mock"]
-    await admin.put("/api/settings", json={"aws_flowlogs_max_list_pages": 3})
+    await admin.put("/api/settings", json={"cloud_traffic_max_list_pages": 3})
     mock.state.s3["page_size"] = 1
     for i in range(4):
         k, b = _obj(rt, 30 - i)
@@ -212,7 +214,7 @@ async def test_list_page_budget_defers(rt: Runtime, admin: httpx.AsyncClient, fl
     assert out["counters"]["deferred_pages"] >= 1
     src = await source(rt, sid)
     assert src["stats"]["counters"]["deferred_pages"] >= 1
-    assert "limit:aws_flowlogs_max_list_pages" in src["health_reasons"]
+    assert "limit:cloud_traffic_max_list_pages" in src["health_reasons"]
 
 
 async def test_hive_v5_vpc_exporters(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
@@ -243,11 +245,11 @@ async def test_hive_v5_vpc_exporters(rt: Runtime, admin: httpx.AsyncClient, fl_e
     )
     ck = f"aws:{ACCT}:{REGION}:{vpc}"
     assert {(e.kind, e.cloud_key, e.action) for e in ex} >= {
-        ("aws_vpc", ck, "accept"),
-        ("aws_vpc", ck, "reject"),
+        ("cloud_network", ck, "accept"),
+        ("cloud_network", ck, "reject"),
     }
     ifs = await rows(
-        rt, "SELECT eni_id, if_index, subnet_id FROM aws_flow_interfaces ORDER BY if_index"
+        rt, "SELECT eni_id, if_index, subnet_id FROM cloud_traffic_interfaces ORDER BY if_index"
     )
     assert [(i.eni_id, i.if_index, i.subnet_id) for i in ifs] == [(A, 1, sub), (B, 2, sub)]
     # the ingress at B is a twin of A's egress only once A's address is known (not learned
@@ -284,7 +286,7 @@ async def test_truncated_body_is_a_failed_read(
     assert any(e.get("truncated") for e in gets(mock))
     r = (
         await rows(
-            rt, "SELECT state, reason, attempts FROM aws_flowlog_objects WHERE key = :k", k=k
+            rt, "SELECT state, reason, attempts FROM cloud_traffic_objects WHERE key = :k", k=k
         )
     )[0]
     assert (r.state, r.reason, r.attempts) == ("failed", "gzip_error", 1)
@@ -293,11 +295,11 @@ async def test_truncated_body_is_a_failed_read(
     assert src["health"] == "warning" and "failed_objects:gzip_error" in src["health_reasons"]
     await execute(
         rt,
-        "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
+        "UPDATE cloud_traffic_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
         k=k,
     )
     out = await poll(rt, sid)
-    assert await scalar(rt, "SELECT state FROM aws_flowlog_objects WHERE key = :k", k=k) == "done"
+    assert await scalar(rt, "SELECT state FROM cloud_traffic_objects WHERE key = :k", k=k) == "done"
     assert (await totals(rt))["flow_app_1m"] == 4060
     assert not any(
         r.startswith("failed_objects:") for r in (await source(rt, sid))["health_reasons"]
@@ -342,7 +344,7 @@ async def test_twin_skip_only_once_addresses_are_known(
     assert out["ok"], out
     assert out["committed"].get("twin_skipped", 0) == 0
     assert (await totals(rt))["flow_app_1m"] == 2 * 1500
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_addresses") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_addresses WHERE origin <> 'inventory'") == 0
 
     # poll 2: ten records of A from a_ip (A's address is learned in this batch) and a new flow
     # A → B in the same batch: its ingress twin is already skipped
@@ -360,7 +362,8 @@ async def test_twin_skip_only_once_addresses_are_known(
     assert (await totals(rt))["flow_app_1m"] == 2 * 1500 + 100 + 700
     learned = await rows(
         rt,
-        "SELECT host(ip) AS ip, eni_id, origin FROM aws_flow_addresses WHERE cloud_key = :ck",
+        "SELECT host(ip) AS ip, interface_id AS eni_id, origin FROM cloud_addresses WHERE "
+        "traffic_key = :ck",
         ck=ck,
     )
     assert [(r.ip, r.eni_id, r.origin) for r in learned] == [(a_ip, A, "learned")]
@@ -386,7 +389,7 @@ async def test_twin_skip_only_once_addresses_are_known(
     # at B add nothing to A
     a_if = await scalar(
         rt,
-        "SELECT if_index FROM aws_flow_interfaces WHERE cloud_key = :ck AND eni_id = :e",
+        "SELECT if_index FROM cloud_traffic_interfaces WHERE cloud_key = :ck AND eni_id = :e",
         ck=ck,
         e=A,
     )
@@ -419,13 +422,13 @@ async def test_sse_kms_denied_object_is_failed_then_retried(
     r = (
         await rows(
             rt,
-            "SELECT state, reason, attempts, retry_at FROM aws_flowlog_objects WHERE key = :k",
+            "SELECT state, reason, attempts, retry_at FROM cloud_traffic_objects WHERE key = :k",
             k=k1,
         )
     )[0]
     assert (r.state, r.reason, r.attempts) == ("failed", "aws_error", 1) and r.retry_at
     assert (await totals(rt))["flow_app_1m"] == 2000 + 60
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     st = (await admin.get("/api/flows/cloud/status")).json()
     assert any(
         d["code"] == "failed_objects" and d["source_id"] == sid and d["count"] == 1
@@ -435,12 +438,14 @@ async def test_sse_kms_denied_object_is_failed_then_retried(
     mock.state.s3["buckets"][BUCKET]["objects"][k1]["kms_denied"] = False
     await execute(
         rt,
-        "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
+        "UPDATE cloud_traffic_objects SET retry_at = now() - interval '1 minute' WHERE key = :k",
         k=k1,
     )
     out = await poll(rt, sid)
     assert out["ok"] and out["committed"]["objects"] == 1
-    assert await scalar(rt, "SELECT state FROM aws_flowlog_objects WHERE key = :k", k=k1) == "done"
+    assert (
+        await scalar(rt, "SELECT state FROM cloud_traffic_objects WHERE key = :k", k=k1) == "done"
+    )
     assert (await totals(rt))["flow_app_1m"] == 1000 + 2000 + 2 * 60
     await poll(rt, sid)
     assert (await totals(rt))["flow_app_1m"] == 1000 + 2000 + 2 * 60
@@ -499,7 +504,7 @@ async def test_all_objects_kms_denied_health_names_the_code(
         mock.state.s3["buckets"][BUCKET]["objects"][k]["kms_denied"] = False
     await execute(
         rt,
-        "UPDATE aws_flowlog_objects SET retry_at = now() - interval '1 minute' "
+        "UPDATE cloud_traffic_objects SET retry_at = now() - interval '1 minute' "
         "WHERE source_id = :s",
         s=sid,
     )
@@ -520,36 +525,36 @@ async def test_deleted_or_disabled_source_leaves_the_connection_chains(
     the source (or disabling it, or the feature OFF) removes it from rt.aws and from `chains`
     (release-1.10 CI: a stale chain of a deleted source showed first in a later test's list)."""
     mock = fl_env["mock"]
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     k1, b1 = _obj(rt, 30)
     put(mock, k1, b1)
     sid = await insert_source(rt)
     assert (await poll(rt, sid))["ok"]
     src = await source(rt, sid)
-    cid = src["connection_id"] or (await admin.get("/api/aws/connections")).json()[0]["id"]
+    cid = src["connection_id"] or (await admin.get("/api/cloud/connections")).json()[0]["id"]
 
     async def consumers() -> list[str]:
-        r = await admin.get(f"/api/aws/connections/{cid}")
+        r = await admin.get(f"/api/cloud/connections/{cid}")
         assert r.status_code == 200, r.text
         return [c["consumer"] for c in r.json()["chains"]]
 
     assert f"flowlog:{sid}" in await consumers()
     # disabled through the API: the chain goes
-    r = await admin.patch(f"/api/aws/flowlogs/sources/{sid}", json={"enabled": False})
+    r = await admin.patch(f"/api/cloud/traffic/sources/{sid}", json={"enabled": False})
     assert r.status_code == 200, r.text
     assert f"flowlog:{sid}" not in await consumers()
     # enabled again and polled: back; deleted: gone
-    await execute(rt, "UPDATE aws_flowlog_sources SET enabled = true WHERE id = :id", id=sid)
+    await execute(rt, "UPDATE cloud_traffic_sources SET enabled = true WHERE id = :id", id=sid)
     assert (await poll(rt, sid))["ok"]
     assert f"flowlog:{sid}" in await consumers()
-    r = await admin.delete(f"/api/aws/flowlogs/sources/{sid}")
+    r = await admin.delete(f"/api/cloud/traffic/sources/{sid}")
     assert r.status_code == 204, r.text
     assert f"flowlog:{sid}" not in await consumers()
     # the feature OFF drops every flow-log consumer
     sid2 = await insert_source(rt, name="qa-second")
     assert (await poll(rt, sid2))["ok"]
     assert f"flowlog:{sid2}" in await consumers()
-    await feats(admin, aws_flow_logs=False)
+    await feats(admin, cloud_traffic=False)
     assert not [c for c in await consumers() if c.startswith("flowlog:")]
 
 

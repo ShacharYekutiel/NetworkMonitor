@@ -9,7 +9,10 @@ import { Notice } from '../../ui';
 export function KerberosFqdnHint({ testId }: { testId: string }) {
   const ti = useInfraT();
   return (
-    <p className="m-0 flex items-start gap-1.5 text-xs text-ink-muted sm:col-span-2" data-testid={testId}>
+    <p
+      className="m-0 flex items-start gap-1.5 text-xs text-ink-muted sm:col-span-2"
+      data-testid={testId}
+    >
       <span className="mt-0.5 shrink-0">
         <StatusGlyph status="unknown" size={13} />
       </span>
@@ -49,7 +52,9 @@ export function otherWarningsL10n(
   l10n: ({ en: string; he: string } | null)[] | null | undefined,
 ): { text: string; l10n: { en: string; he: string } | null }[] {
   return ws.flatMap((e, i) =>
-    typeof e === 'string' && e !== KERBEROS_SHORT_HOST ? [{ text: e, l10n: l10n?.[i] ?? null }] : [],
+    typeof e === 'string' && e !== KERBEROS_SHORT_HOST
+      ? [{ text: e, l10n: l10n?.[i] ?? null }]
+      : [],
   );
 }
 

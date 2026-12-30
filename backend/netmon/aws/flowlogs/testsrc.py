@@ -206,7 +206,7 @@ async def run_test(
         http,
         _cached(awstest.FixedProvider(chain.creds)),
         view,  # type: ignore[arg-type]
-        max_page_bytes=fls.num(cfg, "aws_flowlogs_max_page_mb") * 1024 * 1024,
+        max_page_bytes=fls.num(cfg, "cloud_traffic_max_page_mb") * 1024 * 1024,
         now=rt.clock.now,
     )
     ctx = {"role_arn": reader, "account": ident.get("account"), "region": src["region"]}
@@ -507,7 +507,7 @@ async def _cwl(
     t0 = time.monotonic()
     g_region, g_acct, g_name = srcs.log_group_parts(src["log_group"])
     acct = g_acct or ctx.get("account")
-    from netmon.aws.flowlogs.policies import log_group_arn
+    from netmon.aws.policies import log_group_arn
 
     v = {
         "log_group": src["log_group"],
@@ -582,13 +582,13 @@ async def _cwl_estimate(
     rt: Any, api: LogsApi, now: datetime, fields: list[str], ipv6_share: float
 ) -> dict[str, Any] | None:
     """Events of `[now − 15 min, now − 10 min)` (delivery lag) × 288, paged up to
-    `aws_flowlogs_test_estimate_pages`; the cap reached → a lower bound ("at least")."""
+    `cloud_traffic_test_estimate_pages`; the cap reached → a lower bound ("at least")."""
     from netmon.aws.flowlogs import settings as fls
 
     cfg = _cfg(rt)
     end = int(now.timestamp() * 1000) - 600_000
     start = end - 300_000
-    max_pages = fls.num(cfg, "aws_flowlogs_test_estimate_pages")
+    max_pages = fls.num(cfg, "cloud_traffic_test_estimate_pages")
     events = 0
     token = None
     pages = 0

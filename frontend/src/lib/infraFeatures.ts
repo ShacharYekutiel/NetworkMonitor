@@ -9,7 +9,7 @@ export const INFRA_FEATURE_NAMES = [
   // [infra-S6] are removed (api.md § [1.11 stage D] "What is removed"); H6: `dashboards` and
   // `user_teams` stay two toggles
   // [1.10] AWS inventory and the cloud map (read-only towards AWS; docs/dev/aws-inventory-1.10.md)
-  'aws_inventory',
+  'cloud_inventory',
 ] as const;
 export type InfraFeatureName = (typeof INFRA_FEATURE_NAMES)[number];
 

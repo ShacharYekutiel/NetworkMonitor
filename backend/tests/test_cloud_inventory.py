@@ -122,7 +122,8 @@ async def lab(
     tp.set_transport_factory(fake.transport)
     monkeypatch.setattr(rt.cloud, "autorun", False)  # the test drives every refresh
     r = await admin.put(
-        "/api/settings", json={"feature_aws_inventory_enabled": True, "feature_audit_enabled": True}
+        "/api/settings",
+        json={"feature_cloud_inventory_enabled": True, "feature_audit_enabled": True},
     )
     assert r.status_code == 200, r.text
     conn = await create_ak(admin, mock)
@@ -136,9 +137,9 @@ async def lab(
         yield admin, fake, r.json()
     finally:
         tp.set_transport_factory(None)
-        await admin.put("/api/settings", json={"feature_aws_inventory_enabled": False})
+        await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": False})
         async with rt.sessionmaker() as s:
-            for t in ("aws_ip_index", "aws_resources", "aws_resource_changes"):
+            for t in ("cloud_addresses", "cloud_resources", "cloud_resource_changes"):
                 await s.execute(text(f"DELETE FROM {t}"))  # noqa: S608
             await s.commit()
 
@@ -149,7 +150,7 @@ async def _rows(rt: Runtime, sql: str, **kw: Any) -> list[dict[str, Any]]:
 
 
 async def _live(rt: Runtime) -> dict[tuple[str, str], dict[str, Any]]:
-    rows = await _rows(rt, "SELECT * FROM aws_resources WHERE account_id = :a", a=ACCT)
+    rows = await _rows(rt, "SELECT * FROM cloud_resources WHERE account_id = :a", a=ACCT)
     return {(r["type"], r["resource_id"]): r for r in rows}
 
 
@@ -163,9 +164,12 @@ async def test_baseline_then_changes_then_deleted(rt: Runtime, lab: Any) -> None
     live = await _live(rt)
     assert live[("vpc", "vpc-1")]["name"] == "prod"
     assert live[("subnet", "subnet-2")]["data"]["route_table_id"] == "rtb-main"
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_resource_changes") == [{"n": 0}]
-    ips = await _rows(rt, "SELECT host(ip) AS ip, eni_id, kind, subnet_id, vpc_id, name "
-                          "FROM aws_ip_index ORDER BY ip")  # fmt: skip
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_resource_changes") == [{"n": 0}]
+    ips = await _rows(
+        rt,
+        "SELECT host(ip) AS ip, interface_id AS eni_id, kind, subnet AS subnet_id, "
+        "network AS vpc_id, name FROM cloud_addresses ORDER BY ip",
+    )
     assert [(i["ip"], i["kind"]) for i in ips] == [
         ("10.0.1.10", "private"), ("10.0.1.11", "secondary"), ("3.3.3.3", "public")
     ]  # fmt: skip
@@ -185,7 +189,7 @@ async def test_baseline_then_changes_then_deleted(rt: Runtime, lab: Any) -> None
     await rt.cloud.refresh_account(acct["id"])
     live = await _live(rt)
     assert live[("subnet", "subnet-2")]["deleted_at"] is not None
-    ch = await _rows(rt, "SELECT kind, type, resource_id, change FROM aws_resource_changes "
+    ch = await _rows(rt, "SELECT kind, type, resource_id, change FROM cloud_resource_changes "
                          "ORDER BY id")  # fmt: skip
     assert [(x["kind"], x["type"], x["resource_id"]) for x in ch] == [
         ("updated", "vpc", "vpc-1"), ("deleted", "subnet", "subnet-2")
@@ -196,7 +200,7 @@ async def test_baseline_then_changes_then_deleted(rt: Runtime, lab: Any) -> None
     await rt.cloud.refresh_account(acct["id"])
     live = await _live(rt)
     assert live[("subnet", "subnet-2")]["deleted_at"] is None
-    ch = await _rows(rt, "SELECT kind FROM aws_resource_changes ORDER BY id DESC LIMIT 1")
+    ch = await _rows(rt, "SELECT kind FROM cloud_resource_changes ORDER BY id DESC LIMIT 1")
     assert ch == [{"kind": "created"}]
 
     # status API
@@ -223,8 +227,8 @@ async def test_denied_call_keeps_its_rows_and_only_the_code(rt: Runtime, lab: An
     live = await _live(rt)
     assert live[("vpc", "vpc-1")]["deleted_at"] is None and live[("vpc", "vpc-1")]["missed"] == 0
     assert live[("security_group", "sg-1")]["data"]["rules"]  # rules kept, not "removed"
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_resource_changes") == [{"n": 0}]
-    stored = await _rows(rt, "SELECT status::text AS s FROM aws_accounts WHERE id = :i",
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_resource_changes") == [{"n": 0}]
+    stored = await _rows(rt, "SELECT status::text AS s FROM cloud_accounts WHERE id = :i",
                          i=acct["id"])  # fmt: skip
     assert "SECRETPOLICYDOC" not in stored[0]["s"] and SECRET_MESSAGE not in stored[0]["s"]
 
@@ -269,14 +273,20 @@ async def test_all_regions_and_a_removed_region(rt: Runtime, lab: Any) -> None:
     assert r.status_code == 200, r.text
     st = await rt.cloud.refresh_account(acct["id"])
     assert set(st["regions"]) == {"eu-west-1", "us-east-1"}
-    regions = {x["region"] for x in await _rows(rt, "SELECT DISTINCT region FROM aws_resources")}
+    regions = {
+        x["region"]
+        for x in await _rows(rt, "SELECT DISTINCT location AS region FROM cloud_resources")
+    }
     assert regions == {"eu-west-1", "us-east-1"}
     fake.enabled_regions = ["eu-west-1"]  # a region disabled in AWS: its rows go
     st = await rt.cloud.refresh_account(acct["id"])
     assert set(st["regions"]) == {"eu-west-1"}
-    regions = {x["region"] for x in await _rows(rt, "SELECT DISTINCT region FROM aws_resources")}
+    regions = {
+        x["region"]
+        for x in await _rows(rt, "SELECT DISTINCT location AS region FROM cloud_resources")
+    }
     assert regions == {"eu-west-1"}
-    ips = await _rows(rt, "SELECT DISTINCT region FROM aws_ip_index")
+    ips = await _rows(rt, "SELECT DISTINCT location AS region FROM cloud_addresses")
     assert ips == [{"region": "eu-west-1"}]
 
 
@@ -291,10 +301,10 @@ async def test_delete_or_another_account_id_purges_its_inventory(rt: Runtime, la
     assert r.json()["status"] == {}  # a new baseline for the other account
     fake.account = "444455556666"
     await rt.cloud.refresh_account(acct["id"])
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_resources") != [{"n": 0}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_resources") != [{"n": 0}]
     assert (await c.delete(f"/api/cloud/accounts/{acct['id']}")).status_code == 204
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_resources") == [{"n": 0}]
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_ip_index") == [{"n": 0}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_resources") == [{"n": 0}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_addresses") == [{"n": 0}]
 
 
 @requires_db
@@ -326,7 +336,7 @@ async def test_refresh_now_api_and_viewer(rt: Runtime, lab: Any, viewer: httpx.A
 
 @requires_db
 async def test_feature_off_is_idle(rt: Runtime, admin: httpx.AsyncClient) -> None:
-    r = await admin.put("/api/settings", json={"feature_aws_inventory_enabled": False})
+    r = await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": False})
     assert r.status_code == 200
     assert rt.cloud.on is False and rt.cloud._loop_task is None
     assert (await admin.get("/api/cloud/status")).status_code == 409
@@ -339,25 +349,25 @@ async def test_purge_keeps_recent_and_drops_old(rt: Runtime, lab: Any) -> None:
     del fake.world(REGION)["eni"][0]
     await rt.cloud.refresh_account(acct["id"])
     await rt.cloud.refresh_account(acct["id"])  # eni-1 deleted, its IPs still resolvable
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_ip_index") == [{"n": 3}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_addresses") == [{"n": 3}]
     now = rt.clock.now()
     from datetime import timedelta
 
     async with rt.sessionmaker() as s:
         await inv.purge(s, now + timedelta(days=29), 180, 30)
         await s.commit()
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_ip_index") == [{"n": 3}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_addresses") == [{"n": 3}]
     async with rt.sessionmaker() as s:
         await inv.purge(s, now + timedelta(days=31), 180, 30)
         await s.commit()
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_ip_index") == [{"n": 0}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_addresses") == [{"n": 0}]
     assert ("eni", "eni-1") not in await _live(rt)
-    n_changes = (await _rows(rt, "SELECT count(*) AS n FROM aws_resource_changes"))[0]["n"]
+    n_changes = (await _rows(rt, "SELECT count(*) AS n FROM cloud_resource_changes"))[0]["n"]
     assert n_changes >= 1
     async with rt.sessionmaker() as s:
         await inv.purge(s, now + timedelta(days=181), 180, 30)
         await s.commit()
-    assert await _rows(rt, "SELECT count(*) AS n FROM aws_resource_changes") == [{"n": 0}]
+    assert await _rows(rt, "SELECT count(*) AS n FROM cloud_resource_changes") == [{"n": 0}]
 
 
 @requires_db
@@ -370,24 +380,24 @@ async def test_tag_keys_setting_stores_only_the_listed_tags(rt: Runtime, lab: An
     ]
     await rt.cloud.refresh_account(acct["id"])
     assert "tags" not in (await _live(rt))[("vpc", "vpc-1")]["data"]  # default: none
-    r = await c.put("/api/settings", json={"aws_inventory_tag_keys": ["env", "env"]})
+    r = await c.put("/api/settings", json={"cloud_inventory_tag_keys": ["env", "env"]})
     assert r.status_code == 200, r.text
-    assert (await c.get("/api/settings")).json()["aws_inventory_tag_keys"] == ["env"]
+    assert (await c.get("/api/settings")).json()["cloud_inventory_tag_keys"] == ["env"]
     await rt.cloud.refresh_account(acct["id"])
     assert (await _live(rt))[("vpc", "vpc-1")]["data"]["tags"] == {"env": "production"}
-    r = await c.put("/api/settings", json={"aws_inventory_tag_keys": []})
+    r = await c.put("/api/settings", json={"cloud_inventory_tag_keys": []})
     assert r.status_code == 200, r.text
 
 
 @pytest.mark.parametrize(
     "body",
     [
-        {"aws_inventory_tag_keys": ["bad\nkey"]},
-        {"aws_inventory_tag_keys": [""]},
-        {"aws_inventory_tag_keys": ["k" * 129]},
-        {"aws_inventory_tag_keys": [f"k{i}" for i in range(51)]},
-        {"aws_deleted_keep_days": 0},
-        {"aws_deleted_keep_days": True},
+        {"cloud_inventory_tag_keys": ["bad\nkey"]},
+        {"cloud_inventory_tag_keys": [""]},
+        {"cloud_inventory_tag_keys": ["k" * 129]},
+        {"cloud_inventory_tag_keys": [f"k{i}" for i in range(51)]},
+        {"cloud_deleted_keep_days": 0},
+        {"cloud_deleted_keep_days": True},
     ],
 )
 @requires_db
@@ -399,12 +409,12 @@ async def test_settings_validation(admin: httpx.AsyncClient, body: dict[str, Any
 @requires_db
 async def test_deleted_keep_days_setting(admin: httpx.AsyncClient) -> None:
     keys = ["aws:cloudformation:stack-name", "Cost Center"]
-    body = {"aws_deleted_keep_days": 1, "aws_inventory_tag_keys": keys}
+    body = {"cloud_deleted_keep_days": 1, "cloud_inventory_tag_keys": keys}
     r = await admin.put("/api/settings", json=body)
     assert r.status_code == 200, r.text
     got = (await admin.get("/api/settings")).json()
-    assert got["aws_deleted_keep_days"] == 1
-    assert got["aws_inventory_tag_keys"] == keys
-    body = {"aws_deleted_keep_days": 30, "aws_inventory_tag_keys": []}
+    assert got["cloud_deleted_keep_days"] == 1
+    assert got["cloud_inventory_tag_keys"] == keys
+    body = {"cloud_deleted_keep_days": 30, "cloud_inventory_tag_keys": []}
     r = await admin.put("/api/settings", json=body)
     assert r.status_code == 200, r.text

@@ -266,7 +266,9 @@ describe('[teams-T] Teams tab', () => {
 });
 
 describe('[teams-T] PATCH body (T-B2 comparison)', () => {
-  const body = (p: Partial<{ name: string; description: string; directory_ref: string | null }>) => ({
+  const body = (
+    p: Partial<{ name: string; description: string; directory_ref: string | null }>,
+  ) => ({
     name: 'Network',
     description: '',
     directory_ref: 'CN=Net,OU=G,DC=ex,DC=net',
@@ -276,9 +278,11 @@ describe('[teams-T] PATCH body (T-B2 comparison)', () => {
     const t = { ...TEAMS[1], directory_missing: false };
     expect(teamPatch(t, body({ name: 'Net2' }))).toEqual({ name: 'Net2' });
     expect(teamPatch(t, body({ directory_ref: 'CN=X' }))).toEqual({ directory_ref: 'CN=X' });
-    expect(teamPatch(TEAMS[0], { name: 'Servers', description: 'd', directory_ref: null })).toEqual({
-      description: 'd',
-    });
+    expect(teamPatch(TEAMS[0], { name: 'Servers', description: 'd', directory_ref: null })).toEqual(
+      {
+        description: 'd',
+      },
+    );
   });
   it('a suspended directory team: saving re-sends the reference (the re-save)', () => {
     expect(teamPatch(TEAMS[1], body({}))).toEqual({ directory_ref: 'CN=Net,OU=G,DC=ex,DC=net' });

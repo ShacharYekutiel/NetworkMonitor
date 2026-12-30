@@ -19,6 +19,7 @@ import { horizontalOverflow, raw } from '../lib/lab';
 import { tr } from '../lib/dash';
 import { NETFLOW_PORT, PHASE3, ensureDeviceAt, ensureGroupNamed, expectedFlows, sendFlows, setFeatures } from '../lib/lab3';
 import { shot3b } from '../lib/lab3b';
+import { searchKey } from '../lib/flowsearch';
 
 test.describe.configure({ mode: 'serial' });
 test.skip(!PHASE3, 'phase-3 simulators (NetFlow receiver) not running');
@@ -31,8 +32,8 @@ const FLOOD_N = 60;
 const TOP_N = 50;
 const IF_NAME = 'qa122-uplink';
 const DEVICE_PATHS = [
-  '/api/flows/device/filter', '/api/flows/device/records', '/api/flows/device/records.csv',
-  '/api/flows/device/suggest', '/api/flows/device/records/status',
+  '/api/flows/search/filter?source=device', '/api/flows/search/records?source=device', '/api/flows/search/records.csv?source=device',
+  '/api/flows/search/suggest?source=device', '/api/flows/search/records/status?source=device',
 ];
 const CSV_HEADER = 'time,exporter,device,in_if,in_if_name,out_if,out_if_name,src_ip,src_name,src_port,dst_ip,dst_name,dst_port,protocol,service,packets,bytes,flows';
 
@@ -82,8 +83,9 @@ function deviceRequests(page: Page): string[] {
   const seen: string[] = [];
   page.on('request', (r) => {
     const u = new URL(r.url());
-    if (DEVICE_PATHS.includes(u.pathname) || (u.pathname.startsWith('/api/flows/') && u.searchParams.has('filter')))
-      seen.push(`${r.method()} ${u.pathname}`);
+    const k = searchKey(r.url());
+    if (DEVICE_PATHS.includes(k) || (u.pathname.startsWith('/api/flows/') && u.searchParams.has('filter')))
+      seen.push(`${r.method()} ${k}`);
   });
   return seen;
 }
@@ -97,7 +99,7 @@ test.beforeAll(async () => {
   ex.floodDev = await ensureDeviceAt(api, g.id, FLOOD, FLOOD_NAME);
   const f = (await api.get('/api/settings/public')).features;
   wasFlows = !!f.flows;
-  wasCloud = !!f.aws_flow_logs;
+  wasCloud = !!f.cloud_traffic;
   topConv = (await api.get('/api/settings')).flow_top_conversations ?? 500;
   await setFeatures(api, { flows: true });
   await setToggle(false);
@@ -113,7 +115,7 @@ test.afterAll(async () => {
   if (!api) return;
   await raw(api, 'PUT', '/api/settings', { flows_device_search_enabled: false, flow_top_conversations: topConv }).catch(() => undefined);
   if (sensorId) await raw(api, 'DELETE', `/api/sensors/${sensorId}`).catch(() => undefined);
-  await setFeatures(api, { flows: wasFlows, aws_flow_logs: wasCloud }).catch(() => undefined);
+  await setFeatures(api, { flows: wasFlows, cloud_traffic: wasCloud }).catch(() => undefined);
   await api.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
 });
 
@@ -126,9 +128,9 @@ test('toggle OFF (default) is 1.9: no bar, no clickable values, no Custom, no de
     expect(r.status, p).toBe(422);
     expect(JSON.stringify(r.body.error.details), p).toContain('filter');
   }
-  for (const p of [`/api/flows/device/filter?filter=${encodeURIComponent('port = 443')}`, '/api/flows/device/suggest?q=qa',
-    '/api/flows/device/records/status',
-    `/api/flows/device/records?filter=&since=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&until=${encodeURIComponent(new Date().toISOString())}`]) {
+  for (const p of [`/api/flows/search/filter?source=device&filter=${encodeURIComponent('port = 443')}`, '/api/flows/search/suggest?source=device&q=qa',
+    '/api/flows/search/records/status?source=device',
+    `/api/flows/search/records?source=device&filter=&since=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&until=${encodeURIComponent(new Date().toISOString())}`]) {
     const r = await raw(api, 'GET', p);
     expect(r.status, p).toBe(409);
     expect(r.body.error.code).toBe('feature_disabled');
@@ -193,7 +195,7 @@ test('API: an empty filter = no filter; a conversation filter gives expectedFlow
   const apps = await api.get(`/api/flows/top/applications?${qs({ ...base, filter: f2 })}`);
   expect(Object.fromEntries(apps.items.map((i: any) => [`${i.protocol}/${i.port}`, i.bytes]))).toEqual({ [`${c0.protocol}/${c0.service_port}`]: c0.bytes });
   // every conversation of the scenario through the rows endpoint
-  const rows = await api.get(`/api/flows/device/records?${qs({ filter: `exporter = ${NF_NAME}`, since, until, order: 'asc' })}`);
+  const rows = await api.get(`/api/flows/search/records?source=device&${qs({ filter: `exporter = ${NF_NAME}`, since, until, order: 'asc' })}`);
   const got = (rows.items as any[]).map((r) => [r.src_ip, r.dst_ip, r.protocol, r.src_port + r.dst_port, r.in_if, r.out_if, r.bytes]).sort();
   expect(got).toEqual(e.conversations.map((c: any) => [c.src_ip, c.dst_ip, c.protocol, c.service_port, c.in_if, c.out_if, c.bytes]).sort());
   // (3) exporter = <device name> alone: coarse, today's answer + filter
@@ -207,7 +209,7 @@ test('API: an empty filter = no filter; a conversation filter gives expectedFlow
   expect(fl).toMatchObject({ source: 'conversations', unsearched_bytes: (FLOOD_N - TOP_N) * 1000 });
   expect(fl.total_bytes).toBe(TOP_N * 1000);
   // field_unavailable / unknown name
-  const bad = await raw(api, 'GET', `/api/flows/device/filter?filter=${encodeURIComponent('tcp_flags = syn')}`);
+  const bad = await raw(api, 'GET', `/api/flows/search/filter?source=device&filter=${encodeURIComponent('tcp_flags = syn')}`);
   expect(bad.status).toBe(422);
   expect(bad.body.error.details[0]).toMatchObject({ code: 'field_unavailable', start: 0, end: 9 });
 });
@@ -232,7 +234,7 @@ test('the bar: autocomplete of exporters and interfaces, chips, the Conversation
   await shot3b(page, '122-conversations-table');
   // an interface name known from the exporter's device (snmp_interface sensor if_name): suggested (API and bar),
   // and picked it gives the ifIndex-4 conversation only (10.0.0.7 → 10.0.0.11)
-  const sug = await api.get(`/api/flows/device/suggest?${qs({ field: 'interface', q: 'qa122' })}`);
+  const sug = await api.get(`/api/flows/search/suggest?source=device&${qs({ field: 'interface', q: 'qa122' })}`);
   expect((sug.items as any[]).filter((x) => x.value === IF_NAME).map((x) => ({ field: x.field, value: x.value, label: x.label })))
     .toEqual([{ field: 'interface', value: IF_NAME, label: IF_NAME }]);
   await page.goto(devUrl(''));
@@ -316,7 +318,7 @@ test('saved filters carry the scope: device entries only in the device scope, ol
   await shot3b(page, '122-saved-filters');
   // an entry saved before the scope marker existed (no scope) = cloud
   await setPrefs(page, { flows_saved_filters: [{ name: 'onprem smb', expr: q, scope: 'device' }, { name: 'legacy cloud', expr: 'port = 443' }] });
-  await setFeatures(api, { aws_flow_logs: true });
+  await setFeatures(api, { cloud_traffic: true });
   try {
     await page.goto(devUrl('', { scope: 'device' }));
     await page.getByTestId('saved-open').click();
@@ -328,7 +330,7 @@ test('saved filters carry the scope: device entries only in the device scope, ol
     await expect(dlg.locator('[data-saved]')).toHaveCount(1);
     await expect(dlg.locator('[data-saved="legacy cloud"]')).toBeVisible();
   } finally {
-    await setFeatures(api, { aws_flow_logs: wasCloud });
+    await setFeatures(api, { cloud_traffic: wasCloud });
     await setPrefs(page, { flows_saved_filters: null });
   }
 });

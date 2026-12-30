@@ -1,6 +1,6 @@
 """[1.10.0] part 2: `rt.flowlogs`, the VPC Flow Logs collector (architecture § 15.2.2 / § 15.2.11).
 
-A feature component for `aws_flow_logs`: while ON, one poll task per enabled source at a time
+A feature component for `cloud_traffic`: while ON, one poll task per enabled source at a time
 (never overlapping), a global record budget (token bucket, burst 2×) and read semaphore, and a
 maintenance pass every 5 minutes (register / tail / interface retention, dirty-hour refresh).
 While OFF nothing runs and no AWS request is made; a poll in flight is cancelled at its next
@@ -46,7 +46,7 @@ FALLBACK_ROLLUP_H = 3
 
 
 class FlowLogCollector:
-    features = ("aws_flow_logs",)
+    features = ("cloud_traffic",)
 
     def __init__(self, rt: Runtime) -> None:
         self.rt = rt
@@ -63,7 +63,7 @@ class FlowLogCollector:
         self.changed_seen: set[tuple[int, str, str]] = set()
         self.limits_hit: dict[int, set[str]] = {}
         self.http: dict[tuple[Any, ...], Any] = {}
-        self._slots = asyncio.Semaphore(fls.num(self.cfg, "aws_flowlogs_max_concurrent_reads"))
+        self._slots = asyncio.Semaphore(fls.num(self.cfg, "cloud_traffic_max_concurrent_reads"))
         self._tokens = 0.0
         self._stamp = time.monotonic()
         self.window: deque[tuple[float, int]] = deque(maxlen=512)
@@ -73,7 +73,7 @@ class FlowLogCollector:
 
     # ------------------------------------------------------------ component
     async def start(self, snapshot: dict[str, bool]) -> None:
-        if snapshot.get("aws_flow_logs"):
+        if snapshot.get("cloud_traffic"):
             await self._start()
 
     async def feature_changed(self, name: str, on: bool) -> None:
@@ -131,9 +131,9 @@ class FlowLogCollector:
             log.exception("Loading the flow-log settings failed")
 
     def configure(self, values: dict[str, Any]) -> None:
-        old = fls.num(self.cfg, "aws_flowlogs_max_concurrent_reads")
+        old = fls.num(self.cfg, "cloud_traffic_max_concurrent_reads")
         self.cfg = {**self.cfg, **values}
-        new = fls.num(self.cfg, "aws_flowlogs_max_concurrent_reads")
+        new = fls.num(self.cfg, "cloud_traffic_max_concurrent_reads")
         if new != old:
             self._slots = asyncio.Semaphore(new)
 
@@ -145,7 +145,7 @@ class FlowLogCollector:
 
     async def take_records(self, n: int) -> None:
         """The global records-per-second budget: the reader waits (the data stays in AWS)."""
-        rate = float(fls.num(self.cfg, "aws_flowlogs_max_records_s"))
+        rate = float(fls.num(self.cfg, "cloud_traffic_max_records_s"))
         burst = 2 * rate
         now = time.monotonic()
         self._tokens = min(burst, self._tokens + (now - self._stamp) * rate)
@@ -180,11 +180,11 @@ class FlowLogCollector:
     async def report_prep(self, src: dict[str, Any], counters: Any) -> None:
         """Limits reached while normalising a batch (VPCs, ENIs per VPC, aggregation keys)."""
         for counter, key, what in (
-            ("vpc_limit", "aws_flowlogs_max_vpcs", "sent {n} records to its unresolved exporter "
+            ("vpc_limit", "cloud_traffic_max_vpcs", "sent {n} records to its unresolved exporter "
              "(too many VPCs)"),
-            ("eni_limit", "aws_flowlogs_max_enis_per_vpc", "stored {n} ENIs without an interface "
+            ("eni_limit", "cloud_traffic_max_enis_per_vpc", "stored {n} ENIs without an interface "
              "(too many ENIs in a VPC)"),
-            ("aggregation_overflow", "aws_flowlogs_max_keys_per_batch", "merged {n} records into "
+            ("aggregation_overflow", "cloud_traffic_max_keys_per_batch", "merged {n} records into "
              "\"other\" rows (too many aggregation keys)"),
         ):  # fmt: skip
             n = int(counters.get(counter, 0))
@@ -204,15 +204,15 @@ class FlowLogCollector:
         # the first stored records show their size / oldest record at once (internal pacing)
         await rawstore.refresh_usage_after_write(self.rt, outcome.stored)
         if outcome.dropped:
-            budget = fls.num(self.cfg, "aws_flowlogs_raw_max_records_day")
+            budget = fls.num(self.cfg, "cloud_traffic_raw_max_records_day")
             dropped_today = int((outcome.raw or {}).get("dropped_today") or outcome.dropped)
             msg = (
                 f"Flow-log source '{src['name']}' reached its daily record budget ({budget}): "
                 f"{dropped_today} records were not stored for search today; the summaries are "
-                "complete. Raise aws_flowlogs_raw_max_records_day or set 0 for no limit."
+                "complete. Raise cloud_traffic_raw_max_records_day or set 0 for no limit."
             )
             log.warning("%s", msg)
-            mark = ("aws_flowlogs_raw_max_records_day", budget, src["id"])
+            mark = ("cloud_traffic_raw_max_records_day", budget, src["id"])
             if mark not in self.reported:
                 self.reported.add(mark)
                 await events_svc.write_system_event(self.rt, msg)
@@ -260,10 +260,10 @@ class FlowLogCollector:
         now = time.monotonic()
         async with self.rt.sessionmaker() as s:
             rows = await s.execute(
-                text("SELECT id FROM aws_flowlog_sources WHERE enabled ORDER BY id")
+                text("SELECT id FROM cloud_traffic_sources WHERE enabled ORDER BY id")
             )
             ids = [int(r[0]) for r in rows]
-        poll_s = fls.num(self.cfg, "aws_flowlogs_poll_s")
+        poll_s = fls.num(self.cfg, "cloud_traffic_poll_s")
         for sid in ids if self.autopoll else []:
             if self.due.get(sid, 0.0) > now:
                 continue
@@ -320,7 +320,7 @@ class FlowLogCollector:
             self._http(view),
             provider,
             view,
-            max_page_bytes=fls.num(self.cfg, "aws_flowlogs_max_page_mb") * 1024 * 1024,
+            max_page_bytes=fls.num(self.cfg, "cloud_traffic_max_page_mb") * 1024 * 1024,
             now=self.rt.clock.now,
         )
         return caller, view
@@ -339,7 +339,7 @@ class FlowLogCollector:
         )
         try:
             fl, _ = await api.describe(
-                flt, max_pages=fls.num(self.cfg, "aws_flowlogs_max_list_pages")
+                flt, max_pages=fls.num(self.cfg, "cloud_traffic_max_list_pages")
             )
         except AssistantError as err:
             detected["describe"] = "denied" if err.code == "aws_ec2_access_denied" else "error"
@@ -525,7 +525,7 @@ class FlowLogCollector:
         async with self.rt.sessionmaker() as s:
             v = (
                 await s.execute(
-                    text("SELECT stats -> 'raw' FROM aws_flowlog_sources WHERE id = :id"),
+                    text("SELECT stats -> 'raw' FROM cloud_traffic_sources WHERE id = :id"),
                     {"id": sid},
                 )
             ).scalar()
@@ -544,7 +544,7 @@ class FlowLogCollector:
             n = (
                 await s.execute(
                     text(
-                        "SELECT count(*) FROM aws_flowlog_objects WHERE source_id = :id "
+                        "SELECT count(*) FROM cloud_traffic_objects WHERE source_id = :id "
                         "AND state = 'failed' AND reason <> 'too_large'"
                     ),
                     {"id": sid},
@@ -585,7 +585,7 @@ class FlowLogCollector:
             reasons.append("parse_errors")
         if committed.get("skipdata"):
             reasons.append("skipdata")
-        poll_s = fls.num(self.cfg, "aws_flowlogs_poll_s")
+        poll_s = fls.num(self.cfg, "cloud_traffic_poll_s")
         last_data = stats.get("last_data_at") or stats.get("since")
         if last_data:
             try:
@@ -635,7 +635,7 @@ class FlowLogCollector:
             async with self.rt.sessionmaker() as s:
                 rows = (
                     await s.execute(
-                        text("SELECT id, lookback_h, dirty_hours FROM aws_flowlog_sources")
+                        text("SELECT id, lookback_h, dirty_hours FROM cloud_traffic_sources")
                     )
                 ).all()
                 for r in rows:
@@ -643,8 +643,9 @@ class FlowLogCollector:
                     while True:
                         res = await s.execute(
                             text(
-                                "DELETE FROM aws_flowlog_objects WHERE source_id = :sid AND key IN "
-                                "(SELECT key FROM aws_flowlog_objects WHERE source_id = :sid AND "
+                                "DELETE FROM cloud_traffic_objects WHERE source_id = :sid AND key "
+                                "IN "
+                                "(SELECT key FROM cloud_traffic_objects WHERE source_id = :sid AND "
                                 "key_time < :c LIMIT 10000)"
                             ),
                             {"sid": r.id, "c": cut},
@@ -654,10 +655,13 @@ class FlowLogCollector:
                             break
                 old = now - self.dimension_keep()
                 await s.execute(
-                    text("DELETE FROM aws_flow_interfaces WHERE last_seen < :c"), {"c": old}
+                    text("DELETE FROM cloud_traffic_interfaces WHERE last_seen < :c"), {"c": old}
                 )
                 await s.execute(
-                    text("DELETE FROM aws_flow_addresses WHERE last_seen < :c"), {"c": old}
+                    text(
+                        "DELETE FROM cloud_addresses WHERE origin <> 'inventory' AND last_seen < :c"
+                    ),
+                    {"c": old},
                 )
                 await s.commit()
             await self.refresh_dirty(now)
@@ -675,7 +679,7 @@ class FlowLogCollector:
     def dimension_keep(self) -> timedelta:
         """[1.10.0 search] Dimension rows (cloud exporters, interfaces, addresses) are kept
         while a stored record may still reference them: `max(flow_rollup_retention_days + 1 d,
-        aws_flowlogs_raw_retention_hours + 24 h)` (architecture § 15.2.22)."""
+        cloud_traffic_raw_retention_hours + 24 h)` (architecture § 15.2.22)."""
         from netmon.aws.flowlogs import rawstore
 
         rollup_d = int(self.cfg.get("flow_rollup_retention_days", 30))
@@ -702,7 +706,7 @@ class FlowLogCollector:
         params: dict[str, Any] = {"c": cut}
         if rawstore.state_of(self.rt).mode is not None:  # a record inside the retention
             no_rows += (
-                " AND NOT EXISTS (SELECT 1 FROM aws_flow_records r WHERE r.exporter_id = e.id "
+                " AND NOT EXISTS (SELECT 1 FROM cloud_traffic_records r WHERE r.exporter_id = e.id "
                 "AND r.start_ts >= :raw_cut)"
             )
             params["raw_cut"] = now - timedelta(hours=rawstore.retention_h(self.cfg))
@@ -713,9 +717,9 @@ class FlowLogCollector:
             res = await s.execute(
                 text(
                     "DELETE FROM flow_exporters e WHERE e.kind <> 'device' AND e.last_seen < :c "
-                    "AND ((e.kind = 'aws_unresolved' AND (e.source_id IS NULL OR NOT EXISTS "
-                    "(SELECT 1 FROM aws_flowlog_sources s WHERE s.id = e.source_id))) OR "
-                    "(e.kind = 'aws_vpc' AND NOT (e.cloud_key = ANY(:keys)))) AND "  # noqa: S608
+                    "AND ((e.kind = 'cloud_unresolved' AND (e.source_id IS NULL OR NOT EXISTS "
+                    "(SELECT 1 FROM cloud_traffic_sources s WHERE s.id = e.source_id))) OR "
+                    "(e.kind = 'cloud_network' AND NOT (e.cloud_key = ANY(:keys)))) AND "  # noqa: S608
                     + no_rows
                     + " RETURNING e.id"
                 ),
@@ -730,7 +734,7 @@ class FlowLogCollector:
     async def fill_from_lookup(self, now: datetime, batch: int = 500) -> int:
         """When the inventory lookup is available: fill VPC / subnet / account / region of the
         ENIs seen without them and the ENIs' addresses (origin `lookup`), in batches of 500,
-        each time-boxed like a view (`aws_flowlogs_lookup_timeout_ms`). Off the ingest path:
+        each time-boxed like a view (`cloud_traffic_lookup_timeout_ms`). Off the ingest path:
         later batches resolve these ENIs' VPC through the interface rows."""
         from netmon.aws.flowlogs import names as nm
 
@@ -742,10 +746,11 @@ class FlowLogCollector:
             rows = (
                 await s.execute(
                     text(
-                        "SELECT cloud_key, eni_id, vpc_id, subnet_id FROM aws_flow_interfaces "
+                        "SELECT cloud_key, eni_id, vpc_id, subnet_id FROM cloud_traffic_interfaces "
                         "WHERE vpc_id IS NULL OR subnet_id IS NULL OR NOT EXISTS (SELECT 1 FROM "
-                        "aws_flow_addresses a WHERE a.cloud_key = aws_flow_interfaces.cloud_key "
-                        "AND a.eni_id = aws_flow_interfaces.eni_id) ORDER BY last_seen DESC "
+                        "cloud_addresses a WHERE a.origin <> 'inventory' AND a.traffic_key = "
+                        "cloud_traffic_interfaces.cloud_key AND a.interface_id = "
+                        "cloud_traffic_interfaces.eni_id) ORDER BY last_seen DESC "
                         "LIMIT 50000"
                     )
                 )
@@ -762,7 +767,7 @@ class FlowLogCollector:
                         continue
                     await s.execute(
                         text(
-                            "UPDATE aws_flow_interfaces SET vpc_id = coalesce(vpc_id, :vpc), "
+                            "UPDATE cloud_traffic_interfaces SET vpc_id = coalesce(vpc_id, :vpc), "
                             "subnet_id = coalesce(subnet_id, :sub), account_id = "
                             "coalesce(account_id, :acct), region = coalesce(region, :region), "
                             "resolved_by = coalesce(resolved_by, 'lookup') WHERE cloud_key = :ck "
@@ -781,11 +786,11 @@ class FlowLogCollector:
                     if ip:
                         await s.execute(
                             text(
-                                "INSERT INTO aws_flow_addresses (cloud_key, ip, eni_id, origin, "
-                                "last_seen) VALUES (:ck, CAST(:ip AS inet), :eni, 'lookup', :now) "
-                                "ON CONFLICT (cloud_key, ip) DO UPDATE SET "
-                                "eni_id = EXCLUDED.eni_id,"
-                                " origin = 'lookup', last_seen = EXCLUDED.last_seen"
+                                "INSERT INTO cloud_addresses (traffic_key, ip, interface_id, "
+                                "origin, last_seen) VALUES (:ck, CAST(:ip AS inet), :eni, "
+                                "'lookup', :now) ON CONFLICT (traffic_key, ip) WHERE origin <> "
+                                "'inventory' DO UPDATE SET interface_id = EXCLUDED.interface_id, "
+                                "origin = 'lookup', last_seen = EXCLUDED.last_seen"
                             ),
                             {"ck": r.cloud_key, "ip": ip, "eni": r.eni_id, "now": now},
                         )
@@ -807,7 +812,7 @@ class FlowLogCollector:
             rows = (
                 await s.execute(
                     text(
-                        "SELECT id, dirty_hours FROM aws_flowlog_sources WHERE "
+                        "SELECT id, dirty_hours FROM cloud_traffic_sources WHERE "
                         "cardinality(dirty_hours) > 0"
                     )
                 )
@@ -822,7 +827,7 @@ class FlowLogCollector:
             for r in rows:
                 await s.execute(
                     text(
-                        "UPDATE aws_flowlog_sources SET dirty_hours = ARRAY(SELECT h FROM "
+                        "UPDATE cloud_traffic_sources SET dirty_hours = ARRAY(SELECT h FROM "
                         "unnest(dirty_hours) AS h WHERE NOT (h = ANY(CAST(:done "
                         "AS timestamptz[]))) "
                         "AND h >= :hz) WHERE id = :id"
@@ -861,7 +866,7 @@ class FlowLogCollector:
             )
         return {
             "records_per_s": self.records_per_s(),
-            "budget_per_s": fls.num(self.cfg, "aws_flowlogs_max_records_s"),
+            "budget_per_s": fls.num(self.cfg, "cloud_traffic_max_records_s"),
             "sources": out,
             "degraded": flq.degraded(rows, since, until),
         }

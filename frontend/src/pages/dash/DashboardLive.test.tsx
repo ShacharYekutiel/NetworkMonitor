@@ -146,9 +146,17 @@ describe('[dash-D1] live dashboard view', () => {
     await waitFor(() => expect(screen.getByTestId('value-text').textContent).toBe('1 ms'));
     await waitFor(() => expect(s.valueInterest().filtered).toBe(true));
     const fetches = calls.filter((c) => c.url.endsWith('/data')).length;
-    emit(s, { type: 'sensor.ack', ts: '2026-11-30T10:00:00Z', data: { id: 812, device_id: 7, acknowledgement: { comment: 'on it' } } });
+    emit(s, {
+      type: 'sensor.ack',
+      ts: '2026-11-30T10:00:00Z',
+      data: { id: 812, device_id: 7, acknowledgement: { comment: 'on it' } },
+    });
     await waitFor(() => expect(screen.getByText(/Acknowledged/)).toBeTruthy());
-    emit(s, { type: 'sensor.ack', ts: '2026-11-30T10:01:00Z', data: { id: 812, device_id: 7, acknowledgement: null } });
+    emit(s, {
+      type: 'sensor.ack',
+      ts: '2026-11-30T10:01:00Z',
+      data: { id: 812, device_id: 7, acknowledgement: null },
+    });
     await waitFor(() => expect(screen.queryByText(/Acknowledged/)).toBeNull());
     expect(calls.filter((c) => c.url.endsWith('/data')).length).toBe(fetches);
   });

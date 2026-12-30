@@ -70,7 +70,7 @@ function NotFound() {
 }
 
 /**
- * [1.10] `/cloud` exists only while `aws_inventory` (an infrastructure-line toggle, read from the
+ * [1.10] `/cloud` exists only while `cloud_inventory` (an infrastructure-line toggle, read from the
  * cached /api/settings/public like the menu does) is ON. While OFF it is the very page of any
  * unknown path (`NotFound`); nothing of the cloud page is rendered or requested.
  */
@@ -80,7 +80,7 @@ function CloudRoute() {
     queryFn: endpoints.publicSettings,
     staleTime: 60_000,
   });
-  if (infraFeatureOn(q.data?.features, 'aws_inventory')) return <CloudPage />;
+  if (infraFeatureOn(q.data?.features, 'cloud_inventory')) return <CloudPage />;
   // the settings are still on their way (a reload on /cloud): no error flash meanwhile
   if (q.isPending) return <Loading />;
   return <NotFound />;
@@ -98,7 +98,7 @@ function ConnHealthRoute() {
     queryFn: endpoints.publicSettings,
     staleTime: 60_000,
   });
-  const on = inUse.on || infraFeatureOn(q.data?.features, 'aws_inventory');
+  const on = inUse.on || infraFeatureOn(q.data?.features, 'cloud_inventory');
   if (on) return <ConnectionHealthPage />;
   if (q.isPending || !inUse.loaded) return <Loading />;
   return <NotFound />;
@@ -177,7 +177,7 @@ export function AppRoutes() {
         {/* [3] */}
         <Route path="config-backups" element={<ConfigBackupsPage />} />
         <Route path="flows" element={<FlowsPage />} />
-        {/* [1.10] the AWS cloud map; an unknown path while `aws_inventory` is OFF */}
+        {/* [1.10] the AWS cloud map; an unknown path while `cloud_inventory` is OFF */}
         <Route path="cloud" element={<CloudRoute />} />
         {/* [idea-S4] an unknown path while `connection_health` is OFF */}
         <Route path="connection-health" element={<ConnHealthRoute />} />

@@ -96,7 +96,7 @@ export function AwsConnectionForm({
   connection: AwsConnection | null;
   connections: AwsConnection[];
   assistantOn: boolean;
-  /** [1.10.0] `aws_flow_logs` ON: the s3 / logs / ec2 endpoint overrides are offered */
+  /** [1.10.0] `cloud_traffic` ON: the s3 / logs / ec2 endpoint overrides are offered */
   flowLogsOn?: boolean;
   onClose: () => void;
   onCreated: (c: AwsConnection) => void;

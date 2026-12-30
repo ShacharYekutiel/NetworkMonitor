@@ -100,7 +100,7 @@ export function MenuPanel({
   const dashboards = useInfraFeature('dashboards').on;
   const vms = useInfraFeature('infra_virtualization').on; // [infra-S1]
   const servers = useInfraFeature('infra_servers').on; // [infra-S3]
-  const cloud = useInfraFeature('aws_inventory').on; // [1.10]
+  const cloud = useInfraFeature('cloud_inventory').on; // [1.10]
   // [idea-S4] no toggle of its own: while an infra area or the AWS inventory is ON
   const connHealth = useInfraAreasOn() || cloud;
   const sections = menuSections({ isAdmin, features, dashboards, vms, servers, cloud, connHealth });

@@ -393,7 +393,7 @@ async def records_status(rt: Any, session: Any) -> dict[str, Any]:
         "mode": st.mode,
         "retention_h": ret_h,
         "compress_after_h": (
-            fls.num(cfg, "aws_flowlogs_raw_compress_after_hours") if hyper else None
+            fls.num(cfg, "cloud_traffic_raw_compress_after_hours") if hyper else None
         ),
         "compression": st.compression if hyper else None,
         "table_bytes": u.get("table_bytes"),

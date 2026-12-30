@@ -591,7 +591,7 @@
       "connectionProfiles": "Connection profiles",
       "notificationsGrouping": "Notifications › Grouping",
       "operations": "Operations and exports",
-      "aws": "AWS"
+      "cloud": "Cloud"
     },
     "updateCheck": {
       "title": "New versions",
@@ -861,7 +861,7 @@
     "port_flap": "Port flapping",
     "config_backup": "Configuration backup",
     "new_mac": "New devices",
-    "aws_tgw_attachment": "AWS transit gateway attachment",
+    "cloud_resource_state": "Cloud resource state",
     "win_query": "Windows query (WinRM / PowerShell)",
     "ssh_query": "SSH query",
     "exporter": "Prometheus exporter",
@@ -931,10 +931,12 @@
       "follow_redirects": "Follow redirects",
       "headers": "Request headers"
     },
-    "aws_tgw_attachment": {
-      "account_id": "AWS account (12 digits)",
-      "attachment_id": "Attachment ID (tgw-attach-…)",
-      "region": "Region (optional)"
+    "cloud_resource_state": {
+      "provider": "Cloud provider",
+      "resource_type": "Resource type",
+      "account_id": "Account (AWS: 12 digits)",
+      "resource_id": "Resource ID (tgw-attach-…, i-…, nat-…)",
+      "location": "Location / region (optional)"
     },
     "tcp_port": {
       "port": "Port",
@@ -1035,6 +1037,14 @@
       "value_map_ref": {
         "none": "None (own value map only)",
         "hh3c_error_status": "HPE Comware hardware fault codes"
+      }
+    },
+    "cloud_resource_state": {
+      "resource_type": {
+        "tgw_attachment": "Transit gateway attachment",
+        "tgw": "Transit gateway",
+        "nat_gateway": "NAT gateway",
+        "instance": "Instance (machine)"
       }
     }
   },
@@ -2073,7 +2083,7 @@
       "ai_report_summary": "AI summary in reports",
       "send_config_excerpts": "Send configuration excerpts",
       "alert_severity": "Alert severity",
-      "aws_flow_logs": "AWS VPC Flow Logs"
+      "cloud_traffic": "Cloud traffic logs"
     },
     "desc": {
       "traps": "Receive SNMP traps (v1/v2c/v3) from devices, store and search them.",
@@ -2105,7 +2115,7 @@
       "ai_chat_ask": "Linked administrators can send /ask <question> to the Telegram bot in a private chat.",
       "ai_report_summary": "A short narrative paragraph at the top of reports that opt in.",
       "alert_severity": "Classify every alert as Critical, Major, Minor, Warning or Information, like a professional NMS: tags and counts on Home and Events, a severity filter, notification rules limited to some severities, and a Severity row in email, Telegram and Teams messages. Off: nothing changes.",
-      "aws_flow_logs": "Read VPC Flow Logs from S3 or CloudWatch Logs into the Flows views"
+      "cloud_traffic": "Read cloud traffic logs into the Flows views (AWS: VPC Flow Logs from S3 or CloudWatch Logs)"
     },
     "hint": {
       "needsIngest": "Needs SNMP traps or Syslog to be on to receive anything.",
@@ -2136,7 +2146,7 @@
       "kbAws": "Needs a Knowledge Base in your AWS account.",
       "chatAskChannel": "Enable \"Allow /ask\" on a Telegram channel.",
       "severityMapping": "Once on, the classification is in Settings → General → Alert severity; sensors, notification rules and trap / syslog rules get their severity options.",
-      "awsFlowLogsConfigured": "Configured in Settings → AWS (sources, limits and the expected IAM policies)."
+      "awsFlowLogsConfigured": "Configured in Settings → Cloud (sources, limits and the expected IAM policies)."
     },
     "status": {
       "on": "Active",
@@ -2985,7 +2995,12 @@
     "flows_device_search_enabled": "Search for on-prem flows",
     "flows_device_search_enabledHint": "Adds the search bar, saved filters, the conversation rows and CSV export to the Flows page (on-prem view). Off by default: it searches the per-minute top conversations the collector already keeps; without it the page is as before.",
     "flowSearchLimitsTitle": "Flow search limits",
-    "flowSearchLimitsIntro": "Every flow search runs on the local database with a time limit and a cap on searches at once; the filter language and the CSV exports have their own limits. The same settings apply to the AWS view."
+    "flowSearchLimitsIntro": "Every flow search runs on the local database with a time limit and a cap on searches at once; the filter language and the CSV exports have their own limits. The same settings apply to the AWS view.",
+    "flowRecordsTitle": "Raw flow records (search)",
+    "flow_records_enabled": "Keep raw flow records for the search",
+    "flow_records_enabledHint": "Off by default. On: every NetFlow, IPFIX and sFlow record is also kept for a short time, so the flow search finds small flows too. Off: the search finds the per-minute top conversations only, as before.",
+    "flow_records_retention_hours": "Raw flow records kept (hours)",
+    "flow_records_max_per_day": "Raw flow records stored per day at most"
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -4044,7 +4059,7 @@
       "flow_search": "Searching flows…",
       "flow_requests_replies": "Comparing requests and replies…",
       "flow_filter_check": "Checking the flow filter…",
-      "list_aws_connections": "Reading AWS connections…",
+      "list_cloud_connections": "Reading AWS connections…",
       "list_cloud_resources": "Searching the AWS inventory…",
       "list_cloud_changes": "Reading AWS inventory changes…",
       "list_infra_objects": "Searching virtual machines and hosts…",
@@ -4146,7 +4161,7 @@
         "certificate": "Upload a certificate (or generate a CSR) first.",
         "secret": "Enter the secret access key.",
         "sessionToken": "A temporary key (ASIA…) needs the session token.",
-        "connection": "Add an AWS connection first (Settings → AWS)."
+        "connection": "Add an AWS connection first (Settings → Cloud)."
       },
       "enableNeedsTest": "Run a successful Test connection with these values first.",
       "changeNeedsTest": "Connection fields changed: run Test connection before saving.",
@@ -4338,8 +4353,8 @@
       "reentry": {
         "secret": "The endpoint changed: enter the connection's secret access key again (the stored one) to save or test.",
         "sessionToken": "The endpoint changed: paste the connection's session token again (the stored one) to save or test.",
-        "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the certificate on Settings → AWS, save this endpoint, then upload the certificate and its key again.",
-        "certificateCsr": "The endpoint changed: the connection's certificate was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed. Delete the certificate on Settings → AWS, save this endpoint, then generate a new CSR and upload the issued certificate.",
+        "certificate": "The endpoint changed: the connection's certificate key is only used with the endpoints it was saved with. Upload the certificate's private key below to confirm (it is compared with the stored key and never saved), or delete the certificate on Settings → Cloud, save this endpoint, then upload the certificate and its key again.",
+        "certificateCsr": "The endpoint changed: the connection's certificate was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed. Delete the certificate on Settings → Cloud, save this endpoint, then generate a new CSR and upload the issued certificate.",
         "csr": "The endpoint changed: the connection's pending CSR key is only used with the endpoints it was created with. Delete the CSR, save this endpoint, then generate a new CSR."
       }
     },
@@ -6833,7 +6848,7 @@
       "externalId": "ExternalId",
       "externalIdHint": "Put the same value into the target role's trust policy (sts:ExternalId).",
       "generate": "Generate",
-      "noConnection": "No AWS connection yet: add one in Settings → AWS.",
+      "noConnection": "No AWS connection yet: add one in Settings → Cloud.",
       "current": "Now: {{name}} — {{mode}}",
       "defaultConnection": "the default connection",
       "assistant": {
@@ -6923,8 +6938,8 @@
       "intro": "Requests to the new endpoint would be signed with the stored credentials of the AWS connection “{{name}}”. Enter them again to confirm: they must match the stored values and are not saved anywhere.",
       "secret": "Secret access key of “{{name}}”",
       "sessionToken": "Session token of “{{name}}”",
-      "certificate": "The certificate of “{{name}}” would sign these requests: upload its private key below to confirm (it is compared with the stored key and never saved). Or delete the certificate on Settings → AWS, save this change, then upload it again.",
-      "certificateCsr": "The certificate of “{{name}}” would sign these requests. It was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed: delete it on Settings → AWS, save this change, then generate a new CSR and upload the issued certificate.",
+      "certificate": "The certificate of “{{name}}” would sign these requests: upload its private key below to confirm (it is compared with the stored key and never saved). Or delete the certificate on Settings → Cloud, save this change, then upload it again.",
+      "certificateCsr": "The certificate of “{{name}}” would sign these requests. It was issued for a CSR whose key was created on the server and never left it, so it cannot be confirmed: delete it on Settings → Cloud, save this change, then generate a new CSR and upload the issued certificate.",
       "privateKey": "Private key of the certificate of “{{name}}”",
       "privateKeyStored": "Private key of the stored certificate",
       "privateKeyHint": "The key file (PEM, PKCS#8 or PKCS#1, not encrypted) or its pasted text. It is only compared with the stored key: never saved, logged or shown, and sent with this request only (choose it again for the next one).",
@@ -6933,7 +6948,7 @@
       "privateKeyLoaded": "loaded (not shown, not saved)",
       "privateKeyClear": "Clear",
       "privateKeyTooLarge": "This file is too large for a private key (16 KiB at most).",
-      "csr": "“{{name}}” has a pending CSR: delete it on Settings → AWS, save this change, then generate a new CSR.",
+      "csr": "“{{name}}” has a pending CSR: delete it on Settings → Cloud, save this change, then generate a new CSR.",
       "connection": {
         "secret_access_key": "Enter the secret access key again (Secret access key field).",
         "session_token": "Enter the session token again, or clear it.",
@@ -7266,183 +7281,183 @@
       "exposurePortsInvalid": "Each value must be a port 1–65535, without repeats, at most {{max}} ports."
     },
     "limit": {
-      "aws_flowlogs_poll_s": {
+      "cloud_traffic_poll_s": {
         "label": "Poll interval (s)",
         "reason": "AWS delivers S3 objects every 1–10 minutes; polling faster costs LIST requests and (CloudWatch Logs) re-reads."
       },
-      "aws_flowlogs_max_sources": {
+      "cloud_traffic_max_sources": {
         "label": "Sources",
         "reason": "Bounds the poll tasks of one server."
       },
-      "aws_flowlogs_max_records_s": {
+      "cloud_traffic_max_records_s": {
         "label": "Records per second (all sources)",
         "reason": "CPU share of parsing; separate from the NetFlow collector's budget so flow logs never starve NetFlow."
       },
-      "aws_flowlogs_max_concurrent_reads": {
+      "cloud_traffic_max_concurrent_reads": {
         "label": "Objects read at once",
         "reason": "Memory and bandwidth of objects in flight."
       },
-      "aws_flowlogs_max_object_mb": {
+      "cloud_traffic_max_object_mb": {
         "label": "Object size (MB)",
         "reason": "AWS writes objects of at most 75 MB; a larger one is not a flow-log file."
       },
-      "aws_flowlogs_max_decompressed_mb": {
+      "cloud_traffic_max_decompressed_mb": {
         "label": "Decompressed size per object (MB)",
         "reason": "Decompression-bomb guard per object."
       },
-      "aws_flowlogs_batch_records": {
+      "cloud_traffic_batch_records": {
         "label": "Records per batch",
         "reason": "Memory of one in-flight batch and the size of one transaction."
       },
-      "aws_flowlogs_batch_objects": {
+      "cloud_traffic_batch_objects": {
         "label": "Objects per batch",
         "reason": "The same, for many small objects."
       },
-      "aws_flowlogs_max_list_pages": {
+      "cloud_traffic_max_list_pages": {
         "label": "List pages per poll",
         "reason": "LIST requests per source and poll."
       },
-      "aws_flowlogs_full_list_pages": {
+      "cloud_traffic_full_list_pages": {
         "label": "Full-list threshold (pages)",
         "reason": "Above this a partition is listed per flow-log id."
       },
-      "aws_flowlogs_max_partitions": {
+      "cloud_traffic_max_partitions": {
         "label": "Partitions per poll",
         "reason": "Prefixes listed per source and poll (accounts × regions × days / hours)."
       },
-      "aws_flowlogs_discovery_min": {
+      "cloud_traffic_discovery_min": {
         "label": "Re-discovery (minutes)",
         "reason": "How often accounts and regions under AWSLogs/ are discovered again and partitions fully re-listed."
       },
-      "aws_flowlogs_max_page_mb": {
+      "cloud_traffic_max_page_mb": {
         "label": "AWS response page (MB)",
         "reason": "Size of one AWS response page held in memory."
       },
-      "aws_flowlogs_cwl_max_pages": {
+      "cloud_traffic_cwl_max_pages": {
         "label": "CloudWatch Logs pages per slice",
         "reason": "FilterLogEvents pages per slice before the slice is split."
       },
-      "aws_flowlogs_cwl_tail_max": {
+      "cloud_traffic_cwl_tail_max": {
         "label": "CloudWatch Logs tail ids",
         "reason": "Rows of the exactly-once event-id tail per source."
       },
-      "aws_flowlogs_max_keys_per_batch": {
+      "cloud_traffic_max_keys_per_batch": {
         "label": "Aggregation keys per batch",
         "reason": "Memory of aggregation; past it traffic goes to “other” rows."
       },
-      "aws_flowlogs_max_vpcs": {
+      "cloud_traffic_max_vpcs": {
         "label": "VPCs",
         "reason": "Cloud exporter pairs (accepted / rejected per VPC)."
       },
-      "aws_flowlogs_max_enis_per_vpc": {
+      "cloud_traffic_max_enis_per_vpc": {
         "label": "ENIs per VPC",
         "reason": "Interface rows per VPC (per-minute interface rows grow with it)."
       },
-      "aws_flowlogs_max_addresses_per_eni": {
+      "cloud_traffic_max_addresses_per_eni": {
         "label": "Addresses per ENI",
         "reason": "Learned or looked-up addresses kept per ENI."
       },
-      "aws_flowlogs_retry_failed": {
+      "cloud_traffic_retry_failed": {
         "label": "Retries of a failed object",
         "reason": "Read attempts of an object that failed."
       },
-      "aws_flowlogs_lookup_timeout_ms": {
+      "cloud_traffic_lookup_timeout_ms": {
         "label": "Name lookup time (ms)",
         "reason": "A name lookup never delays a view or ingestion by more."
       },
-      "aws_flowlogs_group_prefix_v4": {
+      "cloud_traffic_group_prefix_v4": {
         "label": "IPv4 grouping prefix",
         "reason": "CIDR grouping of unnamed private IPv4 addresses (flow-only mode)."
       },
-      "aws_flowlogs_group_prefix_v6": {
+      "cloud_traffic_group_prefix_v6": {
         "label": "IPv6 grouping prefix",
         "reason": "The same for IPv6 unique-local addresses."
       },
-      "aws_flowlogs_raw_retention_hours": {
+      "cloud_traffic_raw_retention_hours": {
         "label": "Record retention (hours)",
         "reason": "Records are kept this long for search; space grows linearly (about 0.34 GB per million records a day for each day kept, plain PostgreSQL). Raising it keeps only what was not deleted yet."
       },
-      "aws_flowlogs_raw_max_records_day": {
+      "cloud_traffic_raw_max_records_day": {
         "label": "Daily record budget per source (0 = unlimited)",
         "reason": "A busy VPC writes 10–100 million records a day; the budget caps the space one source can take. Over it the records are counted, not stored, and the summaries stay complete."
       },
-      "aws_flowlogs_raw_compress_after_hours": {
+      "cloud_traffic_raw_compress_after_hours": {
         "label": "Compress after (hours, TimescaleDB)",
         "reason": "TimescaleDB only: older chunks are compressed (8–15× smaller; searches on them decompress); newer chunks stay fast to write while late records still arrive."
       },
-      "aws_flowlogs_raw_chunk_minutes": {
+      "cloud_traffic_raw_chunk_minutes": {
         "label": "Chunk length (minutes, TimescaleDB)",
         "reason": "TimescaleDB chunk length: the unit of retention and compression; applies to new chunks."
       },
-      "aws_flowlogs_raw_partitions_ahead_days": {
+      "cloud_traffic_raw_partitions_ahead_days": {
         "label": "Day partitions ahead (plain PostgreSQL)",
         "reason": "Plain PostgreSQL: day partitions created ahead so storing records never waits for the database to create one."
       },
-      "aws_flowlogs_test_estimate_pages": {
+      "cloud_traffic_test_estimate_pages": {
         "label": "Test estimate pages (CloudWatch Logs)",
         "reason": "CloudWatch Logs pages the source Test reads for the volume estimate (FilterLogEvents requests)."
       },
-      "aws_flowlogs_search_timeout_ms": {
+      "cloud_traffic_search_timeout_ms": {
         "label": "Search time limit (ms)",
         "reason": "The longest one records query may run (a broad filter over a long range on a busy store); past it the query is cancelled and the page says how to narrow it."
       },
-      "aws_flowlogs_search_concurrency": {
+      "cloud_traffic_search_concurrency": {
         "label": "Searches at once",
         "reason": "Records queries running at the same time on this server, so search never takes the database from the rest of NetworkMonitor."
       },
-      "aws_flowlogs_search_page_max": {
+      "cloud_traffic_search_page_max": {
         "label": "Records per page (max)",
         "reason": "Rows of one records page (browser memory and response size)."
       },
-      "aws_flowlogs_filter_max_chars": {
+      "cloud_traffic_filter_max_chars": {
         "label": "Filter length (characters)",
         "reason": "Length of one filter expression: it travels in links, and parsing time grows with it."
       },
-      "aws_flowlogs_filter_max_terms": {
+      "cloud_traffic_filter_max_terms": {
         "label": "Comparisons per filter",
         "reason": "Comparisons in one expression (query size and planning time)."
       },
-      "aws_flowlogs_filter_max_depth": {
+      "cloud_traffic_filter_max_depth": {
         "label": "Nesting depth",
         "reason": "Nesting of parentheses and NOT (parser recursion)."
       },
-      "aws_flowlogs_filter_max_in_values": {
+      "cloud_traffic_filter_max_in_values": {
         "label": "Values per IN (…)",
         "reason": "Values in one IN (…) list."
       },
-      "aws_flowlogs_filter_max_expansion": {
+      "cloud_traffic_filter_max_expansion": {
         "label": "ENIs per name (max)",
         "reason": "ENIs or ids one name or subnet may expand to (query size)."
       },
-      "aws_flowlogs_suggest_window_min": {
+      "cloud_traffic_suggest_window_min": {
         "label": "Autocomplete window (minutes)",
         "reason": "Addresses and ports are suggested from the records of this recent window (a scan of that window per keystroke)."
       },
-      "aws_flowlogs_suggest_timeout_ms": {
+      "cloud_traffic_suggest_timeout_ms": {
         "label": "Autocomplete time limit (ms)",
         "reason": "Autocomplete must stay interactive; past it the list shows what the inventory gave."
       },
-      "aws_flowlogs_export_direct_max_rows": {
+      "cloud_traffic_export_direct_max_rows": {
         "label": "Direct CSV rows (max)",
         "reason": "Rows of a CSV downloaded while the browser waits; more are prepared in the background."
       },
-      "aws_flowlogs_export_max_rows": {
+      "cloud_traffic_export_max_rows": {
         "label": "Background CSV rows (max)",
         "reason": "Rows of one background CSV (disk; the export space limits also apply)."
       },
-      "aws_flowlogs_filter_errors_max": {
+      "cloud_traffic_filter_errors_max": {
         "label": "Filter errors shown (max)",
         "reason": "Errors one invalid filter reports at once; the answer gives the total when it lists fewer."
       },
-      "aws_flowlogs_filter_candidates_max": {
+      "cloud_traffic_filter_candidates_max": {
         "label": "Candidates per ambiguous name (max)",
         "reason": "Matches listed for an ambiguous name in a filter; the answer gives the total when it lists fewer."
       },
-      "aws_flowlogs_lookup_max": {
+      "cloud_traffic_lookup_max": {
         "label": "Suggestions per list (max)",
         "reason": "The most names or values one autocomplete list may ask for; each list is one query."
       },
-      "aws_flowlogs_exposure_top_sources": {
+      "cloud_traffic_exposure_top_sources": {
         "label": "Top sources per exposure row",
         "reason": "Public source addresses listed per row; the rest are counted as \"and K more\", never dropped silently."
       }
@@ -7625,7 +7640,7 @@
       "clickHint": "Click any value in the tables to add it; Alt-click to exclude it.",
       "beyondTitle": "Part of the range is older than the stored records",
       "noStoreTitle": "No source stores records for search",
-      "noStore": "This filter needs the stored records. Turn on \"Store records for search\" for a source in Settings → AWS → VPC Flow Logs; until then filter by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT.",
+      "noStore": "This filter needs the stored records. Turn on \"Store records for search\" for a source in Settings → Cloud → VPC Flow Logs; until then filter by account, region, VPC, subnet, ENI, source and ACCEPT/REJECT.",
       "fields": {
         "instance": {
           "name": "Instance",
@@ -7912,31 +7927,31 @@
       "tagKeysHint": "One AWS tag key per line (at most {{max}}); these tags are stored with each resource."
     },
     "limit": {
-      "aws_inventory_interval_min": {
+      "cloud_inventory_interval_min": {
         "label": "Refresh interval (minutes)",
         "reason": "How often each enabled account is read."
       },
-      "aws_change_retention_days": {
+      "cloud_change_retention_days": {
         "label": "Change history (days)",
         "reason": "How long detected changes are kept."
       },
-      "aws_deleted_keep_days": {
+      "cloud_deleted_keep_days": {
         "label": "Keep deleted resources (days)",
         "reason": "How long a resource that disappeared from AWS stays visible as deleted."
       },
-      "aws_inventory_max_pages": {
+      "cloud_inventory_max_pages": {
         "label": "Max pages per call",
         "reason": "Stops a single listing call after this many pages (marked as truncated)."
       },
-      "aws_inventory_concurrency": {
+      "cloud_inventory_concurrency": {
         "label": "Parallel calls",
         "reason": "AWS calls run at the same time; lower it if AWS throttles."
       },
-      "aws_inventory_max_row_kb": {
+      "cloud_inventory_max_row_kb": {
         "label": "Max resource size (KB)",
         "reason": "Larger resource records are stored trimmed."
       },
-      "aws_inventory_max_page_mb": {
+      "cloud_inventory_max_page_mb": {
         "label": "Max response page (MB)",
         "reason": "Protects memory from unusually large AWS responses."
       }
@@ -8017,8 +8032,8 @@
     },
     "empty": {
       "title": "No inventory yet",
-      "text": "No inventory yet — add an account in Settings → AWS.",
-      "action": "Open Settings → AWS"
+      "text": "No inventory yet — add an account in Settings → Cloud.",
+      "action": "Open Settings → Cloud"
     },
     "map": {
       "hint": "Click a VPC to show or hide its network interfaces; click any other object for its details.",
@@ -8466,6 +8481,39 @@
       "title": "Devices seen on the network",
       "when": "Addresses that appeared on the network and are not monitored yet: add them from New devices.",
       "action": "Open new devices"
+    }
+  },
+  "cloudTab": {
+    "provider": {
+      "aws": "AWS"
+    }
+  },
+  "cloudDevices": {
+    "title": "Cloud devices",
+    "intro": "Cloud machines (instances) and gateways (NAT, transit) in the device list. A cloud resource joins an existing device by itself only when both its address and its name match that one device; any other match waits below for your decision. No sensor is ever added to a cloud device.",
+    "settingLabel": "Add cloud machines and gateways to the device list",
+    "pendingTitle": "Matches to approve ({{n}})",
+    "total": "{{n}} cloud resources linked to the device list",
+    "noPending": "No match is waiting for approval.",
+    "approve": "Same device",
+    "reject": "Separate device",
+    "approved": "Joined to the chosen device.",
+    "rejected": "A separate device was added.",
+    "col": {
+      "resource": "Cloud resource",
+      "type": "Type",
+      "addresses": "Addresses",
+      "reason": "Why it waits",
+      "candidate": "Possible device"
+    },
+    "reason": {
+      "ip_only": "Only the address matches",
+      "ambiguous": "Several devices match"
+    },
+    "type": {
+      "instance": "Instance (machine)",
+      "nat_gateway": "NAT gateway",
+      "tgw": "Transit gateway"
     }
   }
 }

@@ -1,5 +1,5 @@
 // [1.10.0] Settings → AWS → *VPC Flow Logs* (architecture § 15.2.15), shown only while
-// `aws_flow_logs` is ON: the sources with health, lag and last poll; Edit, Test, Poll now,
+// `cloud_traffic` is ON: the sources with health, lag and last poll; Edit, Test, Poll now,
 // Enable / Disable, Delete; *Add source*, *Discover flow logs*; the Limits section.
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -159,7 +159,7 @@ export function FlowLogSourcesCard({ settings }: { settings: Settings }) {
   const qc = useQueryClient();
   const toast = useToast();
   const requireTest =
-    (settings as unknown as Record<string, unknown>).aws_flowlogs_require_test !== false;
+    (settings as unknown as Record<string, unknown>).cloud_traffic_require_test !== false;
   const q = useQuery({ queryKey: qkFlowLogs.sources, queryFn: endpointsFlowLogs.sources });
   const [editing, setEditing] = useState<Editing>(null);
   const [discover, setDiscover] = useState(false);

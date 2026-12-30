@@ -3,8 +3,8 @@ equal the flow-log clients' operation allowlist minus the credential calls."""
 
 from __future__ import annotations
 
+from netmon.aws import policies as pol
 from netmon.aws import transport as tp
-from netmon.aws.flowlogs import policies as pol
 
 S3 = {
     "destination": "s3",
@@ -29,7 +29,7 @@ OP_ACTIONS = {
 
 
 def test_s3_vector() -> None:
-    out = pol.render(S3, None, {}, reader_account="123456789010")
+    out = pol.render_traffic_source(S3, None, {}, reader_account="123456789010")
     st = {s["Sid"]: s for s in out["reader_policy"]["Statement"]}
     assert st["NetMonitorFlowLogsList"]["Resource"] == "arn:aws:s3:::example-flow-logs"
     assert st["NetMonitorFlowLogsList"]["Condition"] == {
@@ -47,7 +47,7 @@ def test_s3_vector() -> None:
     }
     assert out["bucket_policy"] is None
     assert any("bucket owner equals" in n for n in out["notes"])
-    empty = pol.render({**S3, "prefix": ""}, None, {})
+    empty = pol.render_traffic_source({**S3, "prefix": ""}, None, {})
     assert {s["Sid"]: s for s in empty["reader_policy"]["Statement"]}["NetMonitorFlowLogsRead"][
         "Resource"
     ] == "arn:aws:s3:::example-flow-logs/AWSLogs/*"
@@ -55,7 +55,7 @@ def test_s3_vector() -> None:
 
 def test_cross_account_bucket_policy_and_kms() -> None:
     role = "arn:aws:iam::444455556666:role/netmon-flowlogs-reader"
-    out = pol.render(
+    out = pol.render_traffic_source(
         {
             **S3,
             "kms_key_arn": "arn:aws:kms:eu-west-1:123456789010:key/abc",
@@ -69,15 +69,17 @@ def test_cross_account_bucket_policy_and_kms() -> None:
 
 
 def test_cwl_vector() -> None:
-    out = pol.render(CWL, None, {}, reader_account="123456789010")
+    out = pol.render_traffic_source(CWL, None, {}, reader_account="123456789010")
     st = out["reader_policy"]["Statement"][0]
     assert st["Resource"] == "arn:aws:logs:eu-west-1:123456789010:log-group:/aws/vpc/flowlogs:*"
 
 
 def test_actions_equal_the_allowlist() -> None:
     rendered = pol.actions(
-        pol.render(S3, None, {}, reader_account="1" * 12)["reader_policy"]
-    ) | pol.actions(pol.render(CWL, None, {}, reader_account="1" * 12)["reader_policy"])
+        pol.render_traffic_source(S3, None, {}, reader_account="1" * 12)["reader_policy"]
+    ) | pol.actions(
+        pol.render_traffic_source(CWL, None, {}, reader_account="1" * 12)["reader_policy"]
+    )
     allowed = {OP_ACTIONS[o] for o in tp.FLOWLOG_OPERATIONS - tp.CREDENTIAL_OPERATIONS}
     assert rendered == allowed
     assert set(OP_ACTIONS) == set(tp.FLOWLOG_OPERATIONS - tp.CREDENTIAL_OPERATIONS)

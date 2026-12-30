@@ -1,7 +1,7 @@
 """[ש6 flows] The assistant's read-only tools over the flow search (netmon.assistant
 .tools_flowsearch): `flow_search`, `flow_requests_replies`, `flow_filter_check`.
 
-- gates: offered only while the assistant and a scope are ON (`aws_flow_logs`; `flows` +
+- gates: offered only while the assistant and a scope are ON (`cloud_traffic`; `flows` +
   `flows_device_search_enabled`), the rr tool the AWS scope only; with the features OFF the offered
   tools are exactly the earlier ones; the device switch is read again at call time;
 - the cloud 3343 walkthrough through the rr tool (the fixtures of test_flowlogs_rr): "received 900,
@@ -62,7 +62,7 @@ def g(device: bool = False, **features: bool) -> tools.GateInfo:
     )
 
 
-CLOUD = {**ALL_ON, "aws_flow_logs": True}
+CLOUD = {**ALL_ON, "cloud_traffic": True}
 
 
 def _offered(gi: tools.GateInfo) -> set[str]:
@@ -85,11 +85,11 @@ def test_gates_and_the_unchanged_tool_list() -> None:
     assert _offered(g(device=True, **{**ALL_ON, "flows": False})) == set()  # the setting alone
     reasons = {s["name"]: s["reason"] for s in tools.status(g(**ALL_ON))}
     assert reasons["flow_search"] == f"setting_off:{DEV}"
-    assert reasons["flow_requests_replies"] == "feature_off:aws_flow_logs"
+    assert reasons["flow_requests_replies"] == "feature_off:cloud_traffic"
     reasons = {s["name"]: s["reason"] for s in tools.status(g(**{**ALL_ON, "flows": False}))}
-    assert reasons["flow_filter_check"] == "feature_off:aws_flow_logs"
+    assert reasons["flow_filter_check"] == "feature_off:cloud_traffic"
     # with the features OFF the offered tools (and their order) are exactly the earlier ones
-    for feats_ in ({}, ALL_ON, {**ALL_ON, "aws_inventory": True}):
+    for feats_ in ({}, ALL_ON, {**ALL_ON, "cloud_inventory": True}):
         offered = [t.name for t in tools.available(g(**feats_))]
         assert not set(offered) & MINE
         assert offered == [n for n in tools.ORDER if n in offered]
@@ -155,7 +155,7 @@ async def test_search_tools_say_how_far_back_the_records_go(
     now = rt.clock.now()
     until = now.isoformat()
     async with rt.sessionmaker() as session:
-        ret = fls.num(await fls.load(session), "aws_flowlogs_raw_retention_hours")
+        ret = fls.num(await fls.load(session), "cloud_traffic_raw_retention_hours")
     wide = (now - timedelta(hours=ret + 2)).isoformat()
     s_args = {"scope": "cloud", "filter": "port = 3343", "view": "talkers", "since": wide,
               "until": until}  # fmt: skip
@@ -175,7 +175,7 @@ async def test_search_tools_say_how_far_back_the_records_go(
     inside = {**s_args, "since": t0.isoformat(), "until": (t0 + timedelta(minutes=5)).isoformat()}
     await execute(  # the source stored its first records before t0
         rt,
-        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
+        "UPDATE cloud_traffic_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
         "CAST(:t AS jsonb)) WHERE id = :i",
         t=json.dumps(_iso(t0 - timedelta(hours=1))),
         i=sid,
@@ -191,14 +191,14 @@ async def test_search_tools_say_how_far_back_the_records_go(
     # first batch was stored (owner's AWS retest: "from 01:27" while the records start 01:07)
     await execute(  # a new source: its first batch stored 20 minutes after its first record
         rt,
-        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
+        "UPDATE cloud_traffic_sources SET stats = jsonb_set(stats, '{raw,first_stored_at}', "
         "CAST(:t AS jsonb)) WHERE id = :i",
         t=json.dumps(_iso(t0 + timedelta(minutes=20))),
         i=sid,
     )
     async with rt.sessionmaker() as session:
         first = (
-            await session.execute(text("SELECT min(start_ts) FROM aws_flow_records"))
+            await session.execute(text("SELECT min(start_ts) FROM cloud_traffic_records"))
         ).scalar_one()
     assert first == t0
     res = await call(rt, "flow_search", early, g=g(**CLOUD))
@@ -344,7 +344,7 @@ async def test_cloud_3343_through_the_rr_tool(
     assert res.envelope["data"]["basis"] == "summaries"
     _clean(res)
     # the feature OFF: not offered, nothing runs
-    off = g(**{**CLOUD, "aws_flow_logs": False})
+    off = g(**{**CLOUD, "cloud_traffic": False})
     res = await call(rt, "flow_requests_replies", args, g=off)
     assert res.error == "feature_disabled"
 
@@ -394,19 +394,19 @@ async def test_rr_errors_and_the_guard(
     # the guard's statement timeout (data, so the slow expression runs)
     _scenario(rt, fl_env["mock"], "heartbeat_3343", minutes=5, red_at=1, red_replies=[0])
     assert (await poll(rt, sid))["ok"]
-    await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 100})
+    await admin.put("/api/settings", json={"cloud_traffic_search_timeout_ms": 100})
     monkeypatch.setattr(rr, "EPOCH", "(SELECT TIMESTAMPTZ '2000-01-01' FROM pg_sleep(0.5))")
     res = await call(rt, "flow_requests_replies", {"filter": "port = 3343", **rng}, g=g(**CLOUD))
     assert res.error == "timeout"
     assert res.envelope["detail"].startswith("search_timeout:")
-    assert "aws_flowlogs_search_timeout_ms" in res.envelope["detail"]
+    assert "cloud_traffic_search_timeout_ms" in res.envelope["detail"]
 
 
 @requires_db
 async def test_busy_and_readonly(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
     await _source(rt, admin)
-    await admin.put("/api/settings", json={"aws_flowlogs_search_concurrency": 1,
-                                           "aws_flowlogs_search_timeout_ms": 200})  # fmt: skip
+    await admin.put("/api/settings", json={"cloud_traffic_search_concurrency": 1,
+                                           "cloud_traffic_search_timeout_ms": 200})  # fmt: skip
     async with rt.sessionmaker() as s:
         cfg = await fls.load(s)
     held, done = asyncio.Event(), asyncio.Event()
@@ -427,7 +427,7 @@ async def test_busy_and_readonly(rt: Runtime, admin: httpx.AsyncClient, fl_env: 
             res = await call(rt, name, args, g=g(**CLOUD))
             assert res.error == "timeout", (name, res.envelope)
             assert res.envelope["detail"].startswith("search_busy:")
-            assert "aws_flowlogs_search_concurrency" in res.envelope["detail"]
+            assert "cloud_traffic_search_concurrency" in res.envelope["detail"]
     finally:
         done.set()
         await task
@@ -440,7 +440,7 @@ async def test_busy_and_readonly(rt: Runtime, admin: httpx.AsyncClient, fl_env: 
 async def test_filter_check_cloud(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
     from tests.test_flowlogs_search import _inventory
 
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     res = await call(rt, "flow_filter_check", {"scope": "cloud", "filter": "port = 3343 AND"},
                      g=g(**CLOUD))  # fmt: skip
     assert res.ok, res.envelope
@@ -487,11 +487,11 @@ async def test_filter_check_cloud(rt: Runtime, admin: httpx.AsyncClient, fl_env:
     finally:
         rt.cloud_lookup = None
     # a limit setting: too long
-    await admin.put("/api/settings", json={"aws_flowlogs_filter_max_chars": 100})
+    await admin.put("/api/settings", json={"cloud_traffic_filter_max_chars": 100})
     res = await call(rt, "flow_filter_check", {"scope": "cloud", "filter": "port = 1 " * 20},
                      g=g(**CLOUD))  # fmt: skip
     e = res.envelope["data"]["errors"][0]
-    assert (e["code"], e["setting"]) == ("too_long", "aws_flowlogs_filter_max_chars")
+    assert (e["code"], e["setting"]) == ("too_long", "cloud_traffic_filter_max_chars")
     # the device scope while its switch is OFF: refused at call time
     res = await call(rt, "flow_filter_check", {"scope": "device", "filter": "port = 1"},
                      g=g(**CLOUD))  # fmt: skip
@@ -544,7 +544,7 @@ async def test_device_scope(rt: Runtime, admin: httpx.AsyncClient) -> None:
     rrx = res.envelope["data"]["requests_replies"]
     assert rrx["eligible"] is False and "AWS VPC Flow Logs only" in rrx["explain"]
     assert res.envelope["data"]["resolved"][0]["label"] == "core"
-    # the cloud scope while aws_flow_logs is OFF: refused
+    # the cloud scope while cloud_traffic is OFF: refused
     res = await call(rt, "flow_search", {"scope": "cloud"}, g=on)
     assert res.error == "feature_disabled"
     # the switch turned OFF after the question started: refused at call time
@@ -594,8 +594,8 @@ async def test_the_database_ends_the_query_before_the_tool_budget(
     sid = await _source(rt, admin)
     _scenario(rt, fl_env["mock"], "heartbeat_3343", minutes=5, red_at=1, red_replies=[0])
     assert (await poll(rt, sid))["ok"]
-    r = await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 60_000,
-                                               "aws_flowlogs_search_concurrency": 1})  # fmt: skip
+    r = await admin.put("/api/settings", json={"cloud_traffic_search_timeout_ms": 60_000,
+                                               "cloud_traffic_search_concurrency": 1})  # fmt: skip
     assert r.status_code == 200, r.text
     monkeypatch.setattr(rr, "EPOCH", "(SELECT TIMESTAMPTZ '2000-01-01' FROM pg_sleep(30))")
     args = {"filter": "port = 3343"}
@@ -604,7 +604,7 @@ async def test_the_database_ends_the_query_before_the_tool_budget(
     took = time.monotonic() - t0
     assert res.error == "timeout", res.envelope
     detail = res.envelope["detail"]
-    assert detail.startswith("search_timeout:") and "aws_flowlogs_search_timeout_ms" in detail
+    assert detail.startswith("search_timeout:") and "cloud_traffic_search_timeout_ms" in detail
     assert took < 3.0  # the database answered first, not the tool's own timeout
     # the statement is gone from the server and the one slot is free again
     async with rt.sessionmaker() as s:

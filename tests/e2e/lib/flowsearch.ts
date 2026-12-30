@@ -77,9 +77,9 @@ export function searchWorld(): Record<string, unknown[]> {
   };
 }
 
-/** aws_inventory ON, the search world in the stub, the inventory account (created once), refreshed. */
+/** cloud_inventory ON, the search world in the stub, the inventory account (created once), refreshed. */
 export async function ensureSearchInventory(admin: Api): Promise<void> {
-  await setFeatures(admin, { aws_inventory: true });
+  await setFeatures(admin, { cloud_inventory: true });
   const conn = await ensureInventoryConnection(admin);
   await invMock({ world: { [INV_REGION]: searchWorld() } });
   if (!(await cloudAccounts(admin)).some((a) => a.account_id === INV_ACCOUNT)) {
@@ -126,7 +126,7 @@ export function sObject(bucket: string, prefix: string, fl: string, t: number, r
 export async function searchSource(
   admin: Api, api: Api, o: { name: string; bucket: string; prefix: string; objects?: unknown[]; scenarios?: unknown[] },
 ): Promise<{ source: any; mock: any }> {
-  await setFeatures(admin, { aws_flow_logs: true });
+  await setFeatures(admin, { cloud_traffic: true });
   await deleteSources(admin, [o.name]);
   const conn = await ensureFlowConnection(admin);
   const mock = await flowMock({
@@ -145,13 +145,22 @@ export async function searchSource(
 
 /** Every request of the page to the search / record-store endpoints (exact paths), from now on. */
 export const SEARCH_PATHS = [
-  '/api/flows/cloud/filter', '/api/flows/cloud/suggest', '/api/flows/cloud/records', '/api/flows/cloud/records.csv',
-  '/api/flows/cloud/records/status', '/api/flows/cloud/rr',
+  '/api/flows/search/filter?source=cloud', '/api/flows/search/suggest?source=cloud', '/api/flows/search/records?source=cloud', '/api/flows/search/records.csv?source=cloud',
+  '/api/flows/search/records/status?source=cloud', '/api/flows/cloud/rr',
 ];
+/**
+ * [1.11 stage I] The key a request is watched by: its path, plus `?source=…` on the one search
+ * (`/api/flows/search/*?source=device|cloud`; 1.10 had a path per source).
+ */
+export function searchKey(url: string): string {
+  const u = new URL(url);
+  const src = u.pathname.startsWith('/api/flows/search/') ? u.searchParams.get('source') : null;
+  return src ? `${u.pathname}?source=${src}` : u.pathname;
+}
 export function searchRequests(page: Page, paths: readonly string[] = SEARCH_PATHS): string[] {
   const seen: string[] = [];
   page.on('request', (r) => {
-    const p = new URL(r.url()).pathname;
+    const p = searchKey(r.url());
     if (paths.includes(p)) seen.push(`${r.method()} ${p}`);
   });
   return seen;

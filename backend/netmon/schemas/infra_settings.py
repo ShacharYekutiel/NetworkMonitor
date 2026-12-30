@@ -71,7 +71,7 @@ class InfraSettingsPut(BaseModel):
     feature_dashboards_enabled: bool | None = None
     feature_user_teams_enabled: bool | None = None  # [teams-T] (not the legacy 2b-3 key)
     # [infra-F0] the boolean settings ([1.11 stage D] the area toggles are removed)
-    feature_aws_inventory_enabled: bool | None = None  # [1.10] AWS inventory
+    feature_cloud_inventory_enabled: bool | None = None  # [1.10] AWS inventory
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
     templates_auto_upgrade: bool | None = Field(default=None, strict=True)
@@ -218,14 +218,15 @@ class InfraSettingsPut(BaseModel):
     infra_sharepoint_cert_warning_days: int | None = _limit("infra_sharepoint_cert_warning_days")
     infra_sharepoint_cert_down_days: int | None = _limit("infra_sharepoint_cert_down_days")
     # [1.10] AWS inventory (AWS_LIMITS)
-    aws_inventory_interval_min: int | None = _limit("aws_inventory_interval_min")
-    aws_change_retention_days: int | None = _limit("aws_change_retention_days")
-    aws_inventory_max_pages: int | None = _limit("aws_inventory_max_pages")
-    aws_inventory_concurrency: int | None = _limit("aws_inventory_concurrency")
-    aws_inventory_max_row_kb: int | None = _limit("aws_inventory_max_row_kb")
-    aws_inventory_max_page_mb: int | None = _limit("aws_inventory_max_page_mb")
-    aws_deleted_keep_days: int | None = _limit("aws_deleted_keep_days")
-    aws_inventory_tag_keys: list[str] | None = Field(default=None, max_length=AWS_TAG_KEYS_MAX)
+    cloud_inventory_interval_min: int | None = _limit("cloud_inventory_interval_min")
+    cloud_change_retention_days: int | None = _limit("cloud_change_retention_days")
+    cloud_inventory_max_pages: int | None = _limit("cloud_inventory_max_pages")
+    cloud_inventory_concurrency: int | None = _limit("cloud_inventory_concurrency")
+    cloud_inventory_max_row_kb: int | None = _limit("cloud_inventory_max_row_kb")
+    cloud_inventory_max_page_mb: int | None = _limit("cloud_inventory_max_page_mb")
+    cloud_deleted_keep_days: int | None = _limit("cloud_deleted_keep_days")
+    cloud_inventory_tag_keys: list[str] | None = Field(default=None, max_length=AWS_TAG_KEYS_MAX)
+    cloud_inventory_devices_enabled: bool | None = Field(default=None, strict=True)  # [1.11 I]
     # [idea-S5] template sync (SYNC_LIMITS)
     template_sync_interval_min: int | None = _limit("template_sync_interval_min")
     template_sync_max_new: int | None = _limit("template_sync_max_new")
@@ -279,7 +280,7 @@ class InfraSettingsPut(BaseModel):
             raise ValueError(str(exc)) from None
         return v
 
-    @field_validator("aws_inventory_tag_keys")
+    @field_validator("cloud_inventory_tag_keys")
     @classmethod
     def _tag_keys(cls, v: list[str] | None) -> list[str] | None:
         """[1.10] AWS tag keys (1-128 of letters, digits, spaces and `_ . : / = + - @`); tag

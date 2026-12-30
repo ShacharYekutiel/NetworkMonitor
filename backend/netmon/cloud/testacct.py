@@ -78,19 +78,10 @@ def _as_aws_error(exc: BaseException, url: str, view: dict[str, Any]) -> Assista
 
 
 def expected_policy() -> dict[str, Any]:
-    """The identity policy the inventory needs: exactly `project.required_actions()` (the
-    registry and this policy are kept equal by a test). Describe* calls take no resource ARN."""
-    return {
-        "Version": "2012-10-17",
-        "Statement": [
-            {
-                "Sid": "NetworkMonitorInventoryReadOnly",
-                "Effect": "Allow",
-                "Action": project.required_actions(),
-                "Resource": "*",
-            }
-        ],
-    }
+    """[1.11 stage I] The AWS provider's one policy generator (`netmon.aws.policies`)."""
+    from netmon.aws.policies import inventory_policy
+
+    return inventory_policy()
 
 
 def _result(run: Run, identity: Any, hop_identity: Any, regions: list[str]) -> dict[str, Any]:
@@ -129,7 +120,11 @@ async def run_test(
     account_id = str(acct["account_id"])
     run.ok("config", None, f"account {account_id}", t0)
     chain = await awstest.run_chain(
-        view, [access], secret_key=rt.secret_key, test_mode=test_mode, consumer="aws_inventory_test"
+        view,
+        [access],
+        secret_key=rt.secret_key,
+        test_mode=test_mode,
+        consumer="cloud_inventory_test",
     )
     run.steps += [s for s in chain.steps if s["step"] != "config"]
     run.warnings += chain.warnings

@@ -3,9 +3,9 @@ inventory (VMs and ESXi hosts), the Windows servers and the AWS inventory that m
 
 Read only (the stored inventory: nothing is asked of a monitored system). Each part follows its own
 feature: devices always (once the search is on), VMs / hosts with `infra_virtualization`, the
-Windows server mark with `infra_servers`, AWS with `aws_inventory` ([1.11 stage D]: the two infra
+Windows server mark with `infra_servers`, AWS with `cloud_inventory` ([1.11 stage D]: the two infra
 areas are no longer toggles and always answer ON). The search itself is on while infrastructure is
-in use or `aws_inventory` is ON (`enabled`); otherwise the endpoint answers `409 feature_disabled`
+in use or `cloud_inventory` is ON (`enabled`); otherwise the endpoint answers `409 feature_disabled`
 and the Find page is exactly as before (MAC / IP over the port tables only).
 
 An IP is matched exactly (devices.host or, for a device monitored by name, the address its ping
@@ -22,7 +22,7 @@ from typing import Any
 
 from sqlalchemy import text
 
-FEATURES = ("infra_virtualization", "infra_servers", "aws_inventory")
+FEATURES = ("infra_virtualization", "infra_servers", "cloud_inventory")
 Q_MIN = 2
 Q_MAX = 256
 LIMIT_DEFAULT = 25
@@ -30,10 +30,10 @@ LIMIT_DEFAULT = 25
 
 async def enabled(rt: Any, session: Any) -> bool:
     """[1.11 stage D] infrastructure in use (`infra_used`: the area toggles are removed) or
-    `aws_inventory` ON; otherwise `409` and the Find page searches MAC / IP exactly as before."""
+    `cloud_inventory` ON; otherwise `409` and the Find page searches MAC / IP exactly as before."""
     from netmon.infra.bindings.service import infra_used
 
-    return rt.features.enabled("aws_inventory") or await infra_used(rt, session)
+    return rt.features.enabled("cloud_inventory") or await infra_used(rt, session)
 
 
 def parse(q: str) -> tuple[str | None, str]:
@@ -109,8 +109,9 @@ async def _objects(session: Any, ip: str | None, q: str, limit: int) -> list[Any
 async def _cloud(session: Any, q: str, limit: int) -> list[Any]:
     """By name: the resources themselves (an ENI is found by its address, through its owner)."""
     sql = (
-        "SELECT r.id, r.account_id, r.region, r.vpc_id, r.name, r.type, r.resource_id, r.state "
-        "FROM aws_resources r WHERE r.deleted_at IS NULL AND r.type <> 'eni' AND "
+        "SELECT r.id, r.account_id, r.location AS region, r.network AS vpc_id, r.name, r.type, "
+        "r.resource_id, r.state "
+        "FROM cloud_resources r WHERE r.deleted_at IS NULL AND r.type <> 'eni' AND "
         "(r.name ILIKE :q ESCAPE '\\' OR r.resource_id ILIKE :q ESCAPE '\\') "
         "ORDER BY lower(COALESCE(r.name, r.resource_id)), r.id LIMIT :lim"
     )
@@ -152,7 +153,7 @@ async def search(session: Any, rt: Any, q: str, limit: int) -> dict[str, Any]:
                 "source_name": r.source_name,
             },
         )
-    if rt.features.enabled("aws_inventory") and ip:
+    if rt.features.enabled("cloud_inventory") and ip:
         # the flow views' own lookup: the instance (or load balancer, NAT, ...) behind the ENI
         import dataclasses
 
@@ -168,7 +169,7 @@ async def search(session: Any, rt: Any, q: str, limit: int) -> dict[str, Any]:
             pk = (
                 await session.execute(
                     text(
-                        "SELECT id FROM aws_resources WHERE account_id = :a AND region = :r "
+                        "SELECT id FROM cloud_resources WHERE account_id = :a AND location = :r "
                         "AND resource_id = ANY(:ids) ORDER BY (resource_id = :o) DESC, id LIMIT 1"
                     ),
                     {
@@ -182,7 +183,7 @@ async def search(session: Any, rt: Any, q: str, limit: int) -> dict[str, Any]:
             d["resource_pk"] = pk
             items.append(d)
         out["parts"]["cloud"] = {"items": items, "truncated": False}
-    elif rt.features.enabled("aws_inventory"):
+    elif rt.features.enabled("cloud_inventory"):
         out["parts"]["cloud"] = _part(
             await _cloud(session, s, limit),
             limit,

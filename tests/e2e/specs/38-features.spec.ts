@@ -28,7 +28,7 @@ const SEVERITY_FEATURES = ['alert_severity'];
 // "Infrastructure and dashboards" (frontend INFRA_FEATURE_NAMES), not in the overview of the network features
 const INFRA_FEATURES = [
   'dashboards', 'user_teams',
-  'aws_inventory', // [1.10] AWS inventory (not a template area; one switch, OFF on a fresh install)
+  'cloud_inventory', // [1.10] AWS inventory (not a template area; one switch, OFF on a fresh install)
 ];
 // [1.11 stage D] (api.md § [1.11 stage D] "What is removed") the five area toggles and the management-cmdlets toggle
 // are no longer toggles: not in GET /api/settings, not in /api/settings/public, no switch on the Features tab
@@ -38,7 +38,7 @@ const RETIRED_INFRA_FEATURES = [
 
 // [1.10.0] part 2 (network line): VPC Flow Logs, OFF on a fresh install, switched on the Features tab (Network
 // group, no tab of its own while OFF) and not in the read-only overview
-const AWS_FEATURES = ['aws_flow_logs'];
+const AWS_FEATURES = ['cloud_traffic'];
 
 let admin: Api;
 let viewer: Api;

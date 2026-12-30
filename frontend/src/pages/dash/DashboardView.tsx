@@ -88,8 +88,12 @@ function OwnerChip({ d }: { d: Dashboard }) {
  * [infra-F0] Until F0-06 turns the infrastructure views on, a dashboard copied from a template has
  * widgets answered `unavailable / needs_infra`; the backend refuses editing or duplicating it.
  */
-export function infraLocked(data: { widgets: Record<string, { state: string; reason: string | null }> } | undefined) {
-  return Object.values(data?.widgets ?? {}).some((r) => r.state === 'unavailable' && r.reason === 'needs_infra');
+export function infraLocked(
+  data: { widgets: Record<string, { state: string; reason: string | null }> } | undefined,
+) {
+  return Object.values(data?.widgets ?? {}).some(
+    (r) => r.state === 'unavailable' && r.reason === 'needs_infra',
+  );
 }
 
 export function DashboardBody({
@@ -284,7 +288,12 @@ function DashHeader({ d, locked = false }: { d: Dashboard; locked?: boolean }) {
           <>
             {d.rights.can_edit &&
               (locked ? (
-                <Button variant="primary" disabled title={ti('dash.view.infraLocked')} data-testid="dash-edit">
+                <Button
+                  variant="primary"
+                  disabled
+                  title={ti('dash.view.infraLocked')}
+                  data-testid="dash-edit"
+                >
                   {ti('dash.edit')}
                 </Button>
               ) : (
@@ -362,7 +371,11 @@ export function DashboardView({ id }: { id: number }) {
   return (
     <div data-testid="dash-view" data-dashboard-id={id} data-overview={builtin || undefined}>
       <DashHeader d={q.data} locked={locked} />
-      {builtin ? <TodayHome /> : <DashboardBody d={q.data} phone={phone} onInfraLocked={setLocked} />}
+      {builtin ? (
+        <TodayHome />
+      ) : (
+        <DashboardBody d={q.data} phone={phone} onInfraLocked={setLocked} />
+      )}
     </div>
   );
 }

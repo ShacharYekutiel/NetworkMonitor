@@ -56,7 +56,9 @@ describe('infra.collection and config.changed → card queries', () => {
   });
   it('config.changed infra_cluster_source → the cluster cards', () => {
     expect(
-      keysOf(frame('config.changed', { entity: 'infra_cluster_source', id: 31, action: 'updated' })),
+      keysOf(
+        frame('config.changed', { entity: 'infra_cluster_source', id: 31, action: 'updated' }),
+      ),
     ).toEqual(['["infra","clusters"]', '["tree"]']);
   });
   it('another source → nothing', () => {

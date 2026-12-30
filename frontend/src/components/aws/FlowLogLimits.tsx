@@ -1,5 +1,5 @@
 // [1.10.0] *Limits* of the VPC Flow Logs card (architecture § 15.2.11 / 15.2.15): every global
-// `aws_flowlogs_*` setting with its range, default and reason (data-model "Flow-log settings
+// `cloud_traffic_*` setting with its range, default and reason (data-model "Flow-log settings
 // keys"), the require-test protection and the named CIDR blocks of flow-only grouping.
 // [1.10.0 search, on-prem] `groups` / `aws={false}`: only some groups (the search limits on the
 // Flows settings tab, for the on-prem search), without the AWS-only protection and CIDR blocks.
@@ -50,9 +50,9 @@ function toForm(s: Settings, defs: FlowLogLimitDef[]): LimitsForm {
     const v = settingValue(s, d.key);
     nums[d.key] = String(typeof v === 'number' ? v : d.def);
   }
-  const rt = settingValue(s, 'aws_flowlogs_require_test');
-  const blocks = settingValue(s, 'aws_flowlogs_cidr_blocks');
-  const ports = settingValue(s, 'aws_flowlogs_exposure_sensitive_ports');
+  const rt = settingValue(s, 'cloud_traffic_require_test');
+  const blocks = settingValue(s, 'cloud_traffic_cidr_blocks');
+  const ports = settingValue(s, 'cloud_traffic_exposure_sensitive_ports');
   return {
     nums,
     requireTest: rt === undefined ? true : rt === true,
@@ -112,8 +112,8 @@ export function FlowLogLimits({
           ...Object.fromEntries(defs.map((d) => [d.key, Number(x.nums[d.key])])),
           ...(aws
             ? {
-                aws_flowlogs_require_test: x.requireTest,
-                aws_flowlogs_cidr_blocks: x.blocks.map((b) => ({
+                cloud_traffic_require_test: x.requireTest,
+                cloud_traffic_cidr_blocks: x.blocks.map((b) => ({
                   name: b.name.trim(),
                   cidr: b.cidr.trim(),
                 })),
@@ -122,7 +122,7 @@ export function FlowLogLimits({
           ...(withExposure
             ? {
                 flows_exposure_enabled: x.exposureOn,
-                aws_flowlogs_exposure_sensitive_ports: parsePortList(x.ports) ?? [],
+                cloud_traffic_exposure_sensitive_ports: parsePortList(x.ports) ?? [],
               }
             : {}),
         }) as unknown as SettingsInput,
@@ -147,7 +147,7 @@ export function FlowLogLimits({
             label={t('awsFlow.limits.requireTest')}
             checked={v.requireTest}
             onChange={(c) => set((x) => ({ ...x, requireTest: c }))}
-            help="help.awsFlowLimits.aws_flowlogs_require_test"
+            help="help.awsFlowLimits.cloud_traffic_require_test"
           />
         </FieldGroup>
       )}
@@ -172,7 +172,7 @@ export function FlowLogLimits({
               <p className="text-xs text-ink-muted">{t('awsFlow.limits.exposureOnHint')}</p>
               <Field
                 label={t('awsFlow.limits.exposurePorts')}
-                help="help.awsFlowLimits.aws_flowlogs_exposure_sensitive_ports"
+                help="help.awsFlowLimits.cloud_traffic_exposure_sensitive_ports"
                 hint={
                   <span className={cx('block', portList === null && 'text-status-down')}>
                     {portList === null
@@ -234,7 +234,7 @@ export function FlowLogLimits({
         <FieldGroup
           label={t('awsFlow.limits.cidrBlocks')}
           hint={t('awsFlow.limits.cidrBlocksHint')}
-          help="help.awsFlowLimits.aws_flowlogs_cidr_blocks"
+          help="help.awsFlowLimits.cloud_traffic_cidr_blocks"
         >
           <div className="space-y-2" data-testid="cidr-blocks">
             {v.blocks.map((b, i) => {

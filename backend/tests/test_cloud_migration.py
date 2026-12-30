@@ -182,7 +182,11 @@ async def test_state_sensor_type_up_down_up(
                 await ac.commit()
             c = await asyncpg.connect(url)
             try:
-                assert await check(c) == SENSOR_TYPES_ORDER
+                # [1.11 stage I] 0055 renames the type in place (`cloud_resource_state`)
+                assert await check(c) == [
+                    "aws_tgw_attachment" if t == "cloud_resource_state" else t
+                    for t in SENSOR_TYPES_ORDER
+                ]
                 gid = await c.fetchval("INSERT INTO groups (name) VALUES ('g') RETURNING id")
                 did = await c.fetchval(
                     "INSERT INTO devices (group_id, name, host) VALUES ($1, 'd', '127.0.0.1') "
@@ -203,7 +207,11 @@ async def test_state_sensor_type_up_down_up(
             c = await asyncpg.connect(url)
             try:  # refused: nothing changed
                 assert await c.fetchval("SELECT version_num FROM alembic_version") == rev
-                assert await check(c) == SENSOR_TYPES_ORDER
+                # [1.11 stage I] 0055 renames the type in place (`cloud_resource_state`)
+                assert await check(c) == [
+                    "aws_tgw_attachment" if t == "cloud_resource_state" else t
+                    for t in SENSOR_TYPES_ORDER
+                ]
                 n = await c.fetchval(
                     "SELECT count(*) FROM sensors WHERE type = 'aws_tgw_attachment'"
                 )

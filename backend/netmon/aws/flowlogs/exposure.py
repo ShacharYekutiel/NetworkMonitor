@@ -1,9 +1,9 @@
 """[1.10.0 search, exposure] Internet exposure of the cloud side (architecture § 15.2.36).
 
 Which ENIs received connection attempts from public addresses, on which protocol and port: one
-row per (ENI, protocol, destination port) over the record store (`aws_flow_records`), inside its
-retention, through the search guard (READ ONLY transaction, local statement timeout, the shared
-semaphore). Nothing here calls AWS.
+row per (ENI, protocol, destination port) over the record store (`cloud_traffic_records`),
+inside its retention, through the search guard (READ ONLY transaction, local statement timeout,
+the shared semaphore). Nothing here calls AWS.
 
 - **Inbound** = the record's `direction` is `in` (ingress at the capturing ENI: AWS's
   `flow-direction = ingress` when the format has it, else the destination is one of the ENI's
@@ -13,7 +13,7 @@ semaphore). Nothing here calls AWS.
 - **Public source** = the source address is outside RFC 1918, CGNAT 100.64.0.0/10, IPv6 ULA
   fc00::/7 (`query.PRIVATE_NETS`, the private ranges the AWS flow-log views already use), outside
   link-local, loopback, multicast and the unspecified address, and outside the customer's named
-  CIDR blocks (`aws_flowlogs_cidr_blocks`, the internal ranges of the AWS flow-log views).
+  CIDR blocks (`cloud_traffic_cidr_blocks`, the internal ranges of the AWS flow-log views).
 - The query is **compiled from the search language** (`filterlang` / `filtersql`): the base
   expression `direction = in AND NOT src_ip IN (<non-public ranges>)`, the `action` choice and
   the caller's optional `filter`. Each row's `search_q` is that expression narrowed to the row
@@ -45,8 +45,8 @@ from netmon.flows import query as fq
 from netmon.services.serialize import iso
 
 SETTING = "flows_exposure_enabled"
-PORTS_KEY = "aws_flowlogs_exposure_sensitive_ports"
-TOP_KEY = "aws_flowlogs_exposure_top_sources"
+PORTS_KEY = "cloud_traffic_exposure_sensitive_ports"
+TOP_KEY = "cloud_traffic_exposure_top_sources"
 # beyond the private ranges of `query.PRIVATE_NETS`: link-local, loopback, multicast and the
 # unspecified address of both families (never "the Internet")
 SPECIAL_NETS = tuple(
@@ -68,10 +68,10 @@ PROTOCOL_WORDS = {v: k for k, v in fl.PROTOCOLS.items()}
 # the base expression is written by the server: its own size never meets the user's limits
 # (the user's filter and each row's search_q are checked against them)
 INTERNAL_LIMITS = {
-    "aws_flowlogs_filter_max_chars": 1_000_000,
-    "aws_flowlogs_filter_max_terms": 100_000,
-    "aws_flowlogs_filter_max_depth": 1000,
-    "aws_flowlogs_filter_max_in_values": 1_000_000,
+    "cloud_traffic_filter_max_chars": 1_000_000,
+    "cloud_traffic_filter_max_terms": 100_000,
+    "cloud_traffic_filter_max_depth": 1000,
+    "cloud_traffic_filter_max_in_values": 1_000_000,
 }
 CSV_PAGE = 1000
 CSV_HEADER = (
@@ -109,12 +109,12 @@ async def enabled(session: Any) -> bool:
 
 
 def disabled_error() -> ApiError:
-    """`409 feature_disabled` naming the switch (the `aws_flow_logs` feature is ON here)."""
+    """`409 feature_disabled` naming the switch (the `cloud_traffic` feature is ON here)."""
     return ApiError(
         409,
         "feature_disabled",
         f"The Internet exposure view is turned off ({SETTING})",
-        [{"feature": "aws_flow_logs", "setting": SETTING}],
+        [{"feature": "cloud_traffic", "setting": SETTING}],
     )
 
 
@@ -126,7 +126,7 @@ async def require(session: Any) -> None:
 # ================================================================ public addresses
 def _customer_nets(cfg: dict[str, Any]) -> list[Any]:
     out = []
-    for b in cfg.get("aws_flowlogs_cidr_blocks") or []:
+    for b in cfg.get("cloud_traffic_cidr_blocks") or []:
         try:
             out.append(ipaddress.ip_network(str(b["cidr"]), strict=False))
         except (KeyError, TypeError, ValueError):
@@ -178,10 +178,10 @@ def _net_text(n: Any) -> str:
 
 
 def base_expr(cfg: dict[str, Any], action: str | None) -> str:
-    """`direction = in AND NOT src_ip IN (…)` (chunks of `aws_flowlogs_filter_max_in_values`
+    """`direction = in AND NOT src_ip IN (…)` (chunks of `cloud_traffic_filter_max_in_values`
     values) and the action term."""
     nets = [_net_text(n) for n in non_public(cfg)]
-    per = max(1, fls.num(cfg, "aws_flowlogs_filter_max_in_values"))
+    per = max(1, fls.num(cfg, "cloud_traffic_filter_max_in_values"))
     parts = ["direction = in"]
     for i in range(0, len(nets), per):
         parts.append(f"NOT src_ip IN ({', '.join(nets[i : i + per])})")
@@ -262,7 +262,7 @@ async def prepare(
 
 
 def where(q: Query) -> tuple[str, dict[str, Any]]:
-    """The WHERE over `aws_flow_records r` of the base expression AND the caller's filter (as
+    """The WHERE over `cloud_traffic_records r` of the base expression AND the caller's filter (as
     `search.where` builds the records search's: range, `log_status = 0`, the compiled filter)."""
     base = fl.parse(q.base, INTERNAL_LIMITS)
     p = fs.Params()
@@ -279,9 +279,9 @@ def where(q: Query) -> tuple[str, dict[str, Any]]:
 # resolves to the same (exporter, if-index) pairs
 MATCHED = (
     "SELECT i.eni_id AS eni, r.protocol, r.dst_port AS port, r.src_ip, r.action, r.packets, "
-    "r.bytes, r.start_ts, r.end_ts FROM aws_flow_records r "
+    "r.bytes, r.start_ts, r.end_ts FROM cloud_traffic_records r "
     "JOIN flow_exporters e ON e.id = r.exporter_id "
-    "JOIN aws_flow_interfaces i ON i.cloud_key = e.cloud_key AND i.if_index = r.if_index "
+    "JOIN cloud_traffic_interfaces i ON i.cloud_key = e.cloud_key AND i.if_index = r.if_index "
     "WHERE {cond}"
 )
 _GROUPS = (
@@ -387,7 +387,7 @@ async def targets(session: Any, names: nm.Names, enis: list[str]) -> dict[str, d
         text(
             "SELECT i.eni_id, i.instance_id, i.subnet_id, coalesce(i.vpc_id, (SELECT "
             "max(e.vpc_id) FROM flow_exporters e WHERE e.cloud_key = i.cloud_key)) AS vpc_id "
-            "FROM aws_flow_interfaces i WHERE i.eni_id = ANY(:e) ORDER BY i.last_seen, "
+            "FROM cloud_traffic_interfaces i WHERE i.eni_id = ANY(:e) ORDER BY i.last_seen, "
             "i.cloud_key"
         ),
         {"e": enis},
@@ -481,7 +481,7 @@ async def answer(
     now = rt.clock.now()
     meta = await search.meta(session, cfg, q.w, now)
     names = nm.names_for(rt, cfg)
-    cap = fls.num(cfg, "aws_flowlogs_search_page_max")
+    cap = fls.num(cfg, "cloud_traffic_search_page_max")
     reason = None if stored(meta["sources"]) else "no_records_stored"
     rows: list[Any] = []
     top: dict[tuple[str, int, int], list[Any]] = {}
@@ -498,7 +498,7 @@ async def answer(
         "items": await items(session, q, names, rows, top),
         "truncated": more,
         "row_cap": cap,
-        "row_cap_setting": "aws_flowlogs_search_page_max",
+        "row_cap_setting": "cloud_traffic_search_page_max",
         "top_sources_n": fls.num(cfg, TOP_KEY),
         "sensitive_ports": sensitive_ports(cfg),
         "filter": fr.info(q.res),
@@ -590,7 +590,7 @@ def export_audit(
 ) -> dict[str, Any]:
     """The `flow_exposure.export` audit details: the request and the row count, never content."""
     return {
-        "filter": [None, filter_ or ""],  # bounded by aws_flowlogs_filter_max_chars (parsed)
+        "filter": [None, filter_ or ""],  # bounded by cloud_traffic_filter_max_chars (parsed)
         "since": [None, iso(since)],
         "until": [None, iso(until)],
         "action": [None, action or "all"],

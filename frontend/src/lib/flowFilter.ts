@@ -2,7 +2,7 @@
 // expression ↔ chips + free text, quoting, adding a value from a table (click / Alt-click), the
 // error positions (the server counts Unicode code points, the input UTF-16 units), the page URL
 // and the saved filters. The frontend never parses the language: what is simple and where each
-// conjunct starts comes from the server's FilterInfo (GET /api/flows/cloud/filter).
+// conjunct starts comes from the server's FilterInfo (GET /api/flows/search/filter?source=cloud).
 import type {
   CloudAction,
   FilterField,

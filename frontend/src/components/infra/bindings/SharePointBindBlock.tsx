@@ -82,7 +82,10 @@ export function sharePointBindBody(c: SharePointSeedChoice): SharePointBindBody 
 
 /** The member requests of one pass (what the setting limits); the total for an older answer. */
 export function memberRequestsOf(p: SharePointPreview): number {
-  return p.web_apps.reduce((a, w) => a + (typeof w.member_checks === 'number' ? w.member_checks : w.checks), 0);
+  return p.web_apps.reduce(
+    (a, w) => a + (typeof w.member_checks === 'number' ? w.member_checks : w.checks),
+    0,
+  );
 }
 
 /** A 422 at `["body","sharepoint","seed_device_id"]` (no seed, the farm device itself, …): its text. */
@@ -201,7 +204,10 @@ export function useSharePointSettings(enabled = true): Record<string, number> {
   });
   const s = (q.data ?? {}) as Record<string, unknown>;
   return Object.fromEntries(
-    Object.entries(SP_SETTING_DEFAULT).map(([k, d]) => [k, typeof s[k] === 'number' ? (s[k] as number) : d]),
+    Object.entries(SP_SETTING_DEFAULT).map(([k, d]) => [
+      k,
+      typeof s[k] === 'number' ? (s[k] as number) : d,
+    ]),
   );
 }
 
@@ -260,9 +266,7 @@ export function AddByNameField({
               <button
                 type="button"
                 aria-label={ti('f0.bind.tagRemove', { value: n })}
-                onClick={() =>
-                  onChange(names.filter((x) => x !== n))
-                }
+                onClick={() => onChange(names.filter((x) => x !== n))}
                 className="inline-flex h-6 w-6 items-center justify-center rounded-full text-ink-muted hover:bg-surface hover:text-ink"
               >
                 ×
@@ -351,7 +355,8 @@ export function SharePointSeedPicker({
     staleTime: 30_000,
   });
   const sp = new Map<number, string>();
-  for (const b of spBindings.data?.items ?? []) if (!sp.has(b.device.id)) sp.set(b.device.id, b.device.name);
+  for (const b of spBindings.data?.items ?? [])
+    if (!sp.has(b.device.id)) sp.set(b.device.id, b.device.name);
   const others = (winrm.data?.items ?? []).filter((h) => !sp.has(h.device_id));
   const loaded = spBindings.isSuccess && (!serversOn || winrm.isSuccess);
   if (!on) return null;
@@ -557,10 +562,18 @@ export function SharePointBindBlock({
           </p>
         ) : (
           <Notice tone="warning" className="text-[13px]">
-            <span data-testid="sp-bind-nofarm" data-note={p.farm_id_note ?? ''} className="grid gap-1">
+            <span
+              data-testid="sp-bind-nofarm"
+              data-note={p.farm_id_note ?? ''}
+              className="grid gap-1"
+            >
               <span>{ti(`s7.bind.farmIdNote.${p.farm_id_note ?? 'unreadable'}`)}</span>
               {err && (
-                <span data-testid="sp-bind-seed-error" data-step={err.step} data-reason={err.reason ?? ''}>
+                <span
+                  data-testid="sp-bind-seed-error"
+                  data-step={err.step}
+                  data-reason={err.reason ?? ''}
+                >
                   {ti(`s7.bind.step.${err.step}`)}
                   {errText && (
                     <>
@@ -573,7 +586,10 @@ export function SharePointBindBlock({
             </span>
           </Notice>
         )}
-        <p className="m-0 flex flex-wrap items-center gap-2 text-[13.5px]" data-testid="sp-bind-version">
+        <p
+          className="m-0 flex flex-wrap items-center gap-2 text-[13.5px]"
+          data-testid="sp-bind-version"
+        >
           <span>{productName(ti, p.version.product)}</span>
           {p.version.build && (
             <bdi dir="ltr" className="text-ink-muted">
@@ -600,7 +616,11 @@ export function SharePointBindBlock({
         ) : (
           <ul className="m-0 grid list-none gap-1 p-0 text-[13.5px]">
             {p.web_apps.map((w) => (
-              <li key={w.id} className="flex min-w-0 flex-wrap items-center gap-x-2" data-testid="sp-bind-webapp">
+              <li
+                key={w.id}
+                className="flex min-w-0 flex-wrap items-center gap-x-2"
+                data-testid="sp-bind-webapp"
+              >
                 <bdi dir="ltr" className="min-w-0 break-all font-medium">
                   {w.host}
                 </bdi>
@@ -634,7 +654,10 @@ export function SharePointBindBlock({
               m: formatNumber(member, 0),
               cap: formatNumber(cap, 0),
             })}{' '}
-            <SettingName setting={SP_SETTING.memberRequestsMax} testId="sp-bind-member-cap-setting" />
+            <SettingName
+              setting={SP_SETTING.memberRequestsMax}
+              testId="sp-bind-member-cap-setting"
+            />
           </span>
         </p>
       </section>
@@ -649,12 +672,19 @@ export function SharePointBindBlock({
         ) : (
           <ul className="m-0 grid list-none gap-1 p-0 text-[13.5px]">
             {p.sql_instances.map((s) => (
-              <li key={s.binding_id} className="flex min-w-0 flex-wrap gap-x-2" data-testid="sp-bind-sql-row">
+              <li
+                key={s.binding_id}
+                className="flex min-w-0 flex-wrap gap-x-2"
+                data-testid="sp-bind-sql-row"
+              >
                 <bdi dir="auto" className="min-w-0 break-words font-medium">
                   {s.label}
                 </bdi>
                 <span className="text-ink-muted">
-                  {ti('s7.bind.contentDbs', { count: s.content_dbs, n: formatNumber(s.content_dbs, 0) })}
+                  {ti('s7.bind.contentDbs', {
+                    count: s.content_dbs,
+                    n: formatNumber(s.content_dbs, 0),
+                  })}
                 </span>
               </li>
             ))}
@@ -729,10 +759,16 @@ function WebAppPaste({
     setError(null);
     // the host through the list's own edit, so the item id follows it while untouched
     const withHost = editRow(
-      { key: WEB_APPS_PARAM, type: 'object_list', label: '', item_key: 'id', fields: [
-        { key: 'id', type: 'string', label: '' },
-        { key: 'host', type: 'string', label: '' },
-      ] },
+      {
+        key: WEB_APPS_PARAM,
+        type: 'object_list',
+        label: '',
+        item_key: 'id',
+        fields: [
+          { key: 'id', type: 'string', label: '' },
+          { key: 'host', type: 'string', label: '' },
+        ],
+      },
       rows,
       index,
       'host',
@@ -776,12 +812,22 @@ function WebAppPaste({
           className="min-w-0 flex-1 sm:max-w-md"
           data-testid="sp-web-paste-input"
         />
-        <Button size="sm" disabled={!text.trim()} onClick={() => fill(text)} data-testid="sp-web-paste-fill">
+        <Button
+          size="sm"
+          disabled={!text.trim()}
+          onClick={() => fill(text)}
+          data-testid="sp-web-paste-fill"
+        >
           {ti('s7.web.pasteFill')}
         </Button>
       </span>
       {error && (
-        <span role="alert" className="text-xs text-status-down" data-testid="sp-web-paste-error" data-error={error}>
+        <span
+          role="alert"
+          className="text-xs text-status-down"
+          data-testid="sp-web-paste-error"
+          data-error={error}
+        >
           {ti(`s7.web.pasteErr.${error}`)}
         </span>
       )}
@@ -790,7 +836,8 @@ function WebAppPaste({
 }
 
 function boundHint(field: string): { setting: string; key: string } | null {
-  if (field === 'warning_ms') return { setting: SP_SETTING.webAppWarningMs, key: 's7.web.boundWarning' };
+  if (field === 'warning_ms')
+    return { setting: SP_SETTING.webAppWarningMs, key: 's7.web.boundWarning' };
   if (field === 'down_ms') return { setting: SP_SETTING.webAppDownMs, key: 's7.web.boundDown' };
   return null;
 }
@@ -819,7 +866,12 @@ function WebAppFieldHint({ field, row }: { field: string; row: ObjectRow }) {
   const v = settings[b.setting];
   const follows = followsSetting(row[field]);
   return (
-    <span className="text-xs text-ink-subtle" data-testid="sp-web-bound" data-field={field} data-follows={follows}>
+    <span
+      className="text-xs text-ink-subtle"
+      data-testid="sp-web-bound"
+      data-field={field}
+      data-follows={follows}
+    >
       {ti('s7.web.zeroIsSetting')} <SettingName setting={b.setting} testId="sp-web-bound-setting" />{' '}
       {ti(b.key, { ms: formatNumber(v, 0) })}
       {' · '}
@@ -867,7 +919,11 @@ function ContentDbCount({ values }: { values: ParamValues }) {
   if (!on) return null;
   if (!ids.length)
     return (
-      <p className="m-0 mt-1 text-xs text-ink-muted" data-testid="sp-cdb-live" data-state="noinstances">
+      <p
+        className="m-0 mt-1 text-xs text-ink-muted"
+        data-testid="sp-cdb-live"
+        data-state="noinstances"
+      >
         {ti('s7.cdb.pickInstances')}
       </p>
     );

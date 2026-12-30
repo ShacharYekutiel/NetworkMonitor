@@ -3,7 +3,12 @@
 // what will be monitored (per item set: how many were found, how many get a sensor, and why the others
 // do not), the sensors it creates and the tables it adds to the device page.
 import { useTranslation } from 'react-i18next';
-import type { BindingPreview, PreviewSet, QueryStatus, ServiceTemplateDetail } from '../../../api/infra';
+import type {
+  BindingPreview,
+  PreviewSet,
+  QueryStatus,
+  ServiceTemplateDetail,
+} from '../../../api/infra';
 import { serverText, useInfraT } from '../../../i18n/infra';
 import { otherWarningsL10n } from '../credentials/KerberosHint';
 import { l10n } from '../../dash/widgetUtil';
@@ -39,7 +44,13 @@ const STATUS_TONE: Record<QueryStatus, string> = {
   error: 'text-status-down',
 };
 
-export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplateDetail | undefined }) {
+export function BindPreview({
+  p,
+  tpl,
+}: {
+  p: BindingPreview;
+  tpl: ServiceTemplateDetail | undefined;
+}) {
   const ti = useInfraT();
   const { i18n } = useTranslation();
   const lang = i18n.language;
@@ -53,7 +64,10 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
       <p className="m-0 flex flex-wrap items-center gap-2">
         {p.detected_version ? (
           <>
-            {ti('f0.bind.detected')} <bdi dir="ltr" className="font-medium">{p.detected_version}</bdi>
+            {ti('f0.bind.detected')}{' '}
+            <bdi dir="ltr" className="font-medium">
+              {p.detected_version}
+            </bdi>
           </>
         ) : (
           ti('f0.bind.noVersion')
@@ -70,7 +84,12 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
           {p.queries.map((q) => {
             const name = names.queryName(q.id);
             return (
-              <li key={q.id} className="grid gap-0.5" data-testid="preview-query" data-status={q.status}>
+              <li
+                key={q.id}
+                className="grid gap-0.5"
+                data-testid="preview-query"
+                data-status={q.status}
+              >
                 <span className="flex flex-wrap items-baseline gap-x-2">
                   <span className="font-medium">
                     {name ? <bdi dir="auto">{name}</bdi> : <bdi dir="ltr">{q.id}</bdi>}
@@ -80,7 +99,9 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                       {q.id}
                     </code>
                   )}
-                  <span className={cx('font-medium', STATUS_TONE[q.status])}>{ti(`f0.health.${q.status}`)}</span>
+                  <span className={cx('font-medium', STATUS_TONE[q.status])}>
+                    {ti(`f0.health.${q.status}`)}
+                  </span>
                   {q.status === 'ok' && (
                     <span className="text-ink-muted">{ti('f0.bind.rows', { count: q.rows })}</span>
                   )}
@@ -113,7 +134,9 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
 
       {(p.sensors.length > 0 || p.sets.length > 0) && (
         <section>
-          <h3 className="m-0 mb-1 text-[13px] font-semibold text-ink-muted">{ti('f0.bind.monitors')}</h3>
+          <h3 className="m-0 mb-1 text-[13px] font-semibold text-ink-muted">
+            {ti('f0.bind.monitors')}
+          </h3>
           <ul className="m-0 grid list-none gap-2 p-0">
             {p.sensors.length > 0 && (
               <li data-testid="preview-sensors">
@@ -131,8 +154,10 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
               const moreNo = Math.max(0, s.rows_only - no.length);
               const drops = [
                 s.dropped.excluded > 0 && ti('f0.bind.dropExcluded', { count: s.dropped.excluded }),
-                s.dropped.missing_key > 0 && ti('f0.bind.dropMissing', { count: s.dropped.missing_key }),
-                s.dropped.duplicate_key > 0 && ti('f0.bind.dropDuplicate', { count: s.dropped.duplicate_key }),
+                s.dropped.missing_key > 0 &&
+                  ti('f0.bind.dropMissing', { count: s.dropped.missing_key }),
+                s.dropped.duplicate_key > 0 &&
+                  ti('f0.bind.dropDuplicate', { count: s.dropped.duplicate_key }),
               ].filter(Boolean);
               const monitored =
                 s.instances === 0
@@ -153,7 +178,8 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                       ti('f0.bind.items', { count: s.instances })
                     ) : (
                       <>
-                        {ti('f0.bind.rows', { count: s.rows })} → {ti('f0.bind.items', { count: s.instances })}
+                        {ti('f0.bind.rows', { count: s.rows })} →{' '}
+                        {ti('f0.bind.items', { count: s.instances })}
                         {': '}
                         {drops.join('; ')}
                       </>
@@ -182,9 +208,16 @@ export function BindPreview({ p, tpl }: { p: BindingPreview; tpl: ServiceTemplat
                   {s.capped > 0 && (
                     <span className="text-[13px] text-status-warning" data-testid="preview-capped">
                       {ti('f0.bind.capped', { count: s.capped, max: s.max })}
-                      {s.max_clamped_from !== null && <> {ti('f0.bind.clamped', { from: s.max_clamped_from, max: s.max })}</>}
+                      {s.max_clamped_from !== null && (
+                        <> {ti('f0.bind.clamped', { from: s.max_clamped_from, max: s.max })}</>
+                      )}
                       {/* [infra-S5] the setting the max follows (item 20), linked */}
-                      {s.max_setting && <> <MaxSettingLink setting={s.max_setting} /></>}
+                      {s.max_setting && (
+                        <>
+                          {' '}
+                          <MaxSettingLink setting={s.max_setting} />
+                        </>
+                      )}
                     </span>
                   )}
                 </li>
@@ -236,7 +269,10 @@ function MaxSettingLink({ setting }: { setting: string }) {
     <span className="text-ink-muted" data-testid="preview-max-setting">
       {ti('s5.cap.raise')}{' '}
       {isAdmin ? (
-        <Link to={`/settings?tab=features#${limitAnchor(setting)}`} className="text-accent-ink underline underline-offset-2">
+        <Link
+          to={`/settings?tab=features#${limitAnchor(setting)}`}
+          className="text-accent-ink underline underline-offset-2"
+        >
           {name}
         </Link>
       ) : (

@@ -53,12 +53,12 @@ function setup(
         body: { user: { ...adminUser, language: opts.lang ?? 'en', preferences: {} } },
       };
     if (m === 'GET' && p === '/api/settings/public')
-      return { status: 200, body: { default_language: 'en', features: { aws_flow_logs: true } } };
+      return { status: 200, body: { default_language: 'en', features: { cloud_traffic: true } } };
     if (m === 'GET' && p === '/api/flows/cloud/status')
       return { status: 200, body: opts.status ?? storing };
-    if (m === 'GET' && p === '/api/flows/cloud/records/status')
+    if (m === 'GET' && p === '/api/flows/search/records/status' && queryOf(url).source === 'cloud')
       return { status: 200, body: recordsStatus };
-    if (m === 'GET' && p === '/api/flows/cloud/records')
+    if (m === 'GET' && p === '/api/flows/search/records' && queryOf(url).source === 'cloud')
       return { status: 200, body: recordPage(queryOf(url).filter ?? '') };
     if (m === 'GET' && p === '/api/flows/cloud/rr')
       return { status: 200, body: opts.rr ? opts.rr(url) : rrSeries() };
@@ -151,7 +151,8 @@ describe('[1.10.0 search] C: requests vs replies (the 3343 case)', () => {
       expect(
         calls.some(
           (c) =>
-            pathOf(c.url) === '/api/flows/cloud/records' &&
+            pathOf(c.url) === '/api/flows/search/records' &&
+            queryOf(c.url).source === 'cloud' &&
             queryOf(c.url).symmetric === 'true' &&
             queryOf(c.url).since === '2026-12-10T14:10:00.000Z' &&
             queryOf(c.url).until === '2026-12-10T14:25:00.000Z',

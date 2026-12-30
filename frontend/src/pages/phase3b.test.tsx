@@ -298,12 +298,12 @@ describe('[3b] configure-first connection form', () => {
   it('[4] AWS access: an upgraded install shows "Default — direct"; a hop shows its steps and hints', async () => {
     let lastBody: Record<string, unknown> = {};
     mockFetch((url, init) => {
-      if (url.startsWith('/api/aws/connections') && (!init?.method || init.method === 'GET'))
+      if (url.startsWith('/api/cloud/connections') && (!init?.method || init.method === 'GET'))
         return {
           status: 200,
           body: [conn(1, 'Default', 'roles_anywhere', true), conn(2, 'Keys', 'access_key')],
         };
-      if (url.startsWith('/api/aws/external-id'))
+      if (url.startsWith('/api/cloud/external-id'))
         return { status: 200, body: { external_id: 'Gen0123456789Gen0123456789abcdef' } };
       if (url.startsWith('/api/assistant/test') && init?.method === 'POST') {
         lastBody = (JSON.parse(String(init.body ?? '{}')) as { settings: Record<string, unknown> })

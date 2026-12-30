@@ -1,5 +1,5 @@
 // [1.10.0] *Discover flow logs* (architecture § 15.2.15): connection + access + region → a live
-// DescribeFlowLogs (`POST /api/aws/flowlogs/discover`); unsupported rows greyed with the reason;
+// DescribeFlowLogs (`POST /api/cloud/traffic/discover`); unsupported rows greyed with the reason;
 // *Use* opens the source form prefilled.
 import { Fragment, useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';

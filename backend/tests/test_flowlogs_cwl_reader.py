@@ -119,9 +119,7 @@ async def test_restart_mid_poll(rt: Runtime, admin: httpx.AsyncClient, fl_env: A
     # tail: only ids with ingestion after c_prev - tail
     lo = cur["c_prev"] - 300_000
     assert (
-        await scalar(
-            rt, "SELECT count(*) FROM aws_flowlog_cwl_tail WHERE ingestion_ms <= :lo", lo=lo
-        )
+        await scalar(rt, "SELECT count(*) FROM cloud_traffic_tail WHERE ingestion_ms <= :lo", lo=lo)
         == 0
     )
 
@@ -164,7 +162,7 @@ async def test_unknown_group_and_unusable_fields(
     out = await poll(rt, sid)
     assert out["error_code"] == "aws_logs_not_found"
     assert (await source(rt, sid))["health"] == "error"
-    assert await rows(rt, "SELECT 1 FROM aws_flowlog_cwl_tail") == []
+    assert await rows(rt, "SELECT 1 FROM cloud_traffic_tail") == []
 
 
 async def test_clock_skew_precheck(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
@@ -184,8 +182,10 @@ async def test_clock_skew_precheck(rt: Runtime, admin: httpx.AsyncClient, fl_env
         assert src["cursor"] == {} and src["health"] == "error"
         assert src["health_reasons"] == ["aws_clock_skew"]
         assert (await totals(rt))["flow_app_1m"] == 0
-        await feats(admin, aws_flow_logs=True)
-        res = (await admin.post("/api/aws/flowlogs/test", json={"source_id": sid})).json()
+        await feats(admin, cloud_traffic=True)
+        res = (
+            await admin.post("/api/cloud/test", json={"target": "traffic_source", "source_id": sid})
+        ).json()
         st = next(s for s in res["steps"] if not s["ok"])
         assert st["step"] == "filter" and st["error_code"] == "aws_clock_skew"
         assert st["hints"][0]["code"] == "clock_skew"

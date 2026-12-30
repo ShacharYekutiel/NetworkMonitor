@@ -19,17 +19,17 @@ from tests.test_3b_tools import ALL_ON, call, gate
 
 pytestmark = requires_db
 A = "111122223333"
-ON = {**ALL_ON, "aws_inventory": True, "infra_virtualization": True, "infra_servers": True}
+ON = {**ALL_ON, "cloud_inventory": True, "infra_virtualization": True, "infra_servers": True}
 
 
 async def _aws(rt: Any) -> None:
     now = rt.clock.now()
     async with rt.sessionmaker() as s:
-        for t in ("aws_resource_changes", "aws_ip_index", "aws_resources", "aws_accounts"):
+        for t in ("cloud_resource_changes", "cloud_addresses", "cloud_resources", "cloud_accounts"):
             await s.execute(text(f"DELETE FROM {t}"))  # noqa: S608 - not in the TRUNCATE list
         await s.execute(
             text(
-                "INSERT INTO aws_accounts (account_id, name, regions) VALUES (:a, 'Prod', "
+                "INSERT INTO cloud_accounts (account_id, name, regions) VALUES (:a, 'Prod', "
                 "'{eu-west-1}')"
             ),  # fmt: skip
             {"a": A},
@@ -44,7 +44,8 @@ async def _aws(rt: Any) -> None:
         ):
             await s.execute(
                 text(
-                    "INSERT INTO aws_resources (account_id, region, type, resource_id, vpc_id, "
+                    "INSERT INTO cloud_resources (account_id, location, type, resource_id, "
+                    "network, "
                     "name, first_seen, deleted_at) VALUES (:a, 'eu-west-1', :t, :r, :v, :n, "
                     ":fs, :del)"
                 ),
@@ -66,8 +67,8 @@ async def _aws(rt: Any) -> None:
         ):
             await s.execute(
                 text(
-                    "INSERT INTO aws_resource_changes (time, refresh_id, account_id, region, "
-                    "type, resource_id, vpc_id, name, kind, change) VALUES (:t, 1, :a, "
+                    "INSERT INTO cloud_resource_changes (time, refresh_id, account_id, location, "
+                    "type, resource_id, network, name, kind, change) VALUES (:t, 1, :a, "
                     "'eu-west-1', 'instance', :r, 'vpc-1', :r, :k, CAST(:c AS jsonb))"
                 ),
                 {
@@ -94,7 +95,7 @@ async def test_gates() -> None:
     assert _offered({**ON, "assistant": False}) == set()
     # one infra area is enough for the status tool; the VM tool needs virtualization
     assert _offered({**ALL_ON, "infra_storage": True}) == {"get_infra_status"}
-    assert _offered({**ALL_ON, "aws_inventory": True}) == {
+    assert _offered({**ALL_ON, "cloud_inventory": True}) == {
         "list_cloud_resources",
         "list_cloud_changes",
     }
@@ -107,7 +108,7 @@ async def test_agent_gate_follows_infrastructure_in_use(rt: Any, monkeypatch: An
     from netmon.infra.bindings import service as svc
 
     monkeypatch.setitem(rt.features.values, "assistant", True)
-    monkeypatch.setitem(rt.features.values, "aws_inventory", False)
+    monkeypatch.setitem(rt.features.values, "cloud_inventory", False)
     infra = {"list_infra_objects", "get_infra_status"}
     monkeypatch.setattr(svc, "infra_in_use", lambda _rt: False)
     g = agent.gate_info(rt, {}, "ask")
@@ -139,7 +140,7 @@ async def test_added_to_a_vpc_this_week(rt: Any, clean: Any) -> None:
     res = await call(rt, "list_cloud_resources", {"type": "bucket"}, g=gate(**ON))
     assert res.error == "invalid_arguments"
     # the feature OFF: not offered
-    res = await call(rt, "list_cloud_resources", {}, g=gate(**{**ON, "aws_inventory": False}))
+    res = await call(rt, "list_cloud_resources", {}, g=gate(**{**ON, "cloud_inventory": False}))
     assert res.error in ("feature_disabled", "unknown_tool")
 
 

@@ -36,9 +36,7 @@ const policies = {
 describe('[4] AwsPoliciesPanel', () => {
   it('fetched (POST) when opened (with the hop), rendered with copy buttons and translated notes', async () => {
     const calls = mockAwsFetch((m, url) =>
-      m === 'POST' && url === '/api/aws/connections/3/policies'
-        ? { status: 200, body: policies }
-        : undefined,
+      m === 'POST' && url === '/api/cloud/policy' ? { status: 200, body: policies } : undefined,
     );
     const writeText = vi.fn(async () => undefined);
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
@@ -51,8 +49,13 @@ describe('[4] AwsPoliciesPanel', () => {
     fireEvent.click(screen.getByText('Expected IAM policies'));
     await screen.findByText('Trust policy of the Roles Anywhere role');
     // [1.10.0] POST: the ExternalId never travels in a URL
-    expect(calls[0].url).toBe('/api/aws/connections/3/policies');
-    expect(calls[0].body).toEqual({ role_arn: BEDROCK_ROLE, external_id: 'Ext123' });
+    expect(calls[0].url).toBe('/api/cloud/policy');
+    expect(calls[0].body).toEqual({
+      for: 'connection',
+      connection_id: 3,
+      role_arn: BEDROCK_ROLE,
+      external_id: 'Ext123',
+    });
     const base = document.querySelector('[data-policy="base_trust_policy"] pre')!;
     // the trust anchor ARN appears exactly once
     expect(base.textContent!.split('arn:aws:rolesanywhere').length - 1).toBe(1);

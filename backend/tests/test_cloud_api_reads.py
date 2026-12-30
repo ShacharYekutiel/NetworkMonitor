@@ -44,7 +44,7 @@ async def filled(
     fake = Fake(ACCT)
     tp.set_transport_factory(fake.transport)
     monkeypatch.setattr(rt.cloud, "autorun", False)
-    r = await admin.put("/api/settings", json={"feature_aws_inventory_enabled": True})
+    r = await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": True})
     assert r.status_code == 200, r.text
     conn = await create_ak(admin, mock)
     r = await admin.post(
@@ -60,9 +60,9 @@ async def filled(
         yield viewer, fake, acct
     finally:
         tp.set_transport_factory(None)
-        await admin.put("/api/settings", json={"feature_aws_inventory_enabled": False})
+        await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": False})
         async with rt.sessionmaker() as s:
-            for t in ("aws_ip_index", "aws_resources", "aws_resource_changes"):
+            for t in ("cloud_addresses", "cloud_resources", "cloud_resource_changes"):
                 await s.execute(text(f"DELETE FROM {t}"))  # noqa: S608
             await s.commit()
 
@@ -182,7 +182,7 @@ async def test_ip_and_batch_lookup(filled: Any) -> None:
 
 
 async def test_reads_are_409_when_off(admin: httpx.AsyncClient) -> None:
-    r = await admin.put("/api/settings", json={"feature_aws_inventory_enabled": False})
+    r = await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": False})
     assert r.status_code == 200
     for path in ("/api/cloud/resources", "/api/cloud/graph", "/api/cloud/changes",
                  "/api/cloud/ip/10.0.0.1"):  # fmt: skip

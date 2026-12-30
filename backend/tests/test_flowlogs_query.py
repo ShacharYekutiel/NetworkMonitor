@@ -1,6 +1,6 @@
 """[1.10.0] part 2: the flows API in cloud scope (api.md "[4] Flows API: cloud scope") and the
 device scope unchanged: device responses byte-identical before / after cloud data and the
-`aws_flow_logs` toggle; cloud filters, the action split, breakdowns (with the unresolved
+`cloud_traffic` toggle; cloud filters, the action split, breakdowns (with the unresolved
 marker), group=cidr, ENI series, names `partial` on a lookup timeout, the feature gates."""
 
 from __future__ import annotations
@@ -114,7 +114,8 @@ async def _cloud_data(rt: Runtime, mock: Any) -> int:
     for eni, ip in ((A, "10.0.1.10"), (B, "10.0.2.20")):
         await execute(
             rt,
-            "INSERT INTO aws_flow_addresses VALUES (:ck, CAST(:ip AS inet), :eni, 'lookup', now())",
+            "INSERT INTO cloud_addresses (traffic_key, ip, interface_id, origin, last_seen) "
+            "VALUES (:ck, CAST(:ip AS inet), :eni, 'lookup', now())",
             ck=f"aws:{ACCT}:{REGION}:{VPC}",
             ip=ip,
             eni=eni,
@@ -136,7 +137,7 @@ async def test_device_scope_unchanged_and_cloud_views(
     assert [e["address"] for e in json.loads(before["/api/flows/exporters"])["items"]] == [
         "10.5.5.5"
     ]
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     sid = await _cloud_data(rt, mock)
     after = await _device_answers(admin, since, until)
     assert after == before  # byte-identical with cloud data present and the feature ON
@@ -163,7 +164,7 @@ async def test_device_scope_unchanged_and_cloud_views(
     # group=cidr: a named block wins, else /16 for private, else Internet
     await admin.put(
         "/api/settings",
-        json={"aws_flowlogs_cidr_blocks": [{"name": "app tier", "cidr": "10.0.1.0/24"}]},
+        json={"cloud_traffic_cidr_blocks": [{"name": "app tier", "cidr": "10.0.1.0/24"}]},
     )
     g = (
         await admin.get(
@@ -239,13 +240,13 @@ async def test_device_scope_unchanged_and_cloud_views(
     assert st["names"] == "ids" and st["sources"][0]["name"] == "central-logs"
     assert "bucket" not in json.dumps(st["sources"])
     # cloud exporters: listed by kind, PATCH / DELETE refused
-    ex = (await admin.get("/api/flows/exporters", params={"kind": "aws_vpc"})).json()["items"]
+    ex = (await admin.get("/api/flows/exporters", params={"kind": "cloud_network"})).json()["items"]
     assert {e["action"] for e in ex} == {"accept", "reject"} and ex[0]["address"] is None
     assert (
         await admin.patch(f"/api/flows/exporters/{ex[0]['id']}", json={"state": "ignored"})
     ).status_code == 409
     assert (await admin.delete(f"/api/flows/exporters/{ex[0]['id']}")).status_code == 409
-    # flows OFF, aws_flow_logs ON: device scope 409 (flows), cloud scope served
+    # flows OFF, cloud_traffic ON: device scope 409 (flows), cloud scope served
     await feats(admin, flows=False)
     r = await admin.get("/api/flows/top/talkers")
     assert r.status_code == 409 and r.json()["error"]["details"] == [{"feature": "flows"}]
@@ -281,7 +282,7 @@ async def test_names_time_boxed(
     lookup: Any,
     state: str,
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     await _cloud_data(rt, fl_env["mock"])
     monkeypatch.setattr(nm, "lookup_for", lambda rt: lookup)
     r = await admin.get("/api/flows/cloud/breakdown", params={"by": "vpc"})
@@ -307,7 +308,7 @@ async def test_breakdown_by_source_attributes_only_unresolved_exporters(
     `by=source` (its `total_bytes` is the unresolved traffic only). The `source_id` FILTER is a
     different thing: the source's unresolved exporters plus the VPCs its records went to."""
     mock = fl_env["mock"]
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     t = rt.clock.now() - timedelta(minutes=20)
     ts = int(t.timestamp())
     other_fl = "fl-0ddddddddddddddd1"
@@ -386,15 +387,17 @@ async def test_cloud_conversation_keys_are_unique_per_exporter(
 ) -> None:
     """Two VPC exporters with the same if_index and 5-tuple are two rows with two keys (the
     frontend keys its table rows by `key`)."""
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     t = rt.clock.now().replace(second=0, microsecond=0) - timedelta(minutes=10)
     for vpc in ("vpc-0a0000000000000a1", "vpc-0a0000000000000a2"):
         ck = f"aws:{ACCT}:{REGION}:{vpc}"
         await execute(
             rt,
-            "INSERT INTO flow_exporters (address, kind, ext_key, cloud_key, action, account_id, "
+            "INSERT INTO flow_exporters (address, provider, kind, ext_key, cloud_key, action, "
+            "account_id, "
             "region, vpc_id, state, protocols, sampling_seen, first_seen, last_seen) VALUES "
-            "(NULL, 'aws_vpc', :e, :ck, 'accept', :a, :r, :v, 'accepted', ARRAY['vpc_flow_log'], "
+            "(NULL, 'aws', 'cloud_network', :e, :ck, 'accept', :a, :r, :v, 'accepted', "
+            "ARRAY['vpc_flow_log'], "
             "1, now(), now())",
             e=f"{ck}:accept",
             ck=ck,

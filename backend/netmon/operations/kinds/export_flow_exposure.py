@@ -1,8 +1,8 @@
 """[1.10.0 search, exposure] `export.flow_exposure_csv` (architecture § 15.2.36): the Internet
 exposure rows as a background CSV — the same columns, name, order and bytes as the direct
-`GET /api/flows/cloud/exposure.csv`, complete up to `aws_flowlogs_export_max_rows` (beyond:
+`GET /api/flows/cloud/exposure.csv`, complete up to `cloud_traffic_export_max_rows` (beyond:
 `counters.truncated` and a last line saying so). Built page by page through the search guard,
-cancel between pages. Any role; feature `aws_flow_logs` and the setting
+cancel between pages. Any role; feature `cloud_traffic` and the setting
 `flows_exposure_enabled`. Audited `flow_exposure.export` (background, the row count)."""
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ class FlowExposureCsv:
 
         chk = await self._checked(ctx, data)
         cfg = chk["cfg"]
-        mx = fls.num(cfg, "aws_flowlogs_export_direct_max_rows")
+        mx = fls.num(cfg, "cloud_traffic_export_direct_max_rows")
         cond, params = exposure.where(chk["q"])
         rows: int | None
         try:
@@ -112,7 +112,7 @@ class FlowExposureCsv:
             except ApiError as e:
                 await h.finish("failed", error_code=e.code, error=e.message)
                 return
-        mx = fls.num(cfg, "aws_flowlogs_export_max_rows")
+        mx = fls.num(cfg, "cloud_traffic_export_max_rows")
         rows = 0
         truncated = False
         h.progress(0, None)
@@ -131,7 +131,7 @@ class FlowExposureCsv:
                     return
                 if truncated:
                     line = csv_line(
-                        [f"# truncated: more than {mx} rows (aws_flowlogs_export_max_rows)"]
+                        [f"# truncated: more than {mx} rows (cloud_traffic_export_max_rows)"]
                     )
                     await asyncio.to_thread(wr.write, line.encode("utf-8"))
                 size = await asyncio.to_thread(wr.commit)

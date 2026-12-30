@@ -15,14 +15,14 @@ describe('HealthChip reasons', () => {
         reasons={[
           'failed_objects:aws_kms_denied',
           'failed_objects:gzip_error',
-          'limit:aws_flowlogs_max_object_mb',
+          'limit:cloud_traffic_max_object_mb',
         ]}
       />,
     );
     const r = screen.getByTestId('health-reasons');
     expect(r.textContent).toBe(
       "objects not read: The bucket's KMS key refused the read (kms:Decrypt). · " +
-        'objects not read: the object is not valid gzip · limit reached: aws_flowlogs_max_object_mb',
+        'objects not read: the object is not valid gzip · limit reached: cloud_traffic_max_object_mb',
     );
   });
 

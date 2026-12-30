@@ -186,7 +186,11 @@ async def test_conversation_basis_sums(rt: Runtime, admin: httpx.AsyncClient) ->
 async def test_names_errors_and_check(rt: Runtime, admin: httpx.AsyncClient) -> None:
     d = await _data(rt, admin)
     q = d["rng"]
-    ok = (await admin.get("/api/flows/device/filter", params={"filter": "exporter = core"})).json()
+    ok = (
+        await admin.get(
+            "/api/flows/search/filter", params={"source": "device", "filter": "exporter = core"}
+        )
+    ).json()
     assert ok["coarse"] == {"exporter_id": d["eid"]} and ok["rr"]["eligible"] is False
     assert ok["resolved"] == [
         {"start": 11, "end": 15, "field": "exporter", "value": "core",
@@ -194,8 +198,8 @@ async def test_names_errors_and_check(rt: Runtime, admin: httpx.AsyncClient) -> 
     ]  # fmt: skip
     assert ok["conjuncts"][0]["labels"] == ["core"]
 
-    async def err(flt: str, path: str = "/api/flows/device/filter", **kw: Any) -> list[dict]:
-        r = await admin.get(path, params={"filter": flt, **kw})
+    async def err(flt: str, path: str = "/api/flows/search/filter", **kw: Any) -> list[dict]:
+        r = await admin.get(path, params={"source": "device", "filter": flt, **kw})
         assert r.status_code == 422, (flt, r.text)
         return r.json()["error"]["details"]
 
@@ -220,12 +224,18 @@ async def test_names_errors_and_check(rt: Runtime, admin: httpx.AsyncClient) -> 
     e = await err("exporter = Edge")
     assert e[0]["code"] == "ambiguous_name"
     assert sorted(c["id"] for c in e[0]["candidates"]) == ["127.0.0.2", "127.0.0.3"]
-    r = await admin.get("/api/flows/device/filter", params={"filter": "exporter = edge"})
+    r = await admin.get(
+        "/api/flows/search/filter", params={"source": "device", "filter": "exporter = edge"}
+    )
     ids = r.json()["resolved"][0]["ids"]  # the exact-case name wins
     assert len(ids) == 1 and r.json()["coarse"] == {"exporter_id": int(ids[0])}
     # a device without exporter: no data, a warning, matches nothing
     await make_device(admin, name="quiet", host="127.0.0.4")
-    w = (await admin.get("/api/flows/device/filter", params={"filter": "exporter = quiet"})).json()
+    w = (
+        await admin.get(
+            "/api/flows/search/filter", params={"source": "device", "filter": "exporter = quiet"}
+        )
+    ).json()
     assert w["warnings"][0]["code"] == "no_data" and w["coarse"] is None
     # parameters the expression replaces
     e = await err("port = 443", "/api/flows/top/talkers", exporter_id=d["eid"], if_index=1, **q)
@@ -235,7 +245,9 @@ async def test_names_errors_and_check(rt: Runtime, admin: httpx.AsyncClient) -> 
     r = await admin.get("/api/flows/top/talkers", params={**q, "filter": "port = 443 AND"})
     assert r.json()["error"]["code"] == "filter_invalid"
     # the AWS scope's filter check is not the device one
-    r = await admin.get("/api/flows/device/filter", params={"filter": "port = 3343"})
+    r = await admin.get(
+        "/api/flows/search/filter", params={"source": "device", "filter": "port = 3343"}
+    )
     assert r.status_code == 200 and r.json()["rr"]["reason"] == "scope"
 
 
@@ -245,7 +257,7 @@ async def test_records_csv_suggest_status(
     d = await _data(rt, admin)
     await features(admin, audit=True)
     q = d["rng"]
-    r = await viewer.get("/api/flows/device/records", params={**q, "limit": 2})
+    r = await viewer.get("/api/flows/search/records", params={"source": "device", **q, "limit": 2})
     assert r.status_code == 200, r.text
     p1 = r.json()
     assert p1["source"] == "conversations" and p1["has_more"] is True and len(p1["items"]) == 2
@@ -257,7 +269,8 @@ async def test_records_csv_suggest_status(
     }  # fmt: skip
     p2 = (
         await viewer.get(
-            "/api/flows/device/records", params={**q, "limit": 2, "cursor": p1["next_cursor"]}
+            "/api/flows/search/records",
+            params={"source": "device", **q, "limit": 2, "cursor": p1["next_cursor"]},
         )
     ).json()
     assert p2["has_more"] is False and len(p2["items"]) == 1
@@ -266,22 +279,38 @@ async def test_records_csv_suggest_status(
     names = {i["out_if"]: i["out_if_name"] for i in p1["items"] + p2["items"]}
     assert names[3] == "Gi0/3" and names[2] == "ifIndex 2"
     bad = await viewer.get(
-        "/api/flows/device/records",
-        params={**q, "limit": 2, "cursor": p1["next_cursor"], "filter": "port = 53"},
+        "/api/flows/search/records",
+        params={
+            "source": "device",
+            **q,
+            "limit": 2,
+            "cursor": p1["next_cursor"],
+            "filter": "port = 53",
+        },
     )
     assert bad.status_code == 422
     assert bad.json()["error"]["details"][0]["loc"] == ["query", "cursor"]
     asc = (
-        await viewer.get("/api/flows/device/records", params={**q, "filter": "port = 443",
+        await viewer.get("/api/flows/search/records", params={"source": "device", **q, "filter":
+        "port = 443",
                                                               "order": "asc"})
     ).json()  # fmt: skip
     assert sorted(i["bytes"] for i in asc["items"]) == [300, 600]
     assert all(i["service"] == "https" and i["device_name"] == "core" for i in asc["items"])
-    r = await viewer.get("/api/flows/device/records", params={**q, "limit": 0})
+    r = await viewer.get("/api/flows/search/records", params={"source": "device", **q, "limit": 0})
     assert r.status_code == 422
-    assert (await viewer.get("/api/flows/device/records", params={})).status_code == 422
+    assert (
+        await viewer.get(
+            "/api/flows/search/records",
+            params={
+                "source": "device",
+            },
+        )
+    ).status_code == 422
     # the CSV
-    r = await viewer.get("/api/flows/device/records.csv", params={**q, "filter": "port = 443"})
+    r = await viewer.get(
+        "/api/flows/search/records.csv", params={"source": "device", **q, "filter": "port = 443"}
+    )
     assert r.status_code == 200 and r.headers["content-type"] == "text/csv; charset=utf-8"
     assert r.headers["content-disposition"].startswith('attachment; filename="flow-conversations-')
     assert r.content.startswith("﻿".encode())
@@ -302,25 +331,41 @@ async def test_records_csv_suggest_status(
     assert j["changes"]["filter"] == [None, "port = 443"]
     assert "10.0.0.1" not in a and "10.0.0.9" not in a  # never content
     # suggestions
-    sg = (await viewer.get("/api/flows/device/suggest", params={"q": "co"})).json()
+    sg = (
+        await viewer.get("/api/flows/search/suggest", params={"source": "device", "q": "co"})
+    ).json()
     assert [(i["field"], i["value"], i["id"]) for i in sg["items"]] == [
         ("exporter", "core", "127.0.0.1")
     ]
-    sg = (await viewer.get("/api/flows/device/suggest", params={"field": "interface",
+    sg = (await viewer.get("/api/flows/search/suggest", params={"source": "device", "field":
+    "interface",
                                                                 "q": "gi0"})).json()  # fmt: skip
     assert [i["value"] for i in sg["items"]] == ["Gi0/1", "Gi0/3"]
-    sg = (await viewer.get("/api/flows/device/suggest", params={"field": "out_if",
+    sg = (await viewer.get("/api/flows/search/suggest", params={"source": "device", "field":
+    "out_if",
                                                                 "q": "inter"})).json()  # fmt: skip
     assert [i["value"] for i in sg["items"]] == ["internet uplink"]
-    sg = (await viewer.get("/api/flows/device/suggest", params={"field": "port", "q": "4"})).json()
+    sg = (
+        await viewer.get(
+            "/api/flows/search/suggest", params={"source": "device", "field": "port", "q": "4"}
+        )
+    ).json()
     assert [(i["value"], i["label"]) for i in sg["items"]] == [("443", "443 (https)")]
-    sg = (await viewer.get("/api/flows/device/suggest", params={"field": "dst_ip"})).json()
+    sg = (
+        await viewer.get(
+            "/api/flows/search/suggest", params={"source": "device", "field": "dst_ip"}
+        )
+    ).json()
     assert [i["value"] for i in sg["items"]] == ["10.0.0.9", "8.8.8.8"]
-    sg = (await viewer.get("/api/flows/device/suggest", params={"field": "fields"})).json()
+    sg = (
+        await viewer.get(
+            "/api/flows/search/suggest", params={"source": "device", "field": "fields"}
+        )
+    ).json()
     assert [i["value"] for i in sg["items"]] == list(dsearch.G.fields)
-    r = await viewer.get("/api/flows/device/suggest", params={"field": "vpc"})
+    r = await viewer.get("/api/flows/search/suggest", params={"source": "device", "field": "vpc"})
     assert r.status_code == 422
-    st = (await viewer.get("/api/flows/device/records/status")).json()
+    st = (await viewer.get("/api/flows/search/records/status?source=device")).json()
     assert st["retention_h"] == 24 and st["top_conversations"] == 500
     assert st["rollup"] in ("cagg", "table")
 
@@ -329,19 +374,19 @@ async def test_guard_timeout_and_busy(
     rt: Runtime, admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     d = await _data(rt, admin)
-    await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 100})
+    await admin.put("/api/settings", json={"cloud_traffic_search_timeout_ms": 100})
     monkeypatch.setitem(dsearch.ORDER, "desc", "pg_sleep(0.2) IS NULL, time DESC")
-    r = await admin.get("/api/flows/device/records", params=d["rng"])
+    r = await admin.get("/api/flows/search/records", params={**d["rng"], "source": "device"})
     assert r.status_code == 503
     assert r.json()["error"] == {
         "code": "search_timeout",
-        "message": "Narrow the time range or the filter, or raise aws_flowlogs_search_timeout_ms.",
-        "details": [{"timeout_ms": 100, "setting": "aws_flowlogs_search_timeout_ms"}],
+        "message": "Narrow the time range or the filter, or raise cloud_traffic_search_timeout_ms.",
+        "details": [{"timeout_ms": 100, "setting": "cloud_traffic_search_timeout_ms"}],
     }
     monkeypatch.undo()
     await admin.put(
         "/api/settings",
-        json={"aws_flowlogs_search_timeout_ms": 300, "aws_flowlogs_search_concurrency": 1},
+        json={"cloud_traffic_search_timeout_ms": 300, "cloud_traffic_search_concurrency": 1},
     )
     from netmon.aws.flowlogs import search as aws_search
     from netmon.aws.flowlogs import settings as fls
@@ -426,10 +471,10 @@ async def test_background_csv_kind(rt: Runtime, admin: httpx.AsyncClient) -> Non
     assert op["state"] == "succeeded", op
     assert op["counters"] == {"rows": 2, "truncated": 0}
     f = await admin.get(f"/api/operations/{op['id']}/file")
-    direct = await admin.get("/api/flows/device/records.csv", params=q)
+    direct = await admin.get("/api/flows/search/records.csv", params={**q, "source": "device"})
     assert f.content == direct.content  # the same bytes
     assert f.headers["content-disposition"] == direct.headers["content-disposition"]
-    # the feature: `flows` (the device scope), not `aws_flow_logs`
+    # the feature: `flows` (the device scope), not `cloud_traffic`
     await features(admin, flows=False)
     r = await admin.post(
         "/api/operations",
@@ -474,11 +519,11 @@ async def test_toggle_off_is_today(
         "details": [{"feature": "flows", "setting": "flows_device_search_enabled"}],
     }
     for path, q in (
-        ("/api/flows/device/filter", {"filter": "port = 443"}),
-        ("/api/flows/device/records", d["rng"]),
-        ("/api/flows/device/records.csv", d["rng"]),
-        ("/api/flows/device/suggest", {"q": "co"}),
-        ("/api/flows/device/records/status", {}),
+        ("/api/flows/search/filter", {"source": "device", "filter": "port = 443"}),
+        ("/api/flows/search/records", {**d["rng"], "source": "device"}),
+        ("/api/flows/search/records.csv", {**d["rng"], "source": "device"}),
+        ("/api/flows/search/suggest", {"source": "device", "q": "co"}),
+        ("/api/flows/search/records/status", {"source": "device"}),
     ):
         r = await viewer.get(path, params=q)
         assert r.status_code == 409, path
@@ -534,7 +579,8 @@ async def test_interface_names_one_source_for_suggest_and_resolve(
 
     async def sug(field: str, q: str, limit: int = 20) -> dict[str, Any]:
         r = await viewer.get(
-            "/api/flows/device/suggest", params={"field": field, "q": q, "limit": limit}
+            "/api/flows/search/suggest",
+            params={"source": "device", "field": field, "q": q, "limit": limit},
         )
         assert r.status_code == 200, r.text
         return r.json()
@@ -562,10 +608,17 @@ async def test_interface_names_one_source_for_suggest_and_resolve(
     assert (await sug("interface", "qa122_"))["items"] == []
     # every suggested name resolves (the same source)
     for v in ("qa122-uplink", "Gi0/1", "lan", "internet uplink"):
-        r = await viewer.get("/api/flows/device/filter", params={"filter": f"interface = '{v}'"})
+        r = await viewer.get(
+            "/api/flows/search/filter", params={"source": "device", "filter": f"interface = '{v}'"}
+        )
         assert r.status_code == 200, (v, r.text)
         assert r.json()["resolved"][0]["ids"], v
-    r = await viewer.get("/api/flows/device/filter", params={"filter": "in_if = qa122-uplink"})
+    r = await viewer.get(
+        "/api/flows/search/filter", params={"source": "device", "filter": "in_if = qa122-uplink"}
+    )
     assert r.json()["resolved"][0]["ids"] == ["4"]
-    r = await viewer.get("/api/flows/device/filter", params={"filter": "interface = qa122-noindex"})
+    r = await viewer.get(
+        "/api/flows/search/filter",
+        params={"source": "device", "filter": "interface = qa122-noindex"},
+    )
     assert r.status_code == 422 and r.json()["error"]["details"][0]["code"] == "unknown_name"

@@ -1,4 +1,4 @@
-"""[1.10] AWS accounts of the inventory (`aws_accounts`; architecture § 15.2.3, api.md § [4]
+"""[1.10] AWS accounts of the inventory (`cloud_accounts`; architecture § 15.2.3, api.md § [4]
 "Cloud inventory"). Store, validation and the API shape.
 
 An account names: its 12-digit id, a name, the shared AWS connection it uses (`connection_id`;
@@ -43,19 +43,19 @@ def _row(m: Any) -> dict[str, Any]:
 
 
 async def list_rows(session: Any) -> list[dict[str, Any]]:
-    rows = await session.execute(text(f"SELECT {COLUMNS} FROM aws_accounts ORDER BY name, id"))
+    rows = await session.execute(text(f"SELECT {COLUMNS} FROM cloud_accounts ORDER BY name, id"))
     return [_row(r) for r in rows.mappings().all()]
 
 
 async def get_row(session: Any, acct_id: int, *, lock: bool = False) -> dict[str, Any] | None:
-    q = f"SELECT {COLUMNS} FROM aws_accounts WHERE id = :i" + (" FOR UPDATE" if lock else "")
+    q = f"SELECT {COLUMNS} FROM cloud_accounts WHERE id = :i" + (" FOR UPDATE" if lock else "")
     m = (await session.execute(text(q), {"i": acct_id})).mappings().first()
     return _row(m) if m is not None else None
 
 
 async def account_id_taken(session: Any, account_id: str, exclude: int | None = None) -> bool:
     q = (
-        "SELECT 1 FROM aws_accounts WHERE account_id = :a "
+        "SELECT 1 FROM cloud_accounts WHERE account_id = :a "
         "AND (CAST(:x AS integer) IS NULL OR id <> :x)"
     )
     return (await session.execute(text(q), {"a": account_id, "x": exclude})).first() is not None
@@ -132,7 +132,8 @@ def audit_view(row: dict[str, Any]) -> dict[str, Any]:
 
 async def insert(session: Any, row: dict[str, Any]) -> dict[str, Any]:
     q = text(
-        "INSERT INTO aws_accounts (account_id, name, connection_id, access, regions, all_regions, "
+        "INSERT INTO cloud_accounts (account_id, name, connection_id, access, regions, "
+        "all_regions, "
         "enabled, device_id) VALUES (:account_id, :name, :connection_id, CAST(:access AS jsonb), "
         ":regions, :all_regions, :enabled, :device_id) RETURNING id"
     )
@@ -144,7 +145,7 @@ async def insert(session: Any, row: dict[str, Any]) -> dict[str, Any]:
 
 async def update(session: Any, row: dict[str, Any]) -> None:
     q = text(
-        "UPDATE aws_accounts SET account_id = :account_id, name = :name, "
+        "UPDATE cloud_accounts SET account_id = :account_id, name = :name, "
         "connection_id = :connection_id, access = CAST(:access AS jsonb), regions = :regions, "
         "all_regions = :all_regions, enabled = :enabled, device_id = :device_id, "
         "updated_at = now() WHERE id = :id"
@@ -155,12 +156,12 @@ async def update(session: Any, row: dict[str, Any]) -> None:
 async def reset_status(session: Any, acct_id: int) -> None:
     """Forget the refresh state (another AWS account: a new baseline)."""
     await session.execute(
-        text("UPDATE aws_accounts SET status = '{}'::jsonb WHERE id = :i"), {"i": acct_id}
+        text("UPDATE cloud_accounts SET status = '{}'::jsonb WHERE id = :i"), {"i": acct_id}
     )
 
 
 async def delete(session: Any, acct_id: int) -> None:
-    await session.execute(text("DELETE FROM aws_accounts WHERE id = :i"), {"i": acct_id})
+    await session.execute(text("DELETE FROM cloud_accounts WHERE id = :i"), {"i": acct_id})
 
 
 def _params(row: dict[str, Any]) -> dict[str, Any]:
@@ -179,11 +180,11 @@ def _params(row: dict[str, Any]) -> dict[str, Any]:
 async def using_connection(session: Any, conn_id: int) -> list[dict[str, Any]]:
     """The accounts that name this connection (for the connection's `used_by`)."""
     rows = await session.execute(
-        text("SELECT id, name, access FROM aws_accounts WHERE connection_id = :c ORDER BY id"),
+        text("SELECT id, name, access FROM cloud_accounts WHERE connection_id = :c ORDER BY id"),
         {"c": conn_id},
     )
     return [
-        {"kind": "aws_inventory", "id": int(r["id"]), "name": r["name"],
+        {"kind": "cloud_inventory", "id": int(r["id"]), "name": r["name"],
          "access_mode": conns.normalize_access(_json(r["access"]) or {})["mode"]}
         for r in rows.mappings().all()
     ]  # fmt: skip

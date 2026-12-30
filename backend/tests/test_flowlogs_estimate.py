@@ -58,7 +58,7 @@ def _big_lines(n: int, ts: int) -> list[str]:
 
 async def test_s3_estimate(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
     mock = fl_env["mock"]
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     now = rt.clock.now()
     if (now - timedelta(minutes=5)).date() != now.date():
         pytest.skip("too close to midnight UTC: the objects would span two day partitions")
@@ -73,7 +73,9 @@ async def test_s3_estimate(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -
     old = now - timedelta(minutes=90)
     if old.date() == now.date():  # older than the hour: not counted
         put(mock, build.key("central/", ACCT, REGION, FL, old), small)
-    res = (await admin.post("/api/aws/flowlogs/test", json={"source": S3_SOURCE})).json()
+    res = (
+        await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": S3_SOURCE})
+    ).json()
     assert res["ok"], res
     est = res["detected"]["estimate"]
     assert est["basis"] == "s3_sample" and est["approximate"] is True
@@ -91,27 +93,31 @@ async def test_s3_estimate(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -
     assert est["storage_bytes"]["timescale"] == rpd * (66 * 25 + 6 * 340) // 24
     assert est["budget"] == 0 and est["over_budget_per_day"] == 0
     # with a budget: what it would not store
-    r = await admin.put("/api/settings", json={"aws_flowlogs_raw_max_records_day": 1_000_000})
+    r = await admin.put("/api/settings", json={"cloud_traffic_raw_max_records_day": 1_000_000})
     assert r.status_code == 200
-    res = (await admin.post("/api/aws/flowlogs/test", json={"source": S3_SOURCE})).json()
+    res = (
+        await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": S3_SOURCE})
+    ).json()
     est = res["detected"]["estimate"]
     assert est["budget"] == 1_000_000
     assert est["over_budget_per_day"] == est["records_per_day"] - 1_000_000
     # the Test writes nothing
-    assert await scalar(rt, "SELECT count(*) FROM aws_flowlog_objects") == 0
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_objects") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0
 
 
 async def test_s3_estimate_partial_with_two_regions(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
     mock = fl_env["mock"]
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     now = rt.clock.now()
     small = build.obj([build.v2(A, "10.0.0.1", "10.0.0.2", 1, 2, 6, 1, 10, 1, 1)] * 4)
     put(mock, build.key("central/", ACCT, REGION, FL, now - timedelta(minutes=1)), small)
     put(mock, build.key("central/", ACCT, "eu-central-1", FL, now - timedelta(minutes=2)), small)
-    res = (await admin.post("/api/aws/flowlogs/test", json={"source": S3_SOURCE})).json()
+    res = (
+        await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": S3_SOURCE})
+    ).json()
     assert res["ok"], res
     est = res["detected"]["estimate"]
     assert est["partial"] is True and est["measured"]["records_per_object"] == 4
@@ -121,8 +127,10 @@ async def test_s3_estimate_partial_with_two_regions(
 async def test_failed_test_has_no_estimate(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
-    res = (await admin.post("/api/aws/flowlogs/test", json={"source": S3_SOURCE})).json()
+    await feats(admin, cloud_traffic=True)
+    res = (
+        await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": S3_SOURCE})
+    ).json()
     assert not res["ok"] and res["detected"]["estimate"] is None  # no object: list failed
 
 
@@ -140,22 +148,26 @@ async def test_cwl_estimate_and_lower_bound(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
     mock = fl_env["mock"]
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     group(mock)
     now_ms = int(rt.clock.now().timestamp() * 1000)
     inside = [_ev(i, now_ms - 14 * 60_000 + i * 1000) for i in range(7)]
     outside = [_ev(100 + i, now_ms - 3 * 60_000 + i * 1000) for i in range(4)]
     events(mock, inside + outside)
     mock.state.logs["page_size"] = 3
-    res = (await admin.post("/api/aws/flowlogs/test", json={"source": CWL_SOURCE})).json()
+    res = (
+        await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": CWL_SOURCE})
+    ).json()
     assert res["ok"], res
     est = res["detected"]["estimate"]
     assert est["basis"] == "cwl_window" and est["lower_bound"] is False
     assert est["measured"] == {"window_s": 300, "events": 7}
     assert est["records_per_day"] == 7 * 288
-    r = await admin.put("/api/settings", json={"aws_flowlogs_test_estimate_pages": 2})
+    r = await admin.put("/api/settings", json={"cloud_traffic_test_estimate_pages": 2})
     assert r.status_code == 200
-    res = (await admin.post("/api/aws/flowlogs/test", json={"source": CWL_SOURCE})).json()
+    res = (
+        await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": CWL_SOURCE})
+    ).json()
     est = res["detected"]["estimate"]
     assert est["lower_bound"] is True and est["records_per_day"] == 6 * 288
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0

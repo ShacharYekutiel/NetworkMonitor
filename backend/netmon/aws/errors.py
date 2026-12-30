@@ -81,7 +81,7 @@ CODES: dict[str, tuple[int, str]] = {
     "aws_ec2_access_denied": (502, "EC2 refused DescribeFlowLogs (not authorized)."),
     "aws_response_too_large": (
         502,
-        "An AWS response page is larger than aws_flowlogs_max_page_mb.",
+        "An AWS response page is larger than cloud_traffic_max_page_mb.",
     ),
     "flowlog_format_unusable": (
         502,
@@ -90,7 +90,7 @@ CODES: dict[str, tuple[int, str]] = {
     "flowlog_no_data": (502, "No flow-log data was found."),
     "cwl_slice_too_large": (
         502,
-        "A 10-second CloudWatch Logs slice needs more than aws_flowlogs_cwl_max_pages pages.",
+        "A 10-second CloudWatch Logs slice needs more than cloud_traffic_cwl_max_pages pages.",
     ),
 }
 

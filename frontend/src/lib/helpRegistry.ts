@@ -96,7 +96,7 @@ registerHelpValues({
 });
 
 // --- Settings → AWS → AWS inventory (the limits of INVENTORY_LIMITS, the tag keys' TAG_KEYS_MAX)
-registerHelpValues({ 'help.awsInventory.aws_inventory_tag_keys': () => ({ max: TAG_KEYS_MAX }) });
+registerHelpValues({ 'help.awsInventory.cloud_inventory_tag_keys': () => ({ max: TAG_KEYS_MAX }) });
 registerHelpResolver('help.awsInventory.', (key) => {
   const d = INVENTORY_LIMITS.find((x) => x.key === key.slice('help.awsInventory.'.length));
   return d ? rangeValues(d) : undefined;

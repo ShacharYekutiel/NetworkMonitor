@@ -3,9 +3,9 @@
 // autocomplete), the free expression (AND / OR / NOT / parentheses) with the server's error marked
 // on the exact characters, ambiguous names offered as buttons, and autocomplete over everything for
 // a typed word (`web` → web-1, web-2, Subnet web-a). The frontend never parses: every candidate
-// expression is checked by GET /api/flows/cloud/filter before it is applied.
+// expression is checked by GET /api/flows/search/filter?source=cloud before it is applied.
 // [1.10.0 search, on-prem] `scope="device"`: the same bar for the on-prem flows (NetFlow / IPFIX /
-// sFlow), with the device scope's fields, checks and suggestions (GET /api/flows/device/filter,
+// sFlow), with the device scope's fields, checks and suggestions (GET /api/flows/search/filter?source=device,
 // /suggest) and its texts (`flows.search.*`, falling back to the shared `awsFlow.search.*`).
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';

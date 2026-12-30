@@ -1,4 +1,4 @@
-// [1.10] The cloud map page (`/cloud`, feature `aws_inventory`): pure helpers — the colour of an
+// [1.10] The cloud map page (`/cloud`, feature `cloud_inventory`): pure helpers — the colour of an
 // AWS state, the layered layout of the structure graph, the VPC expand set, and the generic
 // rendering of a resource's `data` and of a change record. Unit-tested.
 import type { Status } from '../api/types';

@@ -48,11 +48,11 @@ def test_snmp_health_rules() -> None:
 
 @pytest.fixture
 async def page_on(rt: Runtime) -> AsyncIterator[None]:
-    rt.features.values["aws_inventory"] = True  # one of the features that turn the page on
+    rt.features.values["cloud_inventory"] = True  # one of the features that turn the page on
     try:
         yield
     finally:
-        rt.features.values.pop("aws_inventory", None)
+        rt.features.values.pop("cloud_inventory", None)
         rt.features.values.pop("config_backup", None)
 
 

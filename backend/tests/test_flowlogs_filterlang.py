@@ -129,19 +129,19 @@ def test_limits() -> None:
         "too_long",
         2000,
         2001,
-        "aws_flowlogs_filter_max_chars",
+        "cloud_traffic_filter_max_chars",
     )
     text = " AND ".join(f"port = {i}" for i in range(65))
     e = err(text)
-    assert e.code == "too_many_terms" and e.setting == "aws_flowlogs_filter_max_terms"
+    assert e.code == "too_many_terms" and e.setting == "cloud_traffic_filter_max_terms"
     assert e.start == text.rindex("port")
     assert fl.parse(" AND ".join(f"port = {i}" for i in range(64))).ast is not None
     deep = "(" * 17 + "port = 1" + ")" * 17
     e = err(deep)
     assert (e.code, e.start, e.end) == ("too_deep", 16, 17)
     assert fl.parse("(" * 16 + "port = 1" + ")" * 16).ast is not None
-    assert err("NOT " * 3 + "port = 1", aws_flowlogs_filter_max_depth=2).code == "too_deep"
-    e = err("port IN (1, 2, 3)", aws_flowlogs_filter_max_in_values=2)
+    assert err("NOT " * 3 + "port = 1", cloud_traffic_filter_max_depth=2).code == "too_deep"
+    e = err("port IN (1, 2, 3)", cloud_traffic_filter_max_in_values=2)
     assert (e.code, e.start, e.end) == ("too_many_values", 15, 16)
 
 

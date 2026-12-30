@@ -39,7 +39,7 @@ async def lab(
     fake = Fake(ACCT)
     tp.set_transport_factory(fake.transport)
     monkeypatch.setattr(rt.cloud, "autorun", False)
-    r = await admin.put("/api/settings", json={"feature_aws_inventory_enabled": True})
+    r = await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": True})
     assert r.status_code == 200, r.text
     conn = await create_ak(admin, mock)
     r = await admin.post(
@@ -52,7 +52,7 @@ async def lab(
         yield admin, fake, r.json(), conn
     finally:
         tp.set_transport_factory(None)
-        await admin.put("/api/settings", json={"feature_aws_inventory_enabled": False})
+        await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": False})
 
 
 def _step(res: dict[str, Any], name: str) -> dict[str, Any]:
@@ -182,6 +182,6 @@ async def test_viewer_and_off(
     (stmt,) = p["policy"]["Statement"]
     assert stmt["Effect"] == "Allow" and stmt["Action"] == p["actions"] and stmt["Resource"] == "*"
     assert all(a.split(":")[1].startswith(("Describe", "GetCallerIdentity")) for a in p["actions"])
-    await admin.put("/api/settings", json={"feature_aws_inventory_enabled": False})
+    await admin.put("/api/settings", json={"feature_cloud_inventory_enabled": False})
     assert (await admin.get("/api/cloud/policy")).status_code == 409
     assert (await admin.post("/api/cloud/test", json={"account_id": 1})).status_code == 409

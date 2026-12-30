@@ -111,7 +111,7 @@ def fail_one() -> Iterator[Any]:
 
 
 async def _test(admin: httpx.AsyncClient, source: dict[str, Any]) -> dict[str, Any]:
-    r = await admin.post("/api/aws/flowlogs/test", json={"source": source})
+    r = await admin.post("/api/cloud/test", json={"target": "traffic_source", "source": source})
     assert r.status_code == 200, r.text
     res = r.json()
     _no_secret(res)
@@ -139,7 +139,7 @@ def _check_network_step(st: dict[str, Any], cls: str, *, warning: bool) -> None:
 async def test_s3_list_network_classes(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, fail_one: Any, cls: str
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     made = fail_one("s3", CLASSES[cls][0])
     res = await _test(admin, S3_SOURCE)
     assert any(t.hits for t in made)
@@ -157,7 +157,7 @@ async def test_s3_list_network_classes(
 async def test_cwl_filter_network_classes(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, fail_one: Any, cls: str
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     group(fl_env["mock"])
     fail_one("logs", CLASSES[cls][0])
     res = await _test(admin, CWL_SOURCE)
@@ -172,7 +172,7 @@ async def test_cwl_filter_network_classes(
 async def test_describe_network_classes_warning(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, fail_one: Any, cls: str
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     fail_one("ec2", CLASSES[cls][0])
     res = await _test(admin, S3_SOURCE)
     st = _step(res, "describe_flow_logs")
@@ -199,7 +199,7 @@ async def _connection(admin: httpx.AsyncClient, name: str, urls: dict[str, str],
     ov = [{"service": s, "region": "us-east-1", "url": urls[s]} for s in ("sts", "rolesanywhere")]
     ov += [{"service": s, "region": REGION, "url": urls[s]} for s in ("s3", "logs", "ec2")]
     r = await admin.post(
-        "/api/aws/connections",
+        "/api/cloud/connections",
         json={
             "name": name,
             "auth_mode": "access_key",
@@ -220,7 +220,7 @@ async def test_real_untrusted_certificate(
 ) -> None:
     """The owner's case: STS answers (here: plain HTTP), S3 / EC2 / logs present a certificate of
     a CA the server does not trust."""
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     mock = fl_env["mock"]
     urls = {"sts": mock.url, "rolesanywhere": mock.url}
     urls |= {s: tls_mock.url for s in ("s3", "logs", "ec2")}
@@ -269,7 +269,7 @@ class RefusingProxy:
 async def test_real_proxy_refuses_connect(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, tls_mock: Any
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     proxy = RefusingProxy()
     urls = {s: tls_mock.url for s in ("sts", "rolesanywhere", "s3", "logs", "ec2")}
     cid = await _connection(

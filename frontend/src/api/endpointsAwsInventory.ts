@@ -1,5 +1,5 @@
 // [1.10] AWS inventory (docs/api.md, /api/cloud/*): every route answers 409 feature_disabled while
-// `aws_inventory` is OFF, so nothing here is called unless the feature is ON. Reads for any
+// `cloud_inventory` is OFF, so nothing here is called unless the feature is ON. Reads for any
 // signed-in user, writes admin only.
 import { api } from './client';
 import type { Page } from './types';
@@ -10,6 +10,9 @@ import type {
   CloudAccountIn,
   CloudChangePage,
   CloudChangeQuery,
+  CloudDevice,
+  CloudDeviceLink,
+  CloudDevicePage,
   CloudGraph,
   CloudGraphQuery,
   CloudInventoryStatus,
@@ -27,6 +30,7 @@ export const qkAwsInventory = {
   resource: (id: number) => ['cloud-resource', id] as const,
   changes: (q: CloudChangeQuery) => ['cloud-changes', q] as const,
   policy: ['cloud-policy'] as const,
+  devices: (q: object) => ['cloud-devices', q] as const,
 };
 
 const acc = (id: number) => `/cloud/accounts/${id}`;
@@ -45,6 +49,14 @@ export const endpointsAwsInventory = {
   /** the IAM policy the inventory needs (viewers too) */
   policy: () => api.get<CloudPolicy>('/cloud/policy'),
   status: () => api.get<CloudInventoryStatus>('/cloud/status'),
+  /** [1.11 stage I, H12] the cloud machines / gateways in the device list (admin) */
+  devices: (q: { link?: CloudDeviceLink; page?: number; page_size?: number }) =>
+    api.get<CloudDevicePage>('/cloud/devices', q),
+  /** join a match waiting for approval to one of its candidate devices */
+  approveDevice: (id: number, deviceId: number) =>
+    api.post<CloudDevice>(`/cloud/devices/${id}/approve`, { device_id: deviceId }),
+  /** not the same machine: the cloud resource gets a device of its own */
+  rejectDevice: (id: number) => api.post<CloudDevice>(`/cloud/devices/${id}/reject`),
   /** the structure level of the cloud map; `expand` repeats (one per VPC) */
   graph: (q: CloudGraphQuery) =>
     api.get<CloudGraph>('/cloud/graph', {

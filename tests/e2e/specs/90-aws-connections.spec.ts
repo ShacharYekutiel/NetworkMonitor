@@ -74,7 +74,7 @@ test.beforeAll(async () => {
   if (old) {
     const s = await assistantSettings(api);
     if (s.connection_id === old.id) await back(api);
-    await raw(api, 'DELETE', `/api/aws/connections/${old.id}`);
+    await raw(api, 'DELETE', `/api/cloud/connections/${old.id}`);
   }
 });
 
@@ -93,7 +93,7 @@ async function back(a: Api): Promise<void> {
 }
 
 test('Settings → AWS lists the connection the assistant uses (default, used by, last test)', async ({ page }) => {
-  await loginViaApi(page, ADMIN4, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN4, '/settings?tab=cloud');
   const row = page.locator(`tr[data-connection="${CONN_NAME}"]`);
   await expect(row).toBeVisible({ timeout: 20_000 });
   await expect(row).toContainText('Assistant');
@@ -105,7 +105,7 @@ test('Settings → AWS lists the connection the assistant uses (default, used by
 
 test('create "Network account" in the UI; CSR → PKCS#7 upload of the issued certificate; Test direct', async ({ page }) => {
   test.setTimeout(120_000);
-  await loginViaApi(page, ADMIN4, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN4, '/settings?tab=cloud');
   await page.getByTestId('aws-add').click();
   const form = page.getByTestId('aws-connection-form');
   await form.getByTestId('aws-name').fill(NET_NAME);
@@ -150,7 +150,7 @@ test('create "Network account" in the UI; CSR → PKCS#7 upload of the issued ce
   await expect(card.getByTestId('cert-upload')).toBeDisabled();
   // sign the CSR with the test PKI and upload the result as a PKCS#7 bundle (what certreq / AD CS give)
   const c = await netConn();
-  const dl = await api.ctx.fetch(`/api/aws/connections/${c.id}/cert/csr`);
+  const dl = await api.ctx.fetch(`/api/cloud/connections/${c.id}/cert/csr`);
   expect(dl.status()).toBe(200);
   const dir = mkdtempSync(join(tmpdir(), 'qa4-csr-'));
   writeFileSync(join(dir, 'req.csr'), await dl.body());
@@ -189,7 +189,7 @@ test('create "Network account" in the UI; CSR → PKCS#7 upload of the issued ce
 test('Test with the assume-role hop (layout b); Expected IAM policies render the trust anchor once, CN, ExternalId', async ({ page }) => {
   test.setTimeout(90_000);
   await stsTrust();
-  await loginViaApi(page, ADMIN4, '/settings?tab=aws');
+  await loginViaApi(page, ADMIN4, '/settings?tab=cloud');
   await page.locator(`tr[data-connection="${NET_NAME}"]`).getByTestId('aws-edit').click();
   const form = page.getByTestId('aws-connection-form');
   await form.getByTestId('hop-assume_role').check();
@@ -293,7 +293,7 @@ test('a broken trust policy (sts:SetSourceIdentity removed) fails at `hop` with 
   test.setTimeout(90_000);
   await stsTrust({ trust_allows: ['sts:AssumeRole'] });
   try {
-    await loginViaApi(page, ADMIN4, '/settings?tab=aws');
+    await loginViaApi(page, ADMIN4, '/settings?tab=cloud');
     await page.locator(`tr[data-connection="${NET_NAME}"]`).getByTestId('aws-edit').click();
     const form = page.getByTestId('aws-connection-form');
     await form.getByTestId('hop-assume_role').check();
@@ -313,7 +313,7 @@ test('a broken trust policy (sts:SetSourceIdentity removed) fails at `hop` with 
     // a wrong ExternalId names the trust policy / ExternalId (API)
     await stsTrust();
     const net = await netConn();
-    const wrong = await raw(api, 'POST', '/api/aws/connections/test', {
+    const wrong = await raw(api, 'POST', '/api/cloud/test', { target: 'connection', 
       connection_id: net.id, connection: null, access: { mode: 'assume_role', role_arn: BEDROCK_ROLE, external_id: 'wrong-external-id' },
     });
     const failed = wrong.body.steps.find((s: any) => !s.ok);
@@ -333,7 +333,7 @@ test('settings search finds ExternalId and Trust anchor in English and Hebrew', 
   await expect(page).toHaveURL(/tab=assistant/);
   await search.fill('trust anchor');
   await page.getByTestId('settings-search-result').first().click();
-  await expect(page).toHaveURL(/tab=aws/);
+  await expect(page).toHaveURL(/tab=cloud/);
   // Hebrew UI: Hebrew and English technical words
   await page.request.patch('/api/auth/me', { data: { language: 'he' } });
   try {
@@ -343,7 +343,7 @@ test('settings search finds ExternalId and Trust anchor in English and Hebrew', 
     await page.getByTestId('settings-search').fill('עוגן האמון');
     await expect(page.getByTestId('settings-search-result').first()).toContainText('עוגן האמון');
     await page.getByTestId('settings-search-result').first().click();
-    await expect(page).toHaveURL(/tab=aws/);
+    await expect(page).toHaveURL(/tab=cloud/);
     await page.getByTestId('settings-search').fill('ExternalId');
     await page.getByTestId('settings-search-result').first().click();
     await expect(page).toHaveURL(/tab=assistant/);
@@ -359,7 +359,7 @@ test('RTL at 390 px: the AWS tab and the editor without horizontal page overflow
   await page.request.patch('/api/auth/me', { data: { language: 'he' } });
   try {
     await page.evaluate(() => localStorage.setItem('netmon.lang', 'he'));
-    await page.goto('/settings?tab=aws');
+    await page.goto('/settings?tab=cloud');
     await expect(page.locator('html')).toHaveAttribute('dir', 'rtl');
     await expect(page.locator(`tr[data-connection="${NET_NAME}"]`)).toBeVisible({ timeout: 20_000 });
     await page.locator(`tr[data-connection="${NET_NAME}"]`).getByTestId('aws-edit').click();

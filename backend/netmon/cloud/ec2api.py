@@ -21,7 +21,9 @@ from typing import Any
 from netmon.cloud.project import TypeSpec
 
 API_VERSION = "2016-11-15"
-DEFAULT_MAX_BYTES = 64 * 1024 * 1024  # per page; the setting `aws_inventory_max_page_mb` overrides
+DEFAULT_MAX_BYTES = (
+    64 * 1024 * 1024
+)  # per page; the setting `cloud_inventory_max_page_mb` overrides
 
 Send = Callable[[str, dict[str, str]], Awaitable[tuple[int, bytes]]]
 
@@ -170,7 +172,7 @@ class PageResult:
 async def describe_all(
     send: Send, spec: TypeSpec, *, max_pages: int = 200, **kw: Any
 ) -> PageResult:
-    """Every page of one Describe call. `max_pages` is the setting `aws_inventory_max_pages`
+    """Every page of one Describe call. `max_pages` is the setting `cloud_inventory_max_pages`
     (0 = no limit); when it stops early the result is `truncated` (never treated as deletions)."""
     res = PageResult()
     token: str | None = None

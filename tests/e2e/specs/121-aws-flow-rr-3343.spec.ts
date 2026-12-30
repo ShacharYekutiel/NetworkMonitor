@@ -9,7 +9,7 @@
 //   the span opens the records of exactly that window (both directions, the URL range); `port = 3343 AND instance
 //   = sql-node-2` the same; tcp_syn shows the SYN markers and "5 connection attempts (SYN) without SYN-ACK"; a
 //   broader filter shows the hint and makes no rr request; Hebrew RTL at 390 px without horizontal overflow.
-// Screenshots for the owner in $QA3B_SHOT_DIR (121-*.png). Leaves aws_flow_logs / aws_inventory as it found them.
+// Screenshots for the owner in $QA3B_SHOT_DIR (121-*.png). Leaves cloud_traffic / cloud_inventory as it found them.
 import { expect, test, type Page } from '@playwright/test';
 import { apiAs, loginViaApi, type Api } from '../lib/helpers';
 import { horizontalOverflow, raw } from '../lib/lab';
@@ -37,7 +37,7 @@ const Q_SYN = 'port = 1433 AND instance = sql-node-2';
 
 let admin: Api;
 let api: Api;
-let was: { flows: boolean; aws_flow_logs: boolean };
+let was: { flows: boolean; cloud_traffic: boolean };
 let wasInventory = false;
 let hb: { t0: number; red: { start: number; end: number; req_packets: number; rep_packets: number; pct: number }; nodata: number[]; skipdata: number[] };
 let syn: { t0: number; unanswered: { start: number; end: number; syn_unanswered_per_bucket: number } };
@@ -61,8 +61,8 @@ test.beforeAll(async () => {
   admin = await apiAs();
   api = await ensureAdminUser(admin, ADMIN_RR);
   was = await flowFeatures(admin);
-  wasInventory = !!(await admin.get('/api/settings/public')).features.aws_inventory;
-  await setScalars(admin, { aws_flowlogs_raw_max_records_day: 0, aws_flowlogs_raw_retention_hours: 72 });
+  wasInventory = !!(await admin.get('/api/settings/public')).features.cloud_inventory;
+  await setScalars(admin, { cloud_traffic_raw_max_records_day: 0, cloud_traffic_raw_retention_hours: 72 });
   await ensureSearchInventory(admin);
   const where = { bucket: BUCKET_RR, prefix: PREFIX_RR, account: S_ACCT, region: REGION, fl: FL_RR, vpc: S_VPC, subnet: S_SUB_DB, eni: ENI_SQL, instance: I_SQL };
   const { source, mock } = await searchSource(admin, api, {
@@ -74,19 +74,19 @@ test.beforeAll(async () => {
   expect(hb.red).toMatchObject({ req_packets: 900, rep_packets: 560, pct: 62 });
   // heartbeat: 118 minutes × 2 records + NODATA + SKIPDATA; tcp_syn: 30 SYN + 25 SYN-ACK
   await expect
-    .poll(async () => (await api.get(`/api/aws/flowlogs/sources/${source.id}`)).raw?.stored_total, { timeout: 60_000 })
+    .poll(async () => (await api.get(`/api/cloud/traffic/sources/${source.id}`)).raw?.stored_total, { timeout: 60_000 })
     .toBe(118 * 2 + 2 + 30 + 25);
 });
 
 test.afterAll(async () => {
   if (!admin) return;
   await api?.patch('/api/auth/me', { language: 'en' }).catch(() => undefined);
-  await setFlowFeatures(admin, { aws_flow_logs: true }).catch(() => undefined);
-  const s = (await admin.get('/api/aws/flowlogs/sources').catch(() => ({ items: [] }))).items.find((x: any) => x.name === SRC);
-  if (s) await raw(admin, 'PATCH', `/api/aws/flowlogs/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: true }).catch(() => undefined);
+  const s = (await admin.get('/api/cloud/traffic/sources').catch(() => ({ items: [] }))).items.find((x: any) => x.name === SRC);
+  if (s) await raw(admin, 'PATCH', `/api/cloud/traffic/sources/${s.id}`, { raw_store: false }).catch(() => undefined);
   await deleteSources(admin, [SRC]).catch(() => undefined);
-  await setFlowFeatures(admin, { aws_flow_logs: was.aws_flow_logs, flows: was.flows }).catch(() => undefined);
-  await setFeatures(admin, { aws_inventory: wasInventory }).catch(() => undefined);
+  await setFlowFeatures(admin, { cloud_traffic: was.cloud_traffic, flows: was.flows }).catch(() => undefined);
+  await setFeatures(admin, { cloud_inventory: wasInventory }).catch(() => undefined);
 });
 
 test('the API: one red span 900 / 560 (62 %) over exactly the red minutes; NODATA / SKIPDATA missing, never red', async () => {

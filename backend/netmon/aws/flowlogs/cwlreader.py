@@ -91,7 +91,7 @@ class CwlPoll:
         async with self.rt.sessionmaker() as s:
             rows = await s.execute(
                 text(
-                    "SELECT event_hash FROM aws_flowlog_cwl_tail WHERE source_id = :sid AND "
+                    "SELECT event_hash FROM cloud_traffic_tail WHERE source_id = :sid AND "
                     "ingestion_ms > :lo"
                 ),
                 {"sid": self.src["id"], "lo": c_prev - self.p.tail_s * 1000},
@@ -99,8 +99,8 @@ class CwlPoll:
             return {int(r[0]) for r in rows}
 
     async def _fetch(self, a: int, b: int) -> list[LogEvent] | None:
-        """All events of `[a, b)` (None: more than `aws_flowlogs_cwl_max_pages` pages)."""
-        max_pages = fls.num(self.cfg, "aws_flowlogs_cwl_max_pages")
+        """All events of `[a, b)` (None: more than `cloud_traffic_cwl_max_pages` pages)."""
+        max_pages = fls.num(self.cfg, "cloud_traffic_cwl_max_pages")
         out: list[LogEvent] = []
         token = None
         pages = 0
@@ -147,8 +147,8 @@ class CwlPoll:
                 if b - a <= MIN_SLICE_MS:
                     await self.svc.limit_hit(
                         src,
-                        "aws_flowlogs_cwl_max_pages",
-                        fls.num(self.cfg, "aws_flowlogs_cwl_max_pages"),
+                        "cloud_traffic_cwl_max_pages",
+                        fls.num(self.cfg, "cloud_traffic_cwl_max_pages"),
                         "a 10-second slice needs more pages",
                     )
                     raise make("cwl_slice_too_large")
@@ -236,15 +236,15 @@ class CwlPoll:
             self.now,
             final=final,
             tail_ms=tail_ms,
-            tail_max=fls.num(self.cfg, "aws_flowlogs_cwl_tail_max"),
+            tail_max=fls.num(self.cfg, "cloud_traffic_cwl_tail_max"),
             fail_after_write=self.svc.fail_after_write,
         )
         if dropped:
             delta["tail_overflow"] += dropped
             await self.svc.limit_hit(
                 self.src,
-                "aws_flowlogs_cwl_tail_max",
-                fls.num(self.cfg, "aws_flowlogs_cwl_tail_max"),
+                "cloud_traffic_cwl_tail_max",
+                fls.num(self.cfg, "cloud_traffic_cwl_tail_max"),
                 f"dropped {dropped} ids from the CloudWatch Logs tail",
             )
         if prep.newest_end and (st.newest_end is None or prep.newest_end > st.newest_end):

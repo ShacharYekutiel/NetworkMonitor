@@ -9,7 +9,7 @@ import { Button, ErrorBox, Field, FieldGroup, Input, Select } from '../ui';
 import { AwsPoliciesPanel } from './AwsPoliciesPanel';
 import { useHelpFieldId } from '../HelpTip';
 
-/** ExternalId with *Generate* (`POST /api/aws/external-id`, 32 characters; nothing stored). */
+/** ExternalId with *Generate* (`POST /api/cloud/external-id`, 32 characters; nothing stored). */
 export function ExternalIdField({
   value,
   err,
@@ -153,7 +153,7 @@ export function AwsAccessBlock({
           </Select>
         </Field>
         <Link
-          to="/settings?tab=aws"
+          to="/settings?tab=cloud"
           className="pb-2 text-xs font-medium text-accent-ink hover:underline"
           data-testid="manage-connections"
         >

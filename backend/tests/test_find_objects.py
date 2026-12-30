@@ -1,5 +1,5 @@
 """[idea-S2] One Find for the whole system: `GET /api/search/objects`. Every infra area and
-`aws_inventory` OFF -> 409 (the Find page as before); each part only under its own feature;
+`cloud_inventory` OFF -> 409 (the Find page as before); each part only under its own feature;
 an IP is matched exactly (devices, VM guest addresses, ESXi management address, the AWS IP index
 through the flow views' own lookup), a name as a substring; the limit is bounded by a setting."""
 
@@ -70,11 +70,15 @@ async def _vsphere(rt: Runtime, admin: httpx.AsyncClient) -> dict[str, int]:
 
 async def _aws(rt: Runtime) -> None:
     async with rt.sessionmaker() as s:
-        for t in ("aws_ip_index", "aws_resources", "aws_accounts"):  # not in the TRUNCATE list
+        for t in (
+            "cloud_addresses",
+            "cloud_resources",
+            "cloud_accounts",
+        ):  # not in the TRUNCATE list
             await s.execute(text(f"DELETE FROM {t}"))  # noqa: S608
         await s.execute(
             text(
-                "INSERT INTO aws_accounts (account_id, name, regions) VALUES (:a, 'Prod', "
+                "INSERT INTO cloud_accounts (account_id, name, regions) VALUES (:a, 'Prod', "
                 "'{eu-west-1}')"
             ),  # fmt: skip
             {"a": A},
@@ -88,17 +92,18 @@ async def _aws(rt: Runtime) -> None:
         ):  # fmt: skip
             await s.execute(
                 text(
-                    "INSERT INTO aws_resources (account_id, region, type, resource_id, parent_id, "
-                    "vpc_id, name, data) VALUES (:a, 'eu-west-1', :t, :r, :p, 'vpc-1', :n, "
+                    "INSERT INTO cloud_resources (account_id, location, type, resource_id, "
+                    "parent_id, "
+                    "network, name, data) VALUES (:a, 'eu-west-1', :t, :r, :p, 'vpc-1', :n, "
                     "CAST(:d AS jsonb))"
                 ),
                 {"a": A, "t": t, "r": rid, "p": parent, "n": name, "d": json.dumps(data)},
             )
         await s.execute(
             text(
-                "INSERT INTO aws_ip_index (ip, eni_id, account_id, region, vpc_id, subnet_id, "
-                "kind) VALUES ('10.0.1.10', 'eni-web', :a, 'eu-west-1', 'vpc-1', 'subnet-1', "
-                "'private')"
+                "INSERT INTO cloud_addresses (ip, interface_id, origin, account_id, location, "
+                "network, subnet, kind) VALUES ('10.0.1.10', 'eni-web', 'inventory', :a, "
+                "'eu-west-1', 'vpc-1', 'subnet-1', 'private')"
             ),
             {"a": A},
         )
@@ -106,20 +111,20 @@ async def _aws(rt: Runtime) -> None:
 
 
 def _features(rt: Runtime, **on: bool) -> None:
-    for k in ("infra_virtualization", "infra_servers", "aws_inventory"):
+    for k in ("infra_virtualization", "infra_servers", "cloud_inventory"):
         rt.features.values.pop(k, None)
     for k, v in on.items():
         rt.features.values[k] = v
 
 
 async def test_off_is_409_and_nothing_read(rt: Runtime, viewer: httpx.AsyncClient) -> None:
-    """No infrastructure in use and `aws_inventory` OFF ([1.11 stage D]: no area toggle):
-    `409` naming `aws_inventory`; the Find page searches MAC / IP as before."""
+    """No infrastructure in use and `cloud_inventory` OFF ([1.11 stage D]: no area toggle):
+    `409` naming `cloud_inventory`; the Find page searches MAC / IP as before."""
     _features(rt)
     r = await viewer.get(URL, params={"q": "web"})
     assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
     feats = {d["feature"] for d in r.json()["error"]["details"]}
-    assert feats == {"aws_inventory"}
+    assert feats == {"cloud_inventory"}
 
 
 async def test_ip_finds_every_kind(
@@ -129,7 +134,7 @@ async def test_ip_finds_every_kind(
     await _aws(rt)
     dev = await make_device(admin, name="web-1-mgmt", host="10.0.1.10")
     try:
-        _features(rt, infra_virtualization=True, aws_inventory=True)
+        _features(rt, infra_virtualization=True, cloud_inventory=True)
         r = await viewer.get(URL, params={"q": " 10.0.1.10 "})
         assert r.status_code == 200, r.text
         got = r.json()
@@ -167,7 +172,7 @@ async def test_name_and_each_part_under_its_feature(
     await _vsphere(rt, admin)
     await _aws(rt)
     try:
-        _features(rt, aws_inventory=True)  # [1.11 stage D] the vsphere part is always there
+        _features(rt, cloud_inventory=True)  # [1.11 stage D] the vsphere part is always there
         r = await viewer.get(URL, params={"q": "WEB"})
         assert r.status_code == 200, r.text
         p = r.json()["parts"]
@@ -198,7 +203,7 @@ async def test_windows_server_mark(
         await s.commit()
     try:
         # [1.11 stage D] no infra_servers toggle: the mark is always read
-        _features(rt, aws_inventory=True)
+        _features(rt, cloud_inventory=True)
         items = (await viewer.get(URL, params={"q": "win01"})).json()["parts"]["devices"]["items"]
         assert items[0]["windows_server"] is True and "2022" in items[0]["os"]
     finally:
@@ -209,7 +214,7 @@ async def test_limits(rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.Async
     for i in range(3):
         await make_device(admin, name=f"edge-{i}", host=f"edge-{i}.example.test")
     try:
-        _features(rt, aws_inventory=True)
+        _features(rt, cloud_inventory=True)
         part = (await viewer.get(URL, params={"q": "edge", "limit": 2})).json()["parts"]["devices"]
         assert len(part["items"]) == 2 and part["truncated"] is True
         part = (await viewer.get(URL, params={"q": "edge", "limit": 3})).json()["parts"]["devices"]
@@ -222,7 +227,7 @@ async def test_limits(rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.Async
 
 
 async def test_viewer_token_and_anonymous(rt: Runtime, client: httpx.AsyncClient) -> None:
-    _features(rt, aws_inventory=True)
+    _features(rt, cloud_inventory=True)
     try:
         assert (await client.get(URL, params={"q": "web"})).status_code in (401, 403)
     finally:

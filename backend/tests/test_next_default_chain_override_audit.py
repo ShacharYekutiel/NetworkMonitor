@@ -90,7 +90,7 @@ async def test_no_row_on_unrelated_or_same_saves(env: httpx.AsyncClient, mock: A
     # other modes keep their behaviour: no row (access_key re-entry rule unchanged)
     # [1.10.0] the auth mode is the AWS connection's: switched there, the secret entered
     r = await c.patch(
-        f"/api/aws/connections/{await conn_id(c)}",
+        f"/api/cloud/connections/{await conn_id(c)}",
         json={"auth_mode": "access_key", "access_key_id": base.AKID, "secret_access_key": SECRET},
     )
     assert r.status_code == 200, r.text
@@ -117,7 +117,7 @@ async def test_switch_into_default_chain_with_overrides(env: httpx.AsyncClient, 
     # [1.10.0] the switch happens on the AWS connection: audited there, with the endpoints of
     # the assistant (its consumer) that now receive the host's credentials
     r = await c.patch(
-        f"/api/aws/connections/{await conn_id(c)}", json={"auth_mode": "default_chain"}
+        f"/api/cloud/connections/{await conn_id(c)}", json={"auth_mode": "default_chain"}
     )
     assert r.status_code == 200, r.text
     assert await rows(c) == []
@@ -150,7 +150,7 @@ async def test_switch_into_default_chain_without_overrides(
     await feats(c, audit=True)
     await put_conn(c, mock, endpoint_url=None, control_endpoint_url=None)
     r = await c.patch(
-        f"/api/aws/connections/{await conn_id(c)}", json={"auth_mode": "default_chain"}
+        f"/api/cloud/connections/{await conn_id(c)}", json={"auth_mode": "default_chain"}
     )
     assert r.status_code == 200, r.text
     assert await rows(c) == []

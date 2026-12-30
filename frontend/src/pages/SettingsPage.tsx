@@ -53,7 +53,7 @@ import { NocTab } from '../components/features/NocSettings';
 import { cardAnchor } from '../lib/settingsIndex';
 import { infraFeaturesFromSettings } from '../lib/infraFeatures';
 import { AssistantSettingsTab } from '../components/assistant/AssistantSettingsTab';
-import { AwsTab } from '../components/aws/AwsTab';
+import { CloudTab } from '../components/cloud/CloudTab';
 import { SeverityMappingEditor } from '../components/severity/Severity';
 import { ConnectionProfilesTab } from '../components/profiles/ConnectionProfilesTab';
 import { OperationsSettingsTab } from '../components/settings/OperationsSettings';
@@ -619,9 +619,9 @@ export function SettingsPage() {
           <ChatAckSettingsTab settings={q.data} />
         </SectionBoundary>
       )}
-      {q.data && tab === 'aws' && (
-        <SectionBoundary name="settings-aws" resetKey={tab}>
-          <AwsTab settings={q.data} />
+      {q.data && tab === 'cloud' && (
+        <SectionBoundary name="settings-cloud" resetKey={tab}>
+          <CloudTab settings={q.data} />
         </SectionBoundary>
       )}
       {q.data && tab === 'assistant' && (

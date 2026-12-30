@@ -13,7 +13,12 @@ import { ThemeProvider } from './theme';
 import { ToastProvider } from '../components/toast';
 import { TreeNav } from '../components/Tree';
 import type { InfraT } from '../i18n/infra';
-import { moveWarningsOf, moveWarningTarget, moveWarningText, type MoveWarning } from '../lib/moveWarnings';
+import {
+  moveWarningsOf,
+  moveWarningTarget,
+  moveWarningText,
+  type MoveWarning,
+} from '../lib/moveWarnings';
 import { mkOp } from '../test/opsFixtures';
 
 const ti: InfraT = (k, o) => i18n.t(`infra.${k}`, o ?? {});
@@ -35,10 +40,11 @@ afterEach(async () => {
 
 describe('[infra-S7] move warnings: the helper', () => {
   it('reads only known warnings, once per device; no key / [] → none', () => {
-    expect(moveWarningsOf({ warnings: [w(1), w(1), { code: 'other', device_id: 2, device: 'x' }, w(3)] })).toEqual([
-      w(1),
-      w(3),
-    ]);
+    expect(
+      moveWarningsOf({
+        warnings: [w(1), w(1), { code: 'other', device_id: 2, device: 'x' }, w(3)],
+      }),
+    ).toEqual([w(1), w(3)]);
     expect(moveWarningsOf({ warnings: [] })).toEqual([]);
     expect(moveWarningsOf({ id: 4 })).toEqual([]);
     expect(moveWarningsOf(null)).toEqual([]);
@@ -62,7 +68,9 @@ describe('[infra-S7] move warnings: the helper', () => {
 
   it('he: the same, with "(ועוד N)"', async () => {
     await i18n.changeLanguage('he');
-    expect(strip(moveWarningText(ti, [w(1, 'sp-farm')]))).toBe('פרטי כניסה לא יישלחו אל: sp-farm: יש לו בדיקה עם שם אתר (vhost).');
+    expect(strip(moveWarningText(ti, [w(1, 'sp-farm')]))).toBe(
+      'פרטי כניסה לא יישלחו אל: sp-farm: יש לו בדיקה עם שם אתר (vhost).',
+    );
     const seven = [1, 2, 3, 4, 5, 6, 7].map((i) => w(i));
     expect(strip(moveWarningText(ti, seven))).toBe(
       'פרטי כניסה לא יישלחו אל: dev1, dev2 (ועוד 5): יש להם בדיקה עם שם אתר (vhost).',
@@ -88,7 +96,13 @@ const device = (id: number, name: string) => ({
   parent_device_id: null,
   sensors: [],
 });
-const group = (id: number, name: string, parent: number | null, children: unknown[], devices: unknown[]) => ({
+const group = (
+  id: number,
+  name: string,
+  parent: number | null,
+  children: unknown[],
+  devices: unknown[],
+) => ({
   id,
   name,
   parent_id: parent,
@@ -98,7 +112,15 @@ const group = (id: number, name: string, parent: number | null, children: unknow
   devices,
 });
 const TREE = {
-  groups: [group(1, 'Root', null, [group(2, 'Branch', 1, [], [])], [device(3, 'sp-farm'), device(4, 'edge-sw')])],
+  groups: [
+    group(
+      1,
+      'Root',
+      null,
+      [group(2, 'Branch', 1, [], [])],
+      [device(3, 'sp-farm'), device(4, 'edge-sw')],
+    ),
+  ],
 };
 
 const emptySummary = { running: 0, queued: 0, unseen: 0, unseen_failed: 0, unseen_partial: 0 };
@@ -118,11 +140,17 @@ function mockFetch(warnings: MoveWarning[]) {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input.toString();
       const json = (status: number, body: unknown) =>
-        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'Content-Type': 'application/json' },
+        });
       if (url.startsWith('/api/setup/status')) return json(200, { setup_required: false });
       if (url.startsWith('/api/auth/me'))
-        return json(200, { user: { id: 1, username: 'admin', role: 'admin', language: 'en', is_active: true } });
-      if (url.startsWith('/api/settings/public')) return json(200, { default_language: 'en', features: {} });
+        return json(200, {
+          user: { id: 1, username: 'admin', role: 'admin', language: 'en', is_active: true },
+        });
+      if (url.startsWith('/api/settings/public'))
+        return json(200, { default_language: 'en', features: {} });
       if (url.startsWith('/api/tree/move/preview') && init?.method === 'POST') {
         const body = JSON.parse(String(init.body));
         return json(200, {
@@ -179,7 +207,9 @@ async function dragToBranch() {
   await waitFor(() => expect(src).toHaveAttribute('draggable', 'true'));
   const dt = dataTransfer();
   fireEvent.dragStart(src, { dataTransfer: dt });
-  const target = ((await screen.findByText('Branch')).closest('a') as HTMLElement).closest('[data-drop-target]') as HTMLElement;
+  const target = ((await screen.findByText('Branch')).closest('a') as HTMLElement).closest(
+    '[data-drop-target]',
+  ) as HTMLElement;
   fireEvent.dragEnter(target, { dataTransfer: dt });
   fireEvent.dragOver(target, { dataTransfer: dt });
   fireEvent.drop(target, { dataTransfer: dt });
@@ -199,7 +229,9 @@ describe('[infra-S7] move warnings: the tree move shows one notice', () => {
     mockFetch([w(3, 'sp-farm')]);
     const dlg = await dragToBranch();
     const toasts = await screen.findAllByRole('status');
-    const notice = toasts.filter((x) => strip(x.textContent).includes("Credentials won't be sent to:"));
+    const notice = toasts.filter((x) =>
+      strip(x.textContent).includes("Credentials won't be sent to:"),
+    );
     expect(notice).toHaveLength(1);
     expect(strip(notice[0].textContent)).toContain(TEXT);
     expect(strip(within(dlg).getByTestId('op-warnings').textContent)).toBe(TEXT);

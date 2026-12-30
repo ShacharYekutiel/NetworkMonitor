@@ -62,7 +62,7 @@ async def env(rt: Runtime, admin: httpx.AsyncClient, mock: Any, monkeypatch: pyt
 
 
 async def ctest(c: httpx.AsyncClient, body: dict[str, Any]) -> dict[str, Any]:
-    r = await c.post("/api/aws/connections/test", json=body)
+    r = await c.post("/api/cloud/test", json={"target": "connection", **body})
     assert r.status_code == 200, r.text
     return r.json()  # type: ignore[no-any-return]
 
@@ -73,39 +73,39 @@ async def test_crud_default_delete_and_secrets(
 ) -> None:
     c = env
     await feats(c, audit=True)
-    assert (await c.get("/api/aws/connections")).json() == []
+    assert (await c.get("/api/cloud/connections")).json() == []
     a = await create_ak(c, mock, "Keys")
     assert a["is_default"] is True  # the first connection becomes the default
     assert a["secret_access_key"] is None and a["secret_access_key_set"] is True
     assert SECRET not in str(a) and not any(k.endswith("_enc") for k in a)
     b = await create_ra(c, mock, "Bedrock RA")
     assert b["is_default"] is False and b["certificate"]["source_identity"] == LEAF_SI
-    lst = (await c.get("/api/aws/connections")).json()
+    lst = (await c.get("/api/cloud/connections")).json()
     assert [x["name"] for x in lst] == ["Keys", "Bedrock RA"]  # default first
     # validation and conflicts
     r = await c.post(
-        "/api/aws/connections",
+        "/api/cloud/connections",
         json={"name": "keys", "auth_mode": "access_key", "region": "us-east-1"},
     )
     assert r.status_code == 409  # duplicate name (case-insensitive)
-    r = await c.post("/api/aws/connections", json={"name": "x"})
+    r = await c.post("/api/cloud/connections", json={"name": "x"})
     assert r.status_code == 422 and {d["loc"][-1] for d in r.json()["error"]["details"]} == {
         "auth_mode",
         "region",
     }
     doubled = "arn:aws:rolesanywhere:us-east-1:111122223333:trust-anchor/" + NET_TA
-    r = await c.patch(f"/api/aws/connections/{b['id']}", json={"ra_trust_anchor_arn": doubled})
+    r = await c.patch(f"/api/cloud/connections/{b['id']}", json={"ra_trust_anchor_arn": doubled})
     assert r.status_code == 422 and "the ARN appears twice — paste it once" in r.text
     assert r.json()["error"]["details"][0]["loc"] == ["body", "ra_trust_anchor_arn"]
-    assert (await c.get("/api/aws/connections/999")).status_code == 404
+    assert (await c.get("/api/cloud/connections/999")).status_code == 404
     # write-only secrets: null keeps, "" clears, string replaces
-    r = await c.patch(f"/api/aws/connections/{a['id']}", json={"name": "Keys 2"})
+    r = await c.patch(f"/api/cloud/connections/{a['id']}", json={"name": "Keys 2"})
     assert r.json()["secret_access_key_set"] is True and r.json()["name"] == "Keys 2"
     # set default; the default cannot be deleted while another connection exists
     # [1.10.0] the assistant (implicit default) has endpoint overrides: b's key would sign
     # requests sent to them -> re-entry (a certificate: delete / save / upload); removing the
     # overrides is free
-    r = await c.post(f"/api/aws/connections/{b['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{b['id']}/default")
     assert r.status_code == 422 and r.json()["error"]["code"] == REENTRY, r.text
     assert [d["loc"][-1] for d in r.json()["error"]["details"]] == ["certificate"]
     r = await c.put(
@@ -114,20 +114,20 @@ async def test_crud_default_delete_and_secrets(
     assert r.status_code == 200, r.text
     r = await c.put("/api/assistant/knowledge", json={"endpoint_url": None})
     assert r.status_code == 200, r.text
-    r = await c.post(f"/api/aws/connections/{b['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{b['id']}/default")
     assert [x["is_default"] for x in r.json()] == [True, False] and r.json()[0]["id"] == b["id"]
-    r = await c.delete(f"/api/aws/connections/{b['id']}")
+    r = await c.delete(f"/api/cloud/connections/{b['id']}")
     assert r.status_code == 409 and r.json()["error"]["details"] == [{"reason": "default"}]
     # in use (the assistant names it) -> 409 with used_by
     await c.put("/api/assistant/settings", json={"connection_id": a["id"]})
-    r = await c.delete(f"/api/aws/connections/{a['id']}")
+    r = await c.delete(f"/api/cloud/connections/{a['id']}")
     assert r.status_code == 409 and r.json()["error"]["details"] == [{"used_by": ["assistant"]}]
-    assert (await c.get(f"/api/aws/connections/{a['id']}")).json()["used_by"] == [
+    assert (await c.get(f"/api/cloud/connections/{a['id']}")).json()["used_by"] == [
         {"kind": "assistant", "id": None, "name": "Assistant", "access_mode": "direct"}
     ]
     await c.put("/api/assistant/settings", json={"connection_id": None, "model_id": ""})
-    assert (await c.delete(f"/api/aws/connections/{a['id']}")).status_code == 204
-    assert (await c.delete(f"/api/aws/connections/{b['id']}")).status_code == 204  # the last one
+    assert (await c.delete(f"/api/cloud/connections/{a['id']}")).status_code == 204
+    assert (await c.delete(f"/api/cloud/connections/{b['id']}")).status_code == 204  # the last one
     # audit: actions, no secret
     items = (await c.get("/api/audit", params={"page_size": 200})).json()["items"]
     acts = {i["action"] for i in items}
@@ -140,7 +140,7 @@ async def test_crud_default_delete_and_secrets(
     } <= acts
     assert SECRET not in str(items) and "PRIVATE" not in str(items)
     # access control: viewers and API tokens are refused
-    assert (await viewer.get("/api/aws/connections")).status_code == 403
+    assert (await viewer.get("/api/cloud/connections")).status_code == 403
     r = await c.post("/api/tokens", json={"name": "script", "role": "admin"})
     tok = r.json()["token"]
     async with httpx.AsyncClient(
@@ -148,9 +148,9 @@ async def test_crud_default_delete_and_secrets(
         base_url="http://testserver",
         headers={"Authorization": f"Bearer {tok}"},
     ) as t:
-        assert (await t.get("/api/aws/connections")).status_code == 403
-        assert (await t.post("/api/aws/external-id")).status_code == 403
-    ext = (await c.post("/api/aws/external-id")).json()["external_id"]
+        assert (await t.get("/api/cloud/connections")).status_code == 403
+        assert (await t.post("/api/cloud/external-id")).status_code == 403
+    ext = (await c.post("/api/cloud/external-id")).json()["external_id"]
     assert len(ext) == 32 and ext.isalnum()
 
 
@@ -163,28 +163,28 @@ async def test_patch_needs_test_while_the_assistant_uses_it(
     assert rt.features.enabled("assistant")
     # the name is not a credential field
     assert (
-        await c.patch(f"/api/aws/connections/{a['id']}", json={"name": "Main"})
+        await c.patch(f"/api/cloud/connections/{a['id']}", json={"name": "Main"})
     ).status_code == 200
     # the same secret again is no change (the hash binds the plaintext digest)
-    r = await c.patch(f"/api/aws/connections/{a['id']}", json={"secret_access_key": SECRET})
+    r = await c.patch(f"/api/cloud/connections/{a['id']}", json={"secret_access_key": SECRET})
     assert r.status_code == 200
-    r = await c.patch(f"/api/aws/connections/{a['id']}", json={"proxy_mode": "env"})
+    r = await c.patch(f"/api/cloud/connections/{a['id']}", json={"proxy_mode": "env"})
     assert r.status_code == 422 and r.json()["error"]["code"] == "test_required"
     assert r.json()["error"]["details"] == [{"connection_id": a["id"], "used_by": ["assistant"]}]
     # a test of other values does not unlock it; a test of these values does
     res = await ctest(c, {"connection_id": a["id"], "connection": {"region": "us-west-2"}})
     r = await c.patch(
-        f"/api/aws/connections/{a['id']}", json={"proxy_mode": "env", "test_id": res["test_id"]}
+        f"/api/cloud/connections/{a['id']}", json={"proxy_mode": "env", "test_id": res["test_id"]}
     )
     assert r.status_code == 422
     res = await ctest(c, {"connection_id": a["id"], "connection": {"proxy_mode": "env"}})
     assert res["ok"], res
     r = await c.patch(
-        f"/api/aws/connections/{a['id']}", json={"proxy_mode": "env", "test_id": res["test_id"]}
+        f"/api/cloud/connections/{a['id']}", json={"proxy_mode": "env", "test_id": res["test_id"]}
     )
     assert r.status_code == 200, r.text
     # last_test of a saved connection: account and ARN of the identity step
-    lt = (await c.get(f"/api/aws/connections/{a['id']}")).json()["last_test"]
+    lt = (await c.get(f"/api/cloud/connections/{a['id']}")).json()["last_test"]
     assert lt["ok"] and lt["account"] == BEDROCK_ACCT and lt["arn"] == STATIC_ARN
     # the live chain is reported (no secrets)
     await rt.assistant.client.converse(
@@ -193,7 +193,7 @@ async def test_patch_needs_test_while_the_assistant_uses_it(
             "inferenceConfig": {"maxTokens": 20},
         }
     )
-    chains = (await c.get(f"/api/aws/connections/{a['id']}")).json()["chains"]
+    chains = (await c.get(f"/api/cloud/connections/{a['id']}")).json()["chains"]
     assert chains[0]["consumer"] == "assistant" and chains[0]["state"] == "ok"
     assert chains[0]["hops"][0]["kind"] == "access_key"
     await feats(c, assistant=False)
@@ -208,14 +208,14 @@ async def test_set_default_needs_a_test_while_an_on_consumer_uses_the_default_im
     a = await create_ak(c, mock, "Default")
     b = await create_ak(c, mock, "Second")
     # assistant OFF: no test needed
-    r = await c.post(f"/api/aws/connections/{b['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{b['id']}/default")
     assert r.status_code == 200 and r.json()[0]["id"] == b["id"]
-    r = await c.post(f"/api/aws/connections/{a['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{a['id']}/default")
     assert r.status_code == 200 and r.json()[0]["id"] == a["id"]
     await enable_assistant(c, assistant_fields(mock))
     assert (await c.get("/api/assistant/settings")).json()["connection_id"] is None
     # ON + implicit default -> test_required, without and with a foreign / wrong test_id
-    r = await c.post(f"/api/aws/connections/{b['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{b['id']}/default")
     assert r.status_code == 422 and r.json()["error"]["code"] == "test_required"
     assert r.json()["error"]["details"] == [
         {"connection_id": b["id"], "used_by": ["assistant"], "reason": "implicit_default"}
@@ -224,15 +224,17 @@ async def test_set_default_needs_a_test_while_an_on_consumer_uses_the_default_im
     # a test of other values (unsaved edits) does not count
     other = await ctest(c, {"connection_id": b["id"], "connection": {"proxy_mode": "env"}})
     assert other["ok"], other
-    r = await c.post(f"/api/aws/connections/{b['id']}/default", json={"test_id": other["test_id"]})
+    r = await c.post(
+        f"/api/cloud/connections/{b['id']}/default", json={"test_id": other["test_id"]}
+    )
     assert r.status_code == 422
     res = await ctest(c, {"connection_id": b["id"]})
     assert res["ok"], res
-    r = await c.post(f"/api/aws/connections/{b['id']}/default", json={"test_id": res["test_id"]})
+    r = await c.post(f"/api/cloud/connections/{b['id']}/default", json={"test_id": res["test_id"]})
     assert r.status_code == 200, r.text
     assert r.json()[0]["id"] == b["id"] and r.json()[0]["is_default"] is True
     # the test_id is consumed; making the current default the default again needs nothing
-    assert (await c.post(f"/api/aws/connections/{b['id']}/default")).status_code == 200
+    assert (await c.post(f"/api/cloud/connections/{b['id']}/default")).status_code == 200
     # an explicit connection_id: the default no longer matters to the assistant
     await c.put("/api/assistant/settings", json={"connection_id": b["id"]})
     t = await c.post("/api/assistant/test", json={"settings": {"connection_id": b["id"]}})
@@ -242,7 +244,7 @@ async def test_set_default_needs_a_test_while_an_on_consumer_uses_the_default_im
         json={"connection_id": b["id"], "test_id": t.json()["test_id"]},
     )
     assert r.status_code == 200, r.text
-    r = await c.post(f"/api/aws/connections/{a['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{a['id']}/default")
     assert r.status_code == 200 and r.json()[0]["id"] == a["id"]
     await feats(c, assistant=False)
 
@@ -338,7 +340,7 @@ async def test_unsaved_form_and_consumer_hops(env: httpx.AsyncClient, mock: Any)
     }
     res = await ctest(c, {"connection_id": None, "connection": form})
     assert res["ok"] and len(res["steps"]) == 3, res
-    assert (await c.get("/api/aws/connections")).json() == []  # nothing stored
+    assert (await c.get("/api/cloud/connections")).json() == []  # nothing stored
     # a saved connection without `access`: one hop per distinct access of its consumers
     k = await create_ak(c, mock)
     trust_model(mock, caller=STATIC_ARN, require_source_identity=None)
@@ -446,15 +448,15 @@ async def test_roles_anywhere_failures_and_sts_unreachable(
         {"service": "sts", "region": "us-east-1", "url": "http://127.0.0.1:9"},
         {"service": "rolesanywhere", "region": "us-east-1", "url": mock.url},
     ]
-    r = await c.patch(f"/api/aws/connections/{a['id']}", json={"endpoint_overrides": dead})
+    r = await c.patch(f"/api/cloud/connections/{a['id']}", json={"endpoint_overrides": dead})
     # [1.10.0] the uploaded key signs for these endpoints: delete, save, upload again
     assert r.status_code == 422 and r.json()["error"]["code"] == REENTRY, r.text
     assert [d["loc"][-1] for d in r.json()["error"]["details"]] == ["certificate"]
-    assert (await c.delete(f"/api/aws/connections/{a['id']}/cert")).status_code == 204
-    r = await c.patch(f"/api/aws/connections/{a['id']}", json={"endpoint_overrides": dead})
+    assert (await c.delete(f"/api/cloud/connections/{a['id']}/cert")).status_code == 204
+    r = await c.patch(f"/api/cloud/connections/{a['id']}", json={"endpoint_overrides": dead})
     assert r.status_code == 200, r.text
     r = await c.post(
-        f"/api/aws/connections/{a['id']}/cert",
+        f"/api/cloud/connections/{a['id']}/cert",
         files={
             "file": ("c.pem", pki_file(mock, "leaf-rsa.pem")),
             "key": ("c.key", pki_file(mock, "leaf-rsa.key")),
@@ -477,8 +479,13 @@ async def test_rendered_policies(env: httpx.AsyncClient, mock: Any) -> None:
     c = env
     n = await create_network(c, mock)
     r = await c.post(
-        f"/api/aws/connections/{n['id']}/policies",
-        json={"role_arn": BEDROCK_ROLE, "external_id": EXT_ID},
+        "/api/cloud/policy",
+        json={
+            "for": "connection",
+            "connection_id": n["id"],
+            "role_arn": BEDROCK_ROLE,
+            "external_id": EXT_ID,
+        },  # fmt: skip
     )
     assert r.status_code == 200, r.text
     p = r.json()
@@ -493,11 +500,15 @@ async def test_rendered_policies(env: httpx.AsyncClient, mock: Any) -> None:
         "aws:SourceIdentity": LEAF_SI,
     }
     assert p["hop_caller_policy"]["Statement"][0]["Resource"] == BEDROCK_ROLE
-    r = await c.post(f"/api/aws/connections/{n['id']}/policies", json={"role_arn": "nope"})
+    r = await c.post(
+        "/api/cloud/policy",
+        json={"for": "connection", "connection_id": n["id"], "role_arn": "nope"},
+    )
     assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["body", "role_arn"]
-    # [1.10.0] POST only: the ExternalId never travels in a URL
-    r = await c.get(f"/api/aws/connections/{n['id']}/policies", params={"external_id": EXT_ID})
-    assert r.status_code == 405
+    # [1.10.0] POST only: the ExternalId never travels in a URL ([1.11 stage I] the 1.10 path is
+    # gone)
+    r = await c.get(f"/api/cloud/connections/{n['id']}/policies", params={"external_id": EXT_ID})
+    assert r.status_code in (404, 405)
     # the policies rendered for the mock's trust model make the hop pass
     trust_model(mock)
     assert (await ctest(c, {"connection_id": n["id"], "access": hop_access()}))["ok"]
@@ -509,10 +520,10 @@ async def test_egress_save_time_and_connect_time(env: httpx.AsyncClient, mock: A
     base = {"name": "E", "auth_mode": "default_chain", "region": "us-east-1"}
     for url in ("https://169.254.169.254", "https://metadata.google.internal", "https://[fe80::1]"):
         ov = [{"service": "sts", "region": "us-east-1", "url": url}]
-        r = await c.post("/api/aws/connections", json={**base, "endpoint_overrides": ov})
+        r = await c.post("/api/cloud/connections", json={**base, "endpoint_overrides": ov})
         assert r.status_code == 422, url
         r = await c.post(
-            "/api/aws/connections",
+            "/api/cloud/connections",
             json={
                 **base,
                 "proxy_mode": "custom",
@@ -528,13 +539,13 @@ async def test_egress_save_time_and_connect_time(env: httpx.AsyncClient, mock: A
     unresolved = "https://vpce-0abc-sts.us-east-1.vpce.example.invalid"
     ov = [{"service": "sts", "region": "us-east-1", "url": unresolved}]
     r = await c.post(
-        "/api/aws/connections", json={**base, "name": "unresolved", "endpoint_overrides": ov}
+        "/api/cloud/connections", json={**base, "name": "unresolved", "endpoint_overrides": ov}
     )
     assert r.status_code == 201, r.text
     assert "endpoint_unresolved" in r.json()["warnings"]
     assert r.json()["unresolved_hosts"] == ["vpce-0abc-sts.us-east-1.vpce.example.invalid"]
     r = await c.post(
-        "/api/aws/connections",
+        "/api/cloud/connections",
         json={
             **base,
             "name": "unresolved proxy",
@@ -555,7 +566,7 @@ async def test_egress_save_time_and_connect_time(env: httpx.AsyncClient, mock: A
     try:
         ov = [{"service": "sts", "region": "us-east-1", "url": "https://imds-alias.example.net"}]
         r = await c.post(
-            "/api/aws/connections", json={**base, "name": "alias", "endpoint_overrides": ov}
+            "/api/cloud/connections", json={**base, "name": "alias", "endpoint_overrides": ov}
         )
         assert r.status_code == 422, r.text
         assert r.json()["error"]["details"][0]["loc"] == ["body", "endpoint_overrides"]
@@ -567,7 +578,7 @@ async def test_egress_save_time_and_connect_time(env: httpx.AsyncClient, mock: A
     for ok in ("https://10.0.0.5", "https://172.16.4.4:8443"):
         ov = [{"service": "sts", "region": "us-east-1", "url": ok}]
         r = await c.post(
-            "/api/aws/connections", json={**base, "name": ok, "endpoint_overrides": ov}
+            "/api/cloud/connections", json={**base, "name": ok, "endpoint_overrides": ov}
         )
         assert r.status_code == 201, r.text
     # connect time: loopback is refused by the egress guard unless allowed (production)
@@ -620,7 +631,7 @@ async def test_certificates_pkcs7_csr_mismatch_cn_and_copy(
     # PKCS#7 PEM and DER with their own key
     for name in ("leaf-rsa.p7b", "leaf-rsa.p7b.der"):
         r = await c.post(
-            f"/api/aws/connections/{a['id']}/cert",
+            f"/api/cloud/connections/{a['id']}/cert",
             files={
                 "file": ("c.p7b", pki_file(mock, name)),
                 "key": ("c.key", pki_file(mock, "leaf-rsa.key")),
@@ -630,7 +641,7 @@ async def test_certificates_pkcs7_csr_mismatch_cn_and_copy(
         assert r.json()["serial_decimal"] == "4660" and r.json()["chain"]
     # CSR mode: the issued certificate as PKCS#7 without a key
     r = await c.post(
-        f"/api/aws/connections/{a['id']}/cert/csr",
+        f"/api/cloud/connections/{a['id']}/cert/csr",
         json={"common_name": "NetMonitor Server", "key_type": "ec"},
     )
     assert r.status_code == 200 and r.json()["warnings"] == ["cn_not_source_identity_safe"]
@@ -641,7 +652,7 @@ async def test_certificates_pkcs7_csr_mismatch_cn_and_copy(
     p7 = pkcs7.serialize_certificates([issued], serialization.Encoding.DER)
     # a certificate issued for another key -> key_mismatch with the CSR / certificate subjects
     r = await c.post(
-        f"/api/aws/connections/{a['id']}/cert",
+        f"/api/cloud/connections/{a['id']}/cert",
         files={"file": ("x.pem", pki_file(mock, "leaf-ec.pem"))},
     )
     assert r.status_code == 422 and r.json()["error"]["code"] == "key_mismatch"
@@ -652,7 +663,7 @@ async def test_certificates_pkcs7_csr_mismatch_cn_and_copy(
     assert other.subject.get_attributes_for_oid(x509.NameOID.COMMON_NAME)[0].value == (
         "netmonitor.example.net"
     )
-    r = await c.post(f"/api/aws/connections/{a['id']}/cert", files={"file": ("i.p7b", p7)})
+    r = await c.post(f"/api/cloud/connections/{a['id']}/cert", files={"file": ("i.p7b", p7)})
     assert r.status_code == 200, r.text
     info = r.json()
     assert (
@@ -660,12 +671,12 @@ async def test_certificates_pkcs7_csr_mismatch_cn_and_copy(
         and info["source_identity"] == "CN=NetMonitor Server"
     )
     assert info["warnings"] == ["cn_not_source_identity_safe"]
-    s = (await c.get(f"/api/aws/connections/{a['id']}")).json()
+    s = (await c.get(f"/api/cloud/connections/{a['id']}")).json()
     assert s["csr"] is None and "cn_not_source_identity_safe" in s["warnings"]
     # copy to another connection: decrypted with A's AAD, encrypted with B's
     b = await create_ra(c, mock, "B", cert="")
     r = await c.post(
-        f"/api/aws/connections/{b['id']}/cert/copy", json={"from_connection_id": a["id"]}
+        f"/api/cloud/connections/{b['id']}/cert/copy", json={"from_connection_id": a["id"]}
     )
     assert r.status_code == 200, r.text
     assert r.json()["certificate"]["serial_decimal"] == str(0xBEEF)
@@ -684,10 +695,10 @@ async def test_certificates_pkcs7_csr_mismatch_cn_and_copy(
     # copy from a connection without certificate -> 422
     k = await create_ak(c, mock, "K")
     r = await c.post(
-        f"/api/aws/connections/{b['id']}/cert/copy", json={"from_connection_id": k["id"]}
+        f"/api/cloud/connections/{b['id']}/cert/copy", json={"from_connection_id": k["id"]}
     )
     assert r.status_code == 422
-    d = await c.get(f"/api/aws/connections/{a['id']}/cert/csr")
+    d = await c.get(f"/api/cloud/connections/{a['id']}/cert/csr")
     assert d.status_code == 404
     acts = {
         i["action"] for i in (await c.get("/api/audit", params={"page_size": 200})).json()["items"]

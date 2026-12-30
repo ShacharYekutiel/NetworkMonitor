@@ -171,7 +171,7 @@ describe('[1.3.1] settings search index', () => {
     const ids = (docs: typeof enDocs, q: string) =>
       searchSettings(docs, q, 200).map((d) => d.entry.id);
     for (const id of ['awsConnections', 'awsConnection', 'awsCertificate', 'awsPolicies'])
-      expect(settingsEntries().find((e) => e.id === id)?.tab).toBe('aws');
+      expect(settingsEntries().find((e) => e.id === id)?.tab).toBe('cloud');
     // the editor / certificate / policies exist only while a connection is open: their
     // results fall back to the list card
     const ta = settingsEntries().find((e) => e.id === 'awsConnection.2')!;
@@ -202,7 +202,7 @@ describe('[1.10] cards tied to an infrastructure-line switch', () => {
   it('are not in the index while their switch is off: the entries are exactly the others', () => {
     const off = settingsEntries();
     expect(off.some((e) => e.id.startsWith('awsInventory'))).toBe(false);
-    expect(settingsEntries({ aws_inventory: false }).map((e) => e.id)).toEqual(
+    expect(settingsEntries({ cloud_inventory: false }).map((e) => e.id)).toEqual(
       off.map((e) => e.id),
     );
     const others = settingsEntries(allOn).filter(
@@ -212,7 +212,7 @@ describe('[1.10] cards tied to an infrastructure-line switch', () => {
   });
 
   it('are searchable while on, with every key in en and he and no placeholder', () => {
-    const on = settingsEntries({ aws_inventory: true });
+    const on = settingsEntries({ cloud_inventory: true });
     const inv = on.filter((e) => e.id.startsWith('awsInventory'));
     expect(inv.length).toBeGreaterThan(5);
     for (const e of inv)
@@ -223,8 +223,8 @@ describe('[1.10] cards tied to an infrastructure-line switch', () => {
       }
     const docs = buildDocs(on, tEn, tHe);
     expect(searchSettings(docs, 'inventory').some((d) => d.entry.id === 'awsInventory')).toBe(true);
-    expect(searchSettings(docs, 'aws_change_retention_days').length).toBeGreaterThan(0);
+    expect(searchSettings(docs, 'cloud_change_retention_days').length).toBeGreaterThan(0);
     const offDocs = buildDocs(settingsEntries(), tEn, tHe);
-    expect(searchSettings(offDocs, 'aws_change_retention_days')).toEqual([]);
+    expect(searchSettings(offDocs, 'cloud_change_retention_days')).toEqual([]);
   });
 });

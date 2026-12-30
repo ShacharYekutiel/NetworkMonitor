@@ -35,7 +35,10 @@ export function teamPatch(
   const out: Partial<TeamInput> = {};
   if (body.name !== team.name) out.name = body.name;
   if (body.description !== team.description) out.description = body.description;
-  if (team.source !== 'local' && (body.directory_ref !== team.directory_ref || team.directory_missing))
+  if (
+    team.source !== 'local' &&
+    (body.directory_ref !== team.directory_ref || team.directory_missing)
+  )
     out.directory_ref = body.directory_ref;
   return out;
 }

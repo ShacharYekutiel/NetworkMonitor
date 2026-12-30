@@ -106,14 +106,14 @@ describe('[1.10.0] flow-log source form', () => {
 });
 
 describe('[1.10.0] Flows page: cloud scope helpers', () => {
-  it('the page shows when flows OR aws_flow_logs is ON (menu too)', () => {
+  it('the page shows when flows OR cloud_traffic is ON (menu too)', () => {
     expect(flowsPageOn(ALL_OFF)).toBe(false);
     expect(flowsPageOn({ ...ALL_OFF, flows: true })).toBe(true);
-    expect(flowsPageOn({ ...ALL_OFF, aws_flow_logs: true })).toBe(true);
+    expect(flowsPageOn({ ...ALL_OFF, cloud_traffic: true })).toBe(true);
     const keys = (f: typeof ALL_OFF) =>
       menuSections({ isAdmin: true, features: f }).flatMap((s) => s.items.map((i) => i.key));
     expect(keys(ALL_OFF)).not.toContain('flows');
-    expect(keys({ ...ALL_OFF, aws_flow_logs: true })).toContain('flows');
+    expect(keys({ ...ALL_OFF, cloud_traffic: true })).toContain('flows');
   });
 
   it('scope: the preference only when both are ON, else the one that is', () => {
@@ -151,7 +151,7 @@ describe('[1.10.0] Flows page: cloud scope helpers', () => {
   });
 
   it('the Features row says where it is configured', () => {
-    expect(featureHints('aws_flow_logs', ALL_OFF).map((h) => h.key)).toEqual([
+    expect(featureHints('cloud_traffic', ALL_OFF).map((h) => h.key)).toEqual([
       'features.hint.awsFlowLogsConfigured',
     ]);
   });

@@ -96,8 +96,8 @@ describe('[1.10.0] awsFlow i18n', () => {
       ...CLOUD_ACTIONS.map((a) => `awsFlow.action.${a}`),
       ...CLOUD_GROUPS.map((g) => `awsFlow.group.${g}`),
       ...CLOUD_BREAKDOWNS.map((b) => `awsFlow.breakdown.byOpt.${b}`),
-      'features.name.aws_flow_logs',
-      'features.desc.aws_flow_logs',
+      'features.name.cloud_traffic',
+      'features.desc.cloud_traffic',
       'aws.connections.consumer.flowlog_source',
     ];
     for (const k of keys) {
@@ -111,9 +111,9 @@ describe('[1.10.0] awsFlow i18n', () => {
     expect(both('awsFlow.title')).toEqual(['VPC Flow Logs', 'יומני זרימה של VPC (VPC Flow Logs)']);
     expect(both('awsFlow.sources.add')).toEqual(['Add source', 'הוספת מקור']);
     expect(both('awsFlow.sources.discover')).toEqual(['Discover flow logs', 'איתור יומני זרימה']);
-    expect(both('features.name.aws_flow_logs')).toEqual([
-      'AWS VPC Flow Logs',
-      'יומני זרימה של AWS VPC',
+    expect(both('features.name.cloud_traffic')).toEqual([
+      'Cloud traffic logs',
+      'יומני תעבורה בענן',
     ]);
     expect(both('awsFlow.page.scopeDevice')).toEqual([
       'Devices (NetFlow / IPFIX / sFlow)',

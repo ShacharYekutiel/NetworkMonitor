@@ -48,7 +48,7 @@ async def feats(c: httpx.AsyncClient, **kw: bool) -> None:
 
 async def connection(c: httpx.AsyncClient, mock: Any) -> dict[str, Any]:
     r = await c.post(
-        "/api/aws/connections",
+        "/api/cloud/connections",
         json={
             "name": "Keys",
             "auth_mode": "access_key",

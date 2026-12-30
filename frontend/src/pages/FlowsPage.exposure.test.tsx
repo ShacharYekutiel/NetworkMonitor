@@ -102,7 +102,7 @@ function exposure(extra: Partial<Exposure> = {}): Exposure {
     ],
     truncated: false,
     row_cap: 1000,
-    row_cap_setting: 'aws_flowlogs_search_page_max',
+    row_cap_setting: 'cloud_traffic_search_page_max',
     top_sources_n: 2,
     sensitive_ports: [22, 3389],
     filter: {
@@ -145,7 +145,7 @@ function setup(opts: { on?: boolean; answer?: Exposure; lang?: 'en' | 'he' } = {
         status: 200,
         body: {
           default_language: 'en',
-          features: { aws_flow_logs: true },
+          features: { cloud_traffic: true },
           ...(on ? { flows_exposure: true } : {}),
         },
       };
@@ -277,7 +277,7 @@ describe('[1.10.0 search, exposure] the Internet exposure tab', () => {
     const e = await screen.findByTestId('exposure-empty');
     expect(e.getAttribute('data-reason')).toBe('no_records_stored');
     expect(e.textContent).toContain('Store records for search');
-    expect(within(e).getByRole('link').getAttribute('href')).toBe('/settings?tab=aws');
+    expect(within(e).getByRole('link').getAttribute('href')).toBe('/settings?tab=cloud');
     unmount();
     setup({ answer: exposure({ items: [], clipped: true }) });
     page('/flows?scope=cloud&tab=exposure');
@@ -295,7 +295,7 @@ describe('[1.10.0 search, exposure] the Internet exposure tab', () => {
     });
     page('/flows?scope=cloud&tab=exposure');
     expect((await screen.findByTestId('exposure-truncated')).textContent).toContain(
-      'aws_flowlogs_search_page_max',
+      'cloud_traffic_search_page_max',
     );
     const open = screen.getByTestId('exposure-open') as HTMLButtonElement;
     expect(open.disabled).toBe(true);

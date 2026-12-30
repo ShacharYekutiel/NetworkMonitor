@@ -3,7 +3,7 @@
 // certificate"). Owner decisions: default us-east-1 + `us.` profile, il-central-1 + `global.`; USD prices; Roles
 // Anywhere recommended (CSR flow + cert upload). Leaves the assistant ON (access key, mock) for the later specs.
 // [4] PR 4-0a: the authentication lives in the shared AWS connection "E2E mock" (lab3b helpers); certificate and
-// CSR endpoints are those of the connection (/api/aws/connections/{id}/cert*).
+// CSR endpoints are those of the connection (/api/cloud/connections/{id}/cert*).
 import { expect, test } from '@playwright/test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -140,8 +140,8 @@ test('certificate upload: invalid ones refused (422), .pfx accepted, metadata on
   // saved after it (credentials_required_for_endpoint_change); start without a stored key or pending CSR
   // [1.10] the certificate and the CSR live on the E2E AWS connection
   const cid = await e2eConnectionId(api);
-  await raw(api, 'DELETE', `/api/aws/connections/${cid}/cert/csr`);
-  await raw(api, 'DELETE', `/api/aws/connections/${cid}/cert`);
+  await raw(api, 'DELETE', `/api/cloud/connections/${cid}/cert/csr`);
+  await raw(api, 'DELETE', `/api/cloud/connections/${cid}/cert`);
   const saved = await raw(api, 'PUT', '/api/assistant/settings', await assistantFields(api, raSettings()));
   expect(saved.status, saved.text).toBe(200);
   const cases: [string, Parameters<typeof uploadCert>[2], string][] = [
@@ -184,12 +184,12 @@ test('certificate upload: invalid ones refused (422), .pfx accepted, metadata on
 
 test('CSR flow (owner decision): key generated on the server, CSR downloaded, issued certificate uploaded alone', async () => {
   const id = await e2eConnectionId(api);
-  const r = await raw(api, 'POST', `/api/aws/connections/${id}/cert/csr`, { common_name: 'netmonitor.example.net', key_type: 'rsa', key_size: 2048, organization: null, organizational_unit: null });
+  const r = await raw(api, 'POST', `/api/cloud/connections/${id}/cert/csr`, { common_name: 'netmonitor.example.net', key_type: 'rsa', key_size: 2048, organization: null, organizational_unit: null });
   expect(r.status, r.text).toBe(200);
   expect(r.body.pem).toContain('BEGIN CERTIFICATE REQUEST');
   expect(r.body.subject).toContain('netmonitor.example.net');
   expect(r.text).not.toMatch(/PRIVATE KEY/);
-  const dl = await api.ctx.fetch(`/api/aws/connections/${id}/cert/csr`);
+  const dl = await api.ctx.fetch(`/api/cloud/connections/${id}/cert/csr`);
   expect(dl.status()).toBe(200);
   expect(dl.headers()['content-type']).toContain('application/pkcs10');
   expect(dl.headers()['content-disposition']).toContain('netmonitor-e2e-mock.csr');
@@ -201,13 +201,13 @@ test('CSR flow (owner decision): key generated on the server, CSR downloaded, is
   expect(s0.csr).toMatchObject({ subject: expect.stringContaining('netmonitor.example.net') });
   expect(JSON.stringify(s0.csr)).not.toMatch(/PRIVATE KEY/);
   // a certificate for another key -> key_mismatch (the pending key stays)
-  const wrong = await api.ctx.fetch(`/api/aws/connections/${id}/cert`, { method: 'POST', multipart: { file: { name: 'x.pem', mimeType: 'application/x-pem-file', buffer: readFileSync(pkiFile('leaf-ec.pem')) } } });
+  const wrong = await api.ctx.fetch(`/api/cloud/connections/${id}/cert`, { method: 'POST', multipart: { file: { name: 'x.pem', mimeType: 'application/x-pem-file', buffer: readFileSync(pkiFile('leaf-ec.pem')) } } });
   expect(wrong.status()).toBe(422);
   const wbody = await wrong.json();
   expect(wbody.error.code).toBe('key_mismatch');
   // [4] the answer names the pending request and the certificate
   expect(wbody.error.details).toEqual([expect.objectContaining({ csr_subject: expect.stringContaining('netmonitor.example.net') })]);
-  const up = await api.ctx.fetch(`/api/aws/connections/${id}/cert`, { method: 'POST', multipart: { file: { name: 'issued.pem', mimeType: 'application/x-pem-file', buffer: readFileSync(join(dir, 'issued.pem')) } } });
+  const up = await api.ctx.fetch(`/api/cloud/connections/${id}/cert`, { method: 'POST', multipart: { file: { name: 'issued.pem', mimeType: 'application/x-pem-file', buffer: readFileSync(join(dir, 'issued.pem')) } } });
   expect(up.status(), await up.text()).toBe(200);
   const info = await up.json();
   expect(info).toMatchObject({ source: 'uploaded', key_type: 'rsa', key_bits: 2048 });
@@ -229,7 +229,7 @@ test('UI: Roles Anywhere Test passes -> switch unlocks -> ON; nav appears; editi
   await api.put('/api/assistant/settings', await assistantFields(api, raSettings()));
   await mock.clearRequests();
   // [4] the certificate is shown on its AWS connection (subject CN, issuer CN, source identity)
-  await loginViaApi(page, undefined, '/settings?tab=aws');
+  await loginViaApi(page, undefined, '/settings?tab=cloud');
   await page.locator(`tr[data-connection="${CONN_NAME}"]`).getByTestId('aws-edit').click();
   await expect(page.getByTestId('cert-cn')).toHaveText('netmonitor.example.net');
   await expect(page.getByTestId('cert-source-identity')).toHaveText('CN=netmonitor.example.net');
@@ -367,7 +367,7 @@ test('viewer: no entry point, every /api/assistant/* and AI endpoint 403; API to
     ['POST', '/api/assistant/explain', { sensor_id: 1, event_id: null, refresh: false }], ['GET', '/api/incidents'],
     ['POST', '/api/assistant/rule-drafts', { kind: 'alert_rule', description: 'alert me when x is down' }],
     ['GET', '/api/assistant/digests'], ['GET', '/api/assistant/knowledge'], ['POST', '/api/assistant/models', {}],
-    ['GET', '/api/aws/connections'], ['POST', '/api/aws/external-id', {}],
+    ['GET', '/api/cloud/connections'], ['POST', '/api/cloud/external-id', {}],
     ['POST', '/api/device-templates/user', { yaml: 'x', overwrite: false }],
   ];
   for (const [m, p, b] of endpoints) {

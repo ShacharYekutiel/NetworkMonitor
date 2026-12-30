@@ -70,3 +70,9 @@ class CloudTestIn(_Strict):
 
     account_id: int | None = None
     account: AwsAccountPatch | None = None
+
+
+class CloudDeviceApproveIn(_Strict):
+    """[1.11 stage I] `POST /api/cloud/devices/{id}/approve`: the candidate device to join."""
+
+    device_id: int = Field(ge=1)

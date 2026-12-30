@@ -89,7 +89,7 @@ def test_public_rule(ip: str, public: bool) -> None:
 def test_public_rule_customer_ranges() -> None:
     cfg = {
         **CFG,
-        "aws_flowlogs_cidr_blocks": [
+        "cloud_traffic_cidr_blocks": [
             {"name": "office", "cidr": "198.51.100.0/24"},
             {"name": "inside", "cidr": "10.20.0.0/16"},  # inside RFC 1918: adds nothing
             {"name": "v6 office", "cidr": "2001:db8:1::/48"},
@@ -111,7 +111,7 @@ def test_base_expression_and_chunks() -> None:
         "fe80::/10, ::1, ff00::/8, ::)"
     )
     assert exposure.base_expr(CFG, "reject").endswith(" AND action = REJECT")
-    small = {**CFG, "aws_flowlogs_filter_max_in_values": 5}
+    small = {**CFG, "cloud_traffic_filter_max_in_values": 5}
     expr = exposure.base_expr(small, "all")
     assert expr.count("NOT src_ip IN (") == 3  # 13 ranges in chunks of 5
     base = exposure.base_expr(CFG, "accept")
@@ -121,7 +121,7 @@ def test_base_expression_and_chunks() -> None:
     assert q is not None and q.startswith(f"eni = {A} AND protocol = gre AND dst_port = 0 AND ")
     assert q.endswith(" AND (port = 1)")
     assert exposure.search_q(base, "eni-x", 6, 22, None, CFG) == (None, "eni_id")
-    tight = {**CFG, "aws_flowlogs_filter_max_chars": 100}
+    tight = {**CFG, "cloud_traffic_filter_max_chars": 100}
     assert exposure.search_q(base, A, 6, 22, None, tight) == (None, "too_long")
     assert exposure.is_sensitive(6, 3389, exposure.sensitive_ports(CFG))
     assert not exposure.is_sensitive(1, 22, exposure.sensitive_ports(CFG))  # no port in ICMP
@@ -158,7 +158,7 @@ def _scenario(rt: Runtime, mock: Any, **kw: Any) -> dict[str, Any]:
 
 
 async def _on(admin: httpx.AsyncClient) -> None:
-    await feats(admin, aws_flow_logs=True, audit=True)
+    await feats(admin, cloud_traffic=True, audit=True)
     r = await admin.put("/api/settings", json={"flows_exposure_enabled": True})
     assert r.status_code == 200 and r.json()["flows_exposure_enabled"] is True
 
@@ -205,7 +205,7 @@ async def _records(
         params = {**rng, "filter": q, "action": action, "limit": 1000}
         if cursor:
             params["cursor"] = cursor
-        r = await c.get("/api/flows/cloud/records", params=params)
+        r = await c.get("/api/flows/search/records", params={**params, "source": "cloud"})
         assert r.status_code == 200, r.text
         page = r.json()
         out += page["items"]
@@ -250,7 +250,7 @@ async def test_rows_direction_order_top_sources(
         {k: v for k, v in r.items() if k != "not_public"} for r in exp["rows"]
     ]
     assert (ans["reason"], ans["truncated"], ans["action"]) == (None, False, "all")
-    assert (ans["row_cap"], ans["row_cap_setting"]) == (1000, "aws_flowlogs_search_page_max")
+    assert (ans["row_cap"], ans["row_cap_setting"]) == (1000, "cloud_traffic_search_page_max")
     assert ans["top_sources_n"] == 5 and ans["sensitive_ports"] == fls.EXPOSURE_SENSITIVE_PORTS
     assert ans["untrusted_fields"] == ["items.target.name"]
     assert ans["clipped"] is False and ans["retention_h"] == 72
@@ -300,7 +300,7 @@ async def test_rows_direction_order_top_sources(
         "%Y-%m-%dT%H:%M:%SZ"
     )
     # N top sources, the rest counted
-    r = await admin.put("/api/settings", json={"aws_flowlogs_exposure_top_sources": 2})
+    r = await admin.put("/api/settings", json={"cloud_traffic_exposure_top_sources": 2})
     assert r.status_code == 200
     ans2 = await _exposure(viewer, rng)
     rdp2, web2 = ans2["items"]
@@ -332,7 +332,7 @@ async def test_rows_direction_order_top_sources(
     # the customer's internal ranges are not public
     r = await admin.put(
         "/api/settings",
-        json={"aws_flowlogs_cidr_blocks": [{"name": "office", "cidr": "203.0.113.0/24"}]},
+        json={"cloud_traffic_cidr_blocks": [{"name": "office", "cidr": "203.0.113.0/24"}]},
     )
     assert r.status_code == 200
     cust = await _exposure(viewer, rng)
@@ -360,11 +360,12 @@ async def test_search_q_round_trip(
     ):
         await execute(
             rt,
-            "INSERT INTO aws_flow_records (start_ts, end_ts, source_id, exporter_id, if_index, "
+            "INSERT INTO cloud_traffic_records (start_ts, end_ts, source_id, exporter_id, "
+            "if_index, "
             "src_ip, dst_ip, src_port, dst_port, protocol, packets, bytes, action, direction, "
             "counted) SELECT start_ts, end_ts, source_id, exporter_id, if_index, "
             "CAST(:s AS inet), dst_ip, 50000, :p, protocol, 7, 700, :a, :d, true "
-            "FROM aws_flow_records WHERE direction = 1 AND dst_port = 3389 "
+            "FROM cloud_traffic_records WHERE direction = 1 AND dst_port = 3389 "
             "ORDER BY start_ts, id LIMIT 1",
             s=src,
             p=port,
@@ -403,7 +404,7 @@ async def test_reason_clipping_and_guard(
     sid = await insert_source(rt, raw_store=False)
     ans = await _exposure(viewer, rng)
     assert ans["reason"] == "no_records_stored" and ans["sources"][0]["id"] == sid
-    await execute(rt, "UPDATE aws_flowlog_sources SET raw_store = true WHERE id = :i", i=sid)
+    await execute(rt, "UPDATE cloud_traffic_sources SET raw_store = true WHERE id = :i", i=sid)
     ans = await _exposure(viewer, rng)
     assert ans["reason"] is None and ans["items"] == []
     # beyond the retention: clipped, with the boundary like the search
@@ -420,7 +421,7 @@ async def test_reason_clipping_and_guard(
     # the guard: no free slot → 503 search_busy (the slots are the records search's, shared)
     await admin.put(
         "/api/settings",
-        json={"aws_flowlogs_search_timeout_ms": 200, "aws_flowlogs_search_concurrency": 1},
+        json={"cloud_traffic_search_timeout_ms": 200, "cloud_traffic_search_concurrency": 1},
     )
     async with rt.sessionmaker() as s:
         cfg = await fls.load(s)
@@ -437,7 +438,7 @@ async def test_reason_clipping_and_guard(
         r = await viewer.get("/api/flows/cloud/exposure", params=rng)
         assert r.status_code == 503
         assert r.json()["error"]["code"] == "search_busy"
-        assert r.json()["error"]["details"] == [{"setting": "aws_flowlogs_search_concurrency"}]
+        assert r.json()["error"]["details"] == [{"setting": "cloud_traffic_search_concurrency"}]
     finally:
         done.set()
         await task
@@ -456,7 +457,7 @@ async def test_guard_timeout(
     rng = d["rng"]
     # a statement past the timeout → 503 search_timeout naming the setting (a slow plan stands
     # in for a long range on a busy store)
-    await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 100})
+    await admin.put("/api/settings", json={"cloud_traffic_search_timeout_ms": 100})
     monkeypatch.setattr(
         exposure,
         "_GROUPS",
@@ -468,8 +469,8 @@ async def test_guard_timeout(
         assert r.json()["error"] == {
             "code": "search_timeout",
             "message": "Narrow the time range or the filter, or raise "
-            "aws_flowlogs_search_timeout_ms.",
-            "details": [{"timeout_ms": 100, "setting": "aws_flowlogs_search_timeout_ms"}],
+            "cloud_traffic_search_timeout_ms.",
+            "details": [{"timeout_ms": 100, "setting": "cloud_traffic_search_timeout_ms"}],
         }
     monkeypatch.undo()
     assert (await viewer.get("/api/flows/cloud/exposure", params=rng)).status_code == 200
@@ -514,20 +515,20 @@ async def test_off_is_today(
     assert b"flows_exposure" not in pub_before
     st = (await admin.get("/api/settings")).json()
     assert st["flows_exposure_enabled"] is False
-    assert st["aws_flowlogs_exposure_sensitive_ports"] == fls.EXPOSURE_SENSITIVE_PORTS
-    assert st["aws_flowlogs_exposure_top_sources"] == 5
+    assert st["cloud_traffic_exposure_sensitive_ports"] == fls.EXPOSURE_SENSITIVE_PORTS
+    assert st["cloud_traffic_exposure_top_sources"] == 5
     rng = {"since": "2026-12-10T10:00:00Z", "until": "2026-12-10T11:00:00Z"}
     # the feature OFF: the router's gate (unchanged)
     r = await viewer.get("/api/flows/cloud/exposure", params=rng)
     assert r.status_code == 409 and r.json()["error"]["code"] == "feature_disabled"
     # the feature ON, the setting OFF: 409 naming the setting
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     pub_feature = (await viewer.get("/api/settings/public")).content
     assert b"flows_exposure" not in pub_feature
     want = {
         "code": "feature_disabled",
         "message": "The Internet exposure view is turned off (flows_exposure_enabled)",
-        "details": [{"feature": "aws_flow_logs", "setting": "flows_exposure_enabled"}],
+        "details": [{"feature": "cloud_traffic", "setting": "flows_exposure_enabled"}],
     }
     for path in ("/api/flows/cloud/exposure", "/api/flows/cloud/exposure.csv"):
         r = await viewer.get(path, params=rng)
@@ -545,10 +546,10 @@ async def test_off_is_today(
     assert (await viewer.get("/api/settings/public")).json()["flows_exposure"] is True
     assert (await viewer.get("/api/flows/cloud/exposure", params=rng)).status_code == 200
     # the setting ON but the feature OFF: not public, the router's gate
-    await feats(admin, aws_flow_logs=False)
+    await feats(admin, cloud_traffic=False)
     assert (await viewer.get("/api/settings/public")).content == pub_before
     # OFF again: byte-identical public settings, 409 again
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     await admin.put("/api/settings", json={"flows_exposure_enabled": False})
     assert (await viewer.get("/api/settings/public")).content == pub_feature
     r = await viewer.get("/api/flows/cloud/exposure", params=rng)
@@ -558,31 +559,31 @@ async def test_off_is_today(
 @requires_db
 async def test_settings_validation(admin: httpx.AsyncClient) -> None:
     for body in (
-        {"aws_flowlogs_exposure_sensitive_ports": [0]},
-        {"aws_flowlogs_exposure_sensitive_ports": [65536]},
-        {"aws_flowlogs_exposure_sensitive_ports": [22, 22]},
-        {"aws_flowlogs_exposure_sensitive_ports": ["ssh"]},
-        {"aws_flowlogs_exposure_sensitive_ports": list(range(1, 1026))},
-        {"aws_flowlogs_exposure_top_sources": 0},
-        {"aws_flowlogs_exposure_top_sources": 51},
+        {"cloud_traffic_exposure_sensitive_ports": [0]},
+        {"cloud_traffic_exposure_sensitive_ports": [65536]},
+        {"cloud_traffic_exposure_sensitive_ports": [22, 22]},
+        {"cloud_traffic_exposure_sensitive_ports": ["ssh"]},
+        {"cloud_traffic_exposure_sensitive_ports": list(range(1, 1026))},
+        {"cloud_traffic_exposure_top_sources": 0},
+        {"cloud_traffic_exposure_top_sources": 51},
     ):
         r = await admin.put("/api/settings", json=body)
         assert r.status_code == 422, body
     r = await admin.put(
         "/api/settings",
         json={
-            "aws_flowlogs_exposure_sensitive_ports": [8443, 22],
-            "aws_flowlogs_exposure_top_sources": 50,
+            "cloud_traffic_exposure_sensitive_ports": [8443, 22],
+            "cloud_traffic_exposure_top_sources": 50,
         },
     )
     assert r.status_code == 200
-    assert r.json()["aws_flowlogs_exposure_sensitive_ports"] == [8443, 22]
-    assert r.json()["aws_flowlogs_exposure_top_sources"] == 50
-    r = await admin.put("/api/settings", json={"aws_flowlogs_exposure_sensitive_ports": []})
-    assert r.status_code == 200 and r.json()["aws_flowlogs_exposure_sensitive_ports"] == []
-    for k in ("flows_exposure_enabled", "aws_flowlogs_exposure_sensitive_ports"):
+    assert r.json()["cloud_traffic_exposure_sensitive_ports"] == [8443, 22]
+    assert r.json()["cloud_traffic_exposure_top_sources"] == 50
+    r = await admin.put("/api/settings", json={"cloud_traffic_exposure_sensitive_ports": []})
+    assert r.status_code == 200 and r.json()["cloud_traffic_exposure_sensitive_ports"] == []
+    for k in ("flows_exposure_enabled", "cloud_traffic_exposure_sensitive_ports"):
         assert fls.reason(k)  # a reason for every key (data-model)
-    assert fls.reason("aws_flowlogs_exposure_top_sources")
+    assert fls.reason("cloud_traffic_exposure_top_sources")
 
 
 # ================================================================ CSV, secrets

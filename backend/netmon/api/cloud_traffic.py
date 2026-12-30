@@ -1,6 +1,7 @@
 """[1.10.0] part 2: VPC Flow Logs configuration (api.md § "[1.10.0] Phase 4, part 2", sources,
-Test, Discover, policies). Admin, session only (API tokens are barred on `/api/aws/*`); feature
-`aws_flow_logs` (409 `feature_disabled` while OFF). The ExternalId never reaches the audit log
+Test, Discover, policies). Admin, session only (API tokens are barred; `/api/aws/flowlogs/*` in
+1.10, `/api/cloud/traffic/*` since 1.11); feature
+`cloud_traffic` (409 `feature_disabled` while OFF). The ExternalId never reaches the audit log
 (`access.external_id_set` only); no AWS error message is returned."""
 
 from __future__ import annotations
@@ -17,8 +18,8 @@ from sqlalchemy import text
 from netmon.api.deps import DB, RT, Admin, Audit, SessionUser
 from netmon.api.errors import ApiError
 from netmon.aws import connections as conns
+from netmon.aws import policies as awspol
 from netmon.aws.errors import AssistantError
-from netmon.aws.flowlogs import policies as flpol
 from netmon.aws.flowlogs import settings as fls
 from netmon.aws.flowlogs import sources as srcs
 from netmon.aws.flowlogs import testsrc
@@ -28,7 +29,7 @@ from netmon.services.features import feature_disabled
 from netmon.services.serialize import iso, now_utc
 from netmon.services.testids import FLOWLOG_TTL
 
-router = APIRouter(dependencies=[Depends(feature_disabled("aws_flow_logs"))])
+router = APIRouter(dependencies=[Depends(feature_disabled("cloud_traffic"))])
 
 
 def _cached(provider: object) -> object:
@@ -229,7 +230,7 @@ async def _apply_test_memo(
         return False
     await session.execute(
         text(
-            "UPDATE aws_flowlog_sources SET last_test = CAST(:l AS jsonb), "
+            "UPDATE cloud_traffic_sources SET last_test = CAST(:l AS jsonb), "
             "detected = CAST(:d AS jsonb) WHERE id = :id"
         ),
         {
@@ -246,13 +247,13 @@ def _svc(rt: Any) -> Any:
 
 
 # ---------------------------------------------------------------- CRUD
-@router.get("/api/aws/flowlogs/sources")
+@router.get("/api/cloud/traffic/sources")
 async def list_sources(_: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
     usage = await _raw_usage(rt, session)
     return {"items": [await _out(session, r, rt, usage) for r in await srcs.list_rows(session)]}
 
 
-@router.post("/api/aws/flowlogs/sources", status_code=201)
+@router.post("/api/cloud/traffic/sources", status_code=201)
 async def create_source(
     body: SourceIn, user: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -266,12 +267,12 @@ async def create_source(
         raise ApiError(422, "validation_error", "Invalid flow-log source", missing)
     src = srcs.merged(None, fields)
     cfg = await _validate(rt, session, src)
-    if await srcs.count(session) >= fls.num(cfg, "aws_flowlogs_max_sources"):
+    if await srcs.count(session) >= fls.num(cfg, "cloud_traffic_max_sources"):
         raise ApiError(
             409,
             "conflict",
-            "Too many flow-log sources (aws_flowlogs_max_sources)",
-            [{"setting": "aws_flowlogs_max_sources"}],
+            "Too many flow-log sources (cloud_traffic_max_sources)",
+            [{"setting": "cloud_traffic_max_sources"}],
         )
     if await srcs.name_taken(session, src["name"]):
         raise ApiError(
@@ -279,14 +280,14 @@ async def create_source(
         )
     conn_row = await _conn(session, src)
     h = _hash(rt, src, conn_row)
-    needs = bool(src["enabled"]) and bool(cfg.get("aws_flowlogs_require_test", True))
+    needs = bool(src["enabled"]) and bool(cfg.get("cloud_traffic_require_test", True))
     if needs:
         _require_test(rt, user, body.test_id, h, None, "enable")
     sid = await srcs.insert(session, src)
     used = await _apply_test_memo(rt, session, user, body.test_id, h, sid)
     if src["enabled"]:
         await session.execute(
-            text("UPDATE aws_flowlog_sources SET health = 'ok' WHERE id = :id"), {"id": sid}
+            text("UPDATE cloud_traffic_sources SET health = 'ok' WHERE id = :id"), {"id": sid}
         )
     row = await _row_or_404(session, sid)
     await audit.record(session, ctx, "aws_flowlog_source.create", _entity(row), _details(row))
@@ -298,12 +299,12 @@ async def create_source(
     return await _out(session, row, rt)
 
 
-@router.get("/api/aws/flowlogs/sources/{sid}")
+@router.get("/api/cloud/traffic/sources/{sid}")
 async def get_source(sid: int, _: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
     return await _out(session, await _row_or_404(session, sid), rt)
 
 
-@router.patch("/api/aws/flowlogs/sources/{sid}")
+@router.patch("/api/cloud/traffic/sources/{sid}")
 async def patch_source(
     sid: int, body: SourceIn, user: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -321,7 +322,7 @@ async def patch_source(
     h_new = _hash(rt, src, conn_new)
     changed = _hash(rt, before, conn_old) != h_new
     needs = False
-    if src["enabled"] and bool(cfg.get("aws_flowlogs_require_test", True)):
+    if src["enabled"] and bool(cfg.get("cloud_traffic_require_test", True)):
         if not row["enabled"]:
             needs = True
             _require_test(rt, user, body.test_id, h_new, sid, "enable")
@@ -338,20 +339,21 @@ async def patch_source(
     )
     if reset_s3:
         await session.execute(
-            text("DELETE FROM aws_flowlog_objects WHERE source_id = :id"), {"id": sid}
+            text("DELETE FROM cloud_traffic_objects WHERE source_id = :id"), {"id": sid}
         )
     if reset_cwl:
         await session.execute(
-            text("DELETE FROM aws_flowlog_cwl_tail WHERE source_id = :id"), {"id": sid}
+            text("DELETE FROM cloud_traffic_tail WHERE source_id = :id"), {"id": sid}
         )
     if reset_s3 or reset_cwl:
         await session.execute(
-            text("UPDATE aws_flowlog_sources SET cursor = '{}'::jsonb WHERE id = :id"), {"id": sid}
+            text("UPDATE cloud_traffic_sources SET cursor = '{}'::jsonb WHERE id = :id"),
+            {"id": sid},
         )
     if src["enabled"] != row["enabled"]:
         await session.execute(
             text(
-                "UPDATE aws_flowlog_sources SET health = :h, health_reasons = '{}' WHERE id = :id"
+                "UPDATE cloud_traffic_sources SET health = :h, health_reasons = '{}' WHERE id = :id"
             ),
             {"h": "ok" if src["enabled"] else "disabled", "id": sid},
         )
@@ -388,12 +390,12 @@ async def patch_source(
     return await _out(session, after, rt)
 
 
-@router.delete("/api/aws/flowlogs/sources/{sid}", status_code=204)
+@router.delete("/api/cloud/traffic/sources/{sid}", status_code=204)
 async def delete_source(
     sid: int, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> Response:
     row = await _row_or_404(session, sid, lock=True)
-    await session.execute(text("DELETE FROM aws_flowlog_sources WHERE id = :id"), {"id": sid})
+    await session.execute(text("DELETE FROM cloud_traffic_sources WHERE id = :id"), {"id": sid})
     await audit.record(session, ctx, "aws_flowlog_source.delete", _entity(row), _details(row))
     await session.commit()
     svc = _svc(rt)
@@ -402,7 +404,7 @@ async def delete_source(
     return Response(status_code=204)
 
 
-@router.post("/api/aws/flowlogs/sources/{sid}/poll", status_code=202)
+@router.post("/api/cloud/traffic/sources/{sid}/poll", status_code=202)
 async def poll_now(sid: int, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit) -> dict:
     row = await _row_or_404(session, sid)
     svc = _svc(rt)
@@ -419,7 +421,6 @@ async def poll_now(sid: int, _: Admin, __: SessionUser, rt: RT, session: DB, ctx
 
 
 # ---------------------------------------------------------------- test
-@router.post("/api/aws/flowlogs/test")
 async def test_source(
     body: TestIn, user: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -476,7 +477,7 @@ async def test_source(
         if row is not None:
             await s2.execute(
                 text(
-                    "UPDATE aws_flowlog_sources SET last_test = CAST(:l AS jsonb), "
+                    "UPDATE cloud_traffic_sources SET last_test = CAST(:l AS jsonb), "
                     "detected = CAST(:d AS jsonb) WHERE id = :id"
                 ),
                 {"l": json.dumps(last), "d": json.dumps(det, default=str), "id": row["id"]},
@@ -503,7 +504,7 @@ async def test_source(
 
 
 # ---------------------------------------------------------------- discover
-@router.post("/api/aws/flowlogs/discover")
+@router.post("/api/cloud/traffic/discover")
 async def discover(
     body: DiscoverIn, user: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -558,7 +559,7 @@ async def discover(
             http,
             _cached(awstest.FixedProvider(chain.creds)),
             view,  # type: ignore[arg-type]
-            max_page_bytes=fls.num(cfg, "aws_flowlogs_max_page_mb") * 1024 * 1024,
+            max_page_bytes=fls.num(cfg, "cloud_traffic_max_page_mb") * 1024 * 1024,
             now=rt.clock.now,
         )
         api = Ec2Api(caller, region=body.region, overrides=view.get("endpoint_overrides"))
@@ -568,7 +569,7 @@ async def discover(
             else {}
         )
         found, truncated = await api.describe(
-            flt, max_pages=fls.num(cfg, "aws_flowlogs_max_list_pages")
+            flt, max_pages=fls.num(cfg, "cloud_traffic_max_list_pages")
         )
     except AssistantError as err:
         if err.code in ("aws_auth_failed", "aws_token_expired", "aws_clock_skew", "aws_network"):
@@ -672,7 +673,6 @@ def _discovered(f: Any, body: DiscoverIn, existing: list[dict[str, Any]], level_
 
 
 # ---------------------------------------------------------------- policies
-@router.post("/api/aws/flowlogs/policies")
 async def policies(body: TestIn, _: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
     row = await _row_or_404(session, body.source_id) if body.source_id is not None else None
     fields = body.source.changes() if body.source is not None else {}
@@ -700,6 +700,6 @@ async def policies(body: TestIn, _: Admin, __: SessionUser, rt: RT, session: DB)
     view = conns.view(conn_row) if conn_row is not None else None
     last = (row or {}).get("last_test") or {}
     cert = conns.cert_values(view, rt.secret_key) if view is not None else {}
-    return flpol.render(
+    return awspol.render_traffic_source(
         src, view, cert, reader_arn=last.get("arn"), reader_account=last.get("account")
     )

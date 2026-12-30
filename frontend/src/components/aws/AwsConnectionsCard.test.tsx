@@ -36,7 +36,7 @@ function routes(extra: Route, assistantConnection: number | null = null): Route 
   return (m, url, body) => {
     const r = extra(m, url, body);
     if (r) return r;
-    if (m === 'GET' && url === '/api/aws/connections') return { status: 200, body: list };
+    if (m === 'GET' && url === '/api/cloud/connections') return { status: 200, body: list };
     if (m === 'GET' && url === '/api/assistant/settings')
       return { status: 200, body: asstSettings(assistantConnection) };
     return undefined;
@@ -103,7 +103,7 @@ describe('[4] AwsConnectionsCard', () => {
   it('Set as default without an implicit ON consumer: no Test, no body', async () => {
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/connections/2/default'
+        m === 'POST' && url === '/api/cloud/connections/2/default'
           ? { status: 200, body: list }
           : undefined,
       ),
@@ -118,7 +118,7 @@ describe('[4] AwsConnectionsCard', () => {
     expect(screen.getByText(/Everything that uses/)).toBeTruthy();
     fireEvent.click(screen.getByTestId('set-default-confirm'));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/2/default'))).toBe(true));
-    expect(calls.some((c) => c.url === '/api/aws/connections/test')).toBe(false);
+    expect(calls.some((c) => c.url === '/api/cloud/test')).toBe(false);
     expect(calls.find((c) => c.url.endsWith('/2/default'))!.body).toBeUndefined();
   });
 
@@ -126,9 +126,8 @@ describe('[4] AwsConnectionsCard', () => {
     let answer = raFailure;
     const calls = mockAwsFetch(
       routes((m, url) => {
-        if (m === 'POST' && url === '/api/aws/connections/test')
-          return { status: 200, body: answer };
-        if (m === 'POST' && url === '/api/aws/connections/2/default')
+        if (m === 'POST' && url === '/api/cloud/test') return { status: 200, body: answer };
+        if (m === 'POST' && url === '/api/cloud/connections/2/default')
           return { status: 200, body: list };
         return undefined;
       }, null),
@@ -151,7 +150,8 @@ describe('[4] AwsConnectionsCard', () => {
     fireEvent.click(screen.getByTestId('set-default-confirm'));
     await waitFor(() => expect(calls.some((c) => c.url.endsWith('/2/default'))).toBe(true));
     expect(calls.find((c) => c.url.endsWith('/2/default'))!.body).toEqual({ test_id: 't-ok' });
-    expect(calls.filter((c) => c.url === '/api/aws/connections/test')[0].body).toEqual({
+    expect(calls.filter((c) => c.url === '/api/cloud/test')[0].body).toEqual({
+      target: 'connection',
       connection_id: 2,
       connection: null,
       access: null,
@@ -162,7 +162,7 @@ describe('[4] AwsConnectionsCard', () => {
     let n = 0;
     const calls = mockAwsFetch(
       routes((m, url) => {
-        if (m === 'POST' && url === '/api/aws/connections/2/default')
+        if (m === 'POST' && url === '/api/cloud/connections/2/default')
           return n++ === 0
             ? {
                 status: 422,
@@ -177,8 +177,7 @@ describe('[4] AwsConnectionsCard', () => {
                 },
               }
             : { status: 200, body: list };
-        if (m === 'POST' && url === '/api/aws/connections/test')
-          return { status: 200, body: okChain };
+        if (m === 'POST' && url === '/api/cloud/test') return { status: 200, body: okChain };
         return undefined;
       }, 1), // the page saw an explicit connection: no pre-Test
     );
@@ -205,7 +204,7 @@ describe('[4] AwsConnectionsCard', () => {
     let n = 0;
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/connections/2/default'
+        m === 'POST' && url === '/api/cloud/connections/2/default'
           ? n++ === 0
             ? {
                 status: 422,
@@ -246,7 +245,7 @@ describe('[4] AwsConnectionsCard', () => {
     let n = 0;
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/connections/2/default'
+        m === 'POST' && url === '/api/cloud/connections/2/default'
           ? n++ === 0
             ? {
                 status: 422,

@@ -84,27 +84,32 @@ function setup(
         },
       };
     if (m === 'GET' && p === '/api/settings/public')
-      return { status: 200, body: { default_language: 'en', features: { aws_flow_logs: true } } };
+      return { status: 200, body: { default_language: 'en', features: { cloud_traffic: true } } };
     if (m === 'GET' && p === '/api/flows/cloud/status')
       return { status: 200, body: opts.status ?? cloudStatus };
-    if (m === 'GET' && p === '/api/flows/cloud/records/status')
+    if (m === 'GET' && p === '/api/flows/search/records/status' && queryOf(url).source === 'cloud')
       // the boundary is 72 h before now (a fixed date fell inside the 7-day range once enough days passed)
       return {
         status: 200,
         body: { ...recordsStatus, boundary: new Date(Date.now() - 72 * 3_600_000).toISOString() },
       };
-    if (m === 'GET' && p === '/api/flows/cloud/records')
+    if (m === 'GET' && p === '/api/flows/search/records' && queryOf(url).source === 'cloud')
       return {
         status: 200,
         body: opts.records ? opts.records(url) : recordPage(qy.filter ?? ''),
       };
     if (m === 'GET' && p === '/api/flows/cloud/rr') return { status: 200, body: rrSeries() };
-    if (m === 'GET' && p === '/api/flows/cloud/suggest')
+    if (m === 'GET' && p === '/api/flows/search/suggest' && queryOf(url).source === 'cloud')
       return {
         status: 200,
         body: qy.q === 'web' ? suggestWeb : { ...suggestWeb, field: qy.field, items: [] },
       };
-    if (m === 'GET' && p === '/api/flows/cloud/filter' && qy.filter === 'instance = web')
+    if (
+      m === 'GET' &&
+      p === '/api/flows/search/filter' &&
+      queryOf(url).source === 'cloud' &&
+      qy.filter === 'instance = web'
+    )
       return {
         status: 422,
         body: {
@@ -376,7 +381,11 @@ describe('[1.10.0 search] B: the records table and clicks from the tables', () =
     page('/flows?q=port%20%3D%203343');
     const table = await screen.findByTestId('flow-records');
     await within(table).findAllByText('10.0.2.40 (sql-node-2)');
-    const rq = queryOf(calls.find((c) => pathOf(c.url) === '/api/flows/cloud/records')!.url);
+    const rq = queryOf(
+      calls.find(
+        (c) => pathOf(c.url) === '/api/flows/search/records' && queryOf(c.url).source === 'cloud',
+      )!.url,
+    );
     expect(rq).toMatchObject({
       filter: 'port = 3343',
       action: 'accept',
@@ -397,7 +406,7 @@ describe('[1.10.0 search] B: the records table and clicks from the tables', () =
     );
     await waitFor(() =>
       expect(
-        withFilter(calls, '/api/flows/cloud/records', 'port = 3343 AND src_ip = 10.0.2.40'),
+        withFilter(calls, '/api/flows/search/records', 'port = 3343 AND src_ip = 10.0.2.40'),
       ).toBe(true),
     );
     const row2 = (await screen.findByTestId('flow-records')).querySelector(
@@ -455,7 +464,10 @@ describe('[1.10.0 search] B: the records table and clicks from the tables', () =
     await waitFor(() =>
       expect(
         calls.some(
-          (c) => pathOf(c.url) === '/api/flows/cloud/records' && queryOf(c.url).order === 'asc',
+          (c) =>
+            pathOf(c.url) === '/api/flows/search/records' &&
+            queryOf(c.url).source === 'cloud' &&
+            queryOf(c.url).order === 'asc',
         ),
       ).toBe(true),
     );
@@ -486,7 +498,8 @@ describe('[1.10.0 search] B: the records table and clicks from the tables', () =
       expect(x).toBeTruthy();
       return x!;
     });
-    expect(pathOf(a.getAttribute('href')!)).toBe('/api/flows/cloud/records.csv');
+    expect(pathOf(a.getAttribute('href')!)).toBe('/api/flows/search/records.csv');
+    expect(queryOf(a.getAttribute('href')!).source).toBe('cloud');
     const q = queryOf(a.getAttribute('href')!);
     expect(q).toMatchObject({ filter: 'port = 3343', action: 'accept' });
     expect(Date.parse(q.until!) - Date.parse(q.since!)).toBe(86_400_000);

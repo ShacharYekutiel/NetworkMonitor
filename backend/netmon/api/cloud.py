@@ -1,4 +1,4 @@
-"""[1.10] AWS inventory API (feature `aws_inventory`; api.md § [4] "Cloud inventory").
+"""[1.10] AWS inventory API (feature `cloud_inventory`; api.md § [4] "Cloud inventory").
 
 Every route answers `409 feature_disabled` while the feature is OFF (after authentication).
 Reads are for every signed-in user; writes are admin and session only (API tokens refused),
@@ -27,6 +27,7 @@ from netmon.schemas.cloud import (
     ACCOUNT_ID,
     AwsAccountIn,
     AwsAccountPatch,
+    CloudDeviceApproveIn,
     CloudLookupIn,
     CloudRefreshIn,
     CloudTestIn,
@@ -36,7 +37,7 @@ from netmon.services import settings as settings_svc
 from netmon.services.features import feature_disabled
 from netmon.services.serialize import iso, page
 
-router = APIRouter(dependencies=[Depends(feature_disabled("aws_inventory"))])
+router = APIRouter(dependencies=[Depends(feature_disabled("cloud_inventory"))])
 ResourceType = Literal[tuple(project.RESOURCE_TYPES)]  # type: ignore[valid-type]
 
 
@@ -184,14 +185,14 @@ async def status(_: Viewer, rt: RT, session: DB) -> dict:
         for t, n in (
             await session.execute(
                 text(
-                    "SELECT type, count(*) FROM aws_resources WHERE deleted_at IS NULL "
+                    "SELECT type, count(*) FROM cloud_resources WHERE deleted_at IS NULL "
                     "GROUP BY type ORDER BY type"
                 )
             )
         ).all()
     }
     rows = await accts.list_rows(session)
-    interval = int(await settings_svc.get(session, "aws_inventory_interval_min"))
+    interval = int(await settings_svc.get(session, "cloud_inventory_interval_min"))
     out = []
     for r in rows:
         st = r.get("status") or {}
@@ -215,9 +216,10 @@ async def status(_: Viewer, rt: RT, session: DB) -> dict:
 
 
 # ---------------------------------------------------------------- [1.10 M7] reads
-_RES_SELECT = (
-    "SELECT id, account_id, region, type, resource_id, parent_id, vpc_id, name, "
-    "cidrs::text[] AS cidrs, state, data, first_seen, last_seen, deleted_at FROM aws_resources"
+_RES_SELECT = (  # [1.11 stage I] generic columns; the 1.10 names stay in the answer
+    "SELECT id, provider, account_id, location AS region, type, resource_id, parent_id, "
+    "network AS vpc_id, name, cidrs::text[] AS cidrs, state, data, first_seen, last_seen, "
+    "deleted_at FROM cloud_resources"
 )
 
 
@@ -225,7 +227,10 @@ def _resource_out(m: Any) -> dict[str, Any]:
     data = m["data"]
     return {
         "id": int(m["id"]),
+        "provider": m["provider"],  # [1.11 stage I]
         "account_id": str(m["account_id"]),
+        "location": m["region"],  # [1.11 stage I] the generic name of `region`
+        "network": m["vpc_id"],  # [1.11 stage I] the generic name of `vpc_id`
         "region": m["region"],
         "type": m["type"],
         "resource_id": m["resource_id"],
@@ -252,12 +257,14 @@ async def resources(
     vpc_id: Annotated[str | None, Query(max_length=32)] = None,
     q: Annotated[str | None, Query(max_length=256)] = None,
     include_deleted: bool = False,
+    location: Annotated[str | None, Query(max_length=32)] = None,  # [1.11 stage I] = region
+    network: Annotated[str | None, Query(max_length=64)] = None,  # [1.11 stage I] = vpc_id
 ) -> dict[str, Any]:
     """A page of inventory rows (api.md `AwsResource`), by type, account, region, name."""
     where = ["TRUE"]
     params: dict[str, Any] = {}
-    for col, val in (("type", type), ("account_id", account_id), ("region", region),
-                     ("vpc_id", vpc_id)):  # fmt: skip
+    for col, val in (("type", type), ("account_id", account_id),
+                     ("location", location or region), ("network", network or vpc_id)):  # fmt: skip
         if val is not None:
             where.append(f"{col} = :{col}")
             params[col] = val
@@ -271,12 +278,12 @@ async def resources(
         params["q"] = "%" + _like(q.strip()) + "%"
     cond = " AND ".join(where)
     total = int(
-        (await session.execute(text(f"SELECT count(*) FROM aws_resources WHERE {cond}"), params))
+        (await session.execute(text(f"SELECT count(*) FROM cloud_resources WHERE {cond}"), params))
         .scalar_one()
     )  # fmt: skip
     rows = await session.execute(
         text(
-            f"{_RES_SELECT} WHERE {cond} ORDER BY type, account_id, region, "
+            f"{_RES_SELECT} WHERE {cond} ORDER BY type, account_id, location, "
             "name NULLS LAST, resource_id LIMIT :lim OFFSET :off"
         ),
         {**params, "lim": pg.page_size, "off": pg.offset},
@@ -304,15 +311,15 @@ async def resource(res_id: int, _: Viewer, session: DB) -> dict[str, Any]:
     key = {"a": out["account_id"], "r": out["region"], "rid": out["resource_id"]}
     kids = await session.execute(
         text(
-            f"{_RES_SELECT} WHERE account_id = :a AND region = :r AND parent_id = :rid "
+            f"{_RES_SELECT} WHERE account_id = :a AND location = :r AND parent_id = :rid "
             "AND deleted_at IS NULL ORDER BY type, name NULLS LAST, resource_id"
         ),
         key,
     )
     changes = await session.execute(
         text(
-            "SELECT time, kind, change FROM aws_resource_changes WHERE account_id = :a "
-            "AND region = :r AND type = :t AND resource_id = :rid ORDER BY time DESC, id DESC "
+            "SELECT time, kind, change FROM cloud_resource_changes WHERE account_id = :a "
+            "AND location = :r AND type = :t AND resource_id = :rid ORDER BY time DESC, id DESC "
             "LIMIT 20"
         ),
         {**key, "t": out["type"]},
@@ -349,13 +356,13 @@ async def graph(
         )  # fmt: skip
     where = ["deleted_at IS NULL"]
     params: dict[str, Any] = {}
-    for col, val in (("account_id", account_id), ("region", region)):
+    for col, val in (("account_id", account_id), ("location", region)):
         if val is not None:
             where.append(f"{col} = :{col}")
             params[col] = val
     if vpc_id is not None:
         # the VPC, its contents and the account-level objects attached to it (TGW, peering)
-        where.append("(vpc_id = :vpc OR resource_id = :vpc OR vpc_id IS NULL)")
+        where.append("(network = :vpc OR resource_id = :vpc OR network IS NULL)")
         params["vpc"] = vpc_id
     rows = await session.execute(
         text(f"{_RES_SELECT} WHERE {' AND '.join(where)} ORDER BY id"), params
@@ -409,8 +416,9 @@ async def changes(
         (
             await session.execute(
                 text(
-                    "SELECT id, time, account_id, region, type, resource_id, vpc_id, name, kind, "
-                    f"change FROM aws_resource_changes WHERE {' AND '.join(where)} "
+                    "SELECT id, time, provider, account_id, location AS region, type, "
+                    "resource_id, network AS vpc_id, name, kind, change FROM "
+                    f"cloud_resource_changes WHERE {' AND '.join(where)} "
                     "ORDER BY id DESC LIMIT :lim"
                 ),
                 params,
@@ -423,6 +431,7 @@ async def changes(
     rows = rows[:limit]
     items = [
         {"id": int(r["id"]), "time": iso(r["time"]), "account_id": str(r["account_id"]),
+         "provider": r["provider"], "location": r["region"], "network": r["vpc_id"],
          "region": r["region"], "type": r["type"], "resource_id": r["resource_id"],
          "vpc_id": r["vpc_id"], "name": r["name"], "kind": r["kind"],
          "change": _json(r["change"])}
@@ -464,7 +473,6 @@ async def batch_lookup(body: CloudLookupIn, _: Viewer, rt: RT) -> dict[str, Any]
 
 
 # ---------------------------------------------------------------- [1.10] Test, expected policy
-@router.post("/api/cloud/test")
 async def test_account(
     body: CloudTestIn, user: Admin, __: SessionUser, rt: RT, session: DB
 ) -> dict[str, Any]:
@@ -510,7 +518,7 @@ async def test_account(
             "missing": result.get("missing") or [],
         }
         await session.execute(
-            text("UPDATE aws_accounts SET last_test = CAST(:t AS jsonb) WHERE id = :i"),
+            text("UPDATE cloud_accounts SET last_test = CAST(:t AS jsonb) WHERE id = :i"),
             {"t": json.dumps(last), "i": row["id"]},
         )
         await session.commit()
@@ -521,3 +529,143 @@ async def test_account(
 async def expected_policy(_: Viewer) -> dict[str, Any]:
     """The identity policy the inventory needs (exactly the actions it calls)."""
     return {"actions": project.required_actions(), "policy": testacct.expected_policy()}
+
+
+# ---------------------------------------------------------------- [1.11 stage I] H12 devices
+async def _cloud_device(session: Any, cid: int, *, lock: bool = False) -> dict[str, Any]:
+    row = (
+        (
+            await session.execute(
+                text("SELECT * FROM cloud_devices WHERE id = :i" + (" FOR UPDATE" if lock else "")),
+                {"i": cid},
+            )
+        )
+        .mappings()
+        .first()
+    )
+    if row is None:
+        raise ApiError(404, "not_found", "Cloud device not found")
+    return dict(row)
+
+
+async def _device_names(session: Any, rows: list[Any]) -> dict[int, str]:
+    ids = {int(r["device_id"]) for r in rows if r["device_id"] is not None}
+    for r in rows:
+        ids |= {int(c) for c in (r["candidates"] or [])}
+    if not ids:
+        return {}
+    res = await session.execute(
+        text("SELECT id, name FROM devices WHERE id = ANY(:i)"), {"i": sorted(ids)}
+    )
+    return {int(i): n for i, n in res}
+
+
+def _cd_out(r: Any, names: dict[int, str]) -> dict[str, Any]:
+    from netmon.cloud import devices as cdev
+
+    out = cdev.row_out(r, names)
+    for k in ("first_seen", "last_seen", "decided_at"):
+        out[k] = iso(out[k]) if out[k] is not None else None
+    return out
+
+
+@router.get("/api/cloud/devices")
+async def cloud_devices(
+    _: Admin,
+    session: DB,
+    pg: Page,
+    link: Literal["created", "joined", "pending"] | None = None,
+) -> dict[str, Any]:
+    """The cloud machines / gateways in the device list (H12) and the matches to approve
+    (`link=pending`). `enabled` is the setting `cloud_inventory_devices_enabled`."""
+    from netmon.cloud import devices as cdev
+
+    where, params = ("WHERE link = :k", {"k": link}) if link else ("", {})
+    total = int(
+        (await session.execute(text(f"SELECT count(*) FROM cloud_devices {where}"), params))  # noqa: S608
+        .scalar_one()
+    )
+    rows = (
+        (
+            await session.execute(
+                text(
+                    f"SELECT * FROM cloud_devices {where} ORDER BY (link = 'pending') DESC, "  # noqa: S608
+                    "provider, account_id, location, type, resource_id LIMIT :lim OFFSET :off"
+                ),
+                {**params, "lim": pg.page_size, "off": pg.offset},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    names = await _device_names(session, rows)
+    pending = int(
+        (
+            await session.execute(text("SELECT count(*) FROM cloud_devices WHERE link = 'pending'"))
+        ).scalar_one()
+    )
+    return {
+        "enabled": await cdev.enabled(session),
+        "pending": pending,
+        **page([_cd_out(r, names) for r in rows], total, pg.page, pg.page_size),
+    }
+
+
+@router.post("/api/cloud/devices/{cid}/approve")
+async def approve_cloud_device(
+    cid: int, body: CloudDeviceApproveIn, user: Admin, __: SessionUser, session: DB, ctx: Audit
+) -> dict[str, Any]:
+    """A pending match joins the chosen candidate device (no sensor is created or changed)."""
+    row = await _cloud_device(session, cid, lock=True)
+    if row["link"] != "pending":
+        raise ApiError(409, "conflict", "This cloud device is not waiting for a decision")
+    if body.device_id not in (row["candidates"] or []):
+        raise ApiError(
+            422, "validation_error", "Request validation failed",
+            [{"loc": ["body", "device_id"], "msg": "not one of the candidates"}],
+        )  # fmt: skip
+    if await session.get(Device, body.device_id) is None:
+        raise ApiError(409, "conflict", "The candidate device no longer exists")
+    await session.execute(
+        text(
+            "UPDATE cloud_devices SET link = 'joined', reason = NULL, device_id = :d, "
+            "candidates = '{}', decided_by = :u, decided_at = now() WHERE id = :i"
+        ),
+        {"d": body.device_id, "u": user.username, "i": cid},
+    )
+    await audit.record(
+        session, ctx, "cloud_device.approve",
+        audit.entity("cloud_device", cid, row["resource_id"]),
+        {"device_id": [None, body.device_id], "link": ["pending", "joined"]},
+    )  # fmt: skip
+    await session.commit()
+    row = await _cloud_device(session, cid)
+    return _cd_out(row, await _device_names(session, [row]))
+
+
+@router.post("/api/cloud/devices/{cid}/reject")
+async def reject_cloud_device(
+    cid: int, user: Admin, __: SessionUser, session: DB, ctx: Audit
+) -> dict[str, Any]:
+    """A pending match is refused: the resource gets a device of its own (no sensor)."""
+    from netmon.cloud import devices as cdev
+
+    row = await _cloud_device(session, cid, lock=True)
+    if row["link"] != "pending":
+        raise ApiError(409, "conflict", "This cloud device is not waiting for a decision")
+    dev = await cdev.new_device(session, {**row, "ips": [str(x) for x in row["ips"] or []]})
+    await session.execute(
+        text(
+            "UPDATE cloud_devices SET link = 'created', reason = NULL, device_id = :d, "
+            "candidates = '{}', decided_by = :u, decided_at = now() WHERE id = :i"
+        ),
+        {"d": dev, "u": user.username, "i": cid},
+    )
+    await audit.record(
+        session, ctx, "cloud_device.reject",
+        audit.entity("cloud_device", cid, row["resource_id"]),
+        {"device_id": [None, dev], "link": ["pending", "created"]},
+    )  # fmt: skip
+    await session.commit()
+    row = await _cloud_device(session, cid)
+    return _cd_out(row, await _device_names(session, [row]))

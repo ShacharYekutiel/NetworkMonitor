@@ -192,7 +192,7 @@ export type ModelListItem = {
 export type ModelList = { items: ModelListItem[]; error: { code: string; message: string } | null };
 
 /**
- * "Generate CSR" ([4]: per AWS connection, `POST /api/aws/connections/{id}/cert/csr`): the server
+ * "Generate CSR" ([4]: per AWS connection, `POST /api/cloud/connections/{id}/cert/csr`): the server
  * creates the key pair (kept encrypted, pending) and returns the CSR; the issued certificate is
  * then uploaded through `POST …/cert` without a key. `GET` downloads the CSR, `DELETE` discards it.
  */

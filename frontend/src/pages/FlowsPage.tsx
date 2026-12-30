@@ -665,7 +665,7 @@ function StatusView() {
 
 /**
  * [3] Flows (/flows): tops, interface traffic, exporters, receiver status. [1.10.0] Shown when
- * `flows` or `aws_flow_logs` is ON (owner decision): device data (NetFlow / IPFIX / sFlow) and
+ * `flows` or `cloud_traffic` is ON (owner decision): device data (NetFlow / IPFIX / sFlow) and
  * cloud data (VPC Flow Logs) stay separate behind a source switch that offers only the sources
  * whose feature is ON.
  */
@@ -680,7 +680,7 @@ export function FlowsPage() {
   const presetRange = useRange(preset);
   const searchOn = useFlowsDeviceSearch();
   const on = features.flows;
-  const cloudOn = features.aws_flow_logs;
+  const cloudOn = features.cloud_traffic;
   const [cloudPref, setCloudPrefValue] = useFlowsCloudPref();
   const setCloudPref = (p: Partial<FlowsCloudPref>) => setCloudPrefValue((x) => ({ ...x, ...p }));
   // [1.10.0 search] the cloud scope's state is in the URL (shareable); `scope=cloud` there wins

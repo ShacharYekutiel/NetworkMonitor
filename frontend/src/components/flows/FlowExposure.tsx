@@ -281,7 +281,7 @@ export function FlowExposure({
               icon={GlobeIcon}
               title={t('awsFlow.exposure.noStoreTitle')}
               actions={
-                <Link className="text-accent-ink hover:underline" to="/settings?tab=aws">
+                <Link className="text-accent-ink hover:underline" to="/settings?tab=cloud">
                   {t('awsFlow.exposure.noStoreLink')}
                 </Link>
               }

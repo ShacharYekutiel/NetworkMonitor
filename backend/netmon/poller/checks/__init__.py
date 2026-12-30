@@ -32,5 +32,5 @@ PLUGINS: dict[str, Callable[[CheckContext], Awaitable[CheckResult]]] = {
     "snmp_custom": snmp_custom.run,
     "snmp_disk": snmp_disk.run,
     "snmp_walk_count": snmp_walk_count.run,  # [2b-2]
-    "aws_tgw_attachment": aws_sensor.run,  # [1.10] netmon.cloud.sensor
+    "cloud_resource_state": aws_sensor.run,  # [1.11 stage I] netmon.cloud.sensor
 }

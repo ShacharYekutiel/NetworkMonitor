@@ -10,14 +10,7 @@ export const VHOST_MAX = 253;
 const LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
 export type VhostError =
-  | 'scheme'
-  | 'userinfo'
-  | 'port'
-  | 'path'
-  | 'space'
-  | 'ip'
-  | 'too_long'
-  | 'invalid';
+  'scheme' | 'userinfo' | 'port' | 'path' | 'space' | 'ip' | 'too_long' | 'invalid';
 
 /** Why a text is not a DNS host name (null = it is one); empty text is left to "required". */
 export function vhostError(raw: string): VhostError | null {
@@ -106,7 +99,8 @@ export function webAppRowErrors(
   if (h) out.host = `s7.web.err.${h}`;
   const w = effectiveBound(r.warning_ms, settings.warning);
   const d = effectiveBound(r.down_ms, settings.down);
-  if (Number.isFinite(w) && Number.isFinite(d) && d < w) out.down_ms = 's7.web.err.downBelowWarning';
+  if (Number.isFinite(w) && Number.isFinite(d) && d < w)
+    out.down_ms = 's7.web.err.downBelowWarning';
   return out;
 }
 

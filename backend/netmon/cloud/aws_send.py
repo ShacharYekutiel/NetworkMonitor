@@ -1,7 +1,7 @@
 """[1.10] The `send(action, params)` of `netmon.cloud.ec2api` over a shared AWS connection.
 
 One sender per (connection view, access, region): the credentials come from the connection's
-chain (`rt.aws.chain("aws_inventory:<account>", view, access)` — the caching provider of
+chain (`rt.aws.chain("cloud_inventory:<account>", view, access)` — the caching provider of
 architecture § 15.1.5), the request is an EC2 query-protocol POST signed with SigV4 (service
 `ec2`), the endpoint is `https://ec2.<region>.amazonaws.com` unless the connection lists an
 endpoint override for (`ec2`, region), and the HTTP client is the connection's

@@ -3,7 +3,7 @@
 `lookup_for(rt)` returns the infra lookup (`netmon.cloud.lookup`) when one is provided and says
 `available()`, else `NullLookup` (flow-only mode: ids only). The import is guarded,
 so flow logs land and test without the inventory. Every call is time-boxed by
-`aws_flowlogs_lookup_timeout_ms`: a timeout or an error gives ids only (`names: "partial"`),
+`cloud_traffic_lookup_timeout_ms`: a timeout or an error gives ids only (`names: "partial"`),
 never an error and never a wait.
 
 The infra contract (`netmon.cloud.lookup.Lookup`) answers `CloudRef` objects (`name`, `vpc_id`,
@@ -52,7 +52,7 @@ NULL = NullLookup()
 def lookup_for(rt: Any) -> Any:
     """An explicit `rt.cloud_lookup` (an override, e.g. a MemoryLookup in tests), else the infra
     module's `netmon.cloud.lookup.for_runtime(rt)` (DbLookup), else `NullLookup`. No feature name
-    is checked: the inventory gates itself (`available()` is False while `aws_inventory` is OFF;
+    is checked: the inventory gates itself (`available()` is False while `cloud_inventory` is OFF;
     ON but empty answers give plain ids), and callers use names only while `available()`."""
     accessor = getattr(_MOD, "for_runtime", None) if _MOD is not None else None
     try:
@@ -116,4 +116,4 @@ class Names:
 def names_for(rt: Any, cfg: dict[str, Any]) -> Names:
     from netmon.aws.flowlogs import settings as fls
 
-    return Names(lookup_for(rt), fls.num(cfg, "aws_flowlogs_lookup_timeout_ms") / 1000)
+    return Names(lookup_for(rt), fls.num(cfg, "cloud_traffic_lookup_timeout_ms") / 1000)

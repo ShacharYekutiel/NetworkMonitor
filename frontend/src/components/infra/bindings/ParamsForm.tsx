@@ -57,7 +57,10 @@ export function initialParamValues(params: TemplateParam[]): ParamValues {
 }
 
 /** [infra-S3] The form values of stored params (an existing binding's), defaults for the rest. */
-export function paramValuesOf(params: TemplateParam[], stored: Record<string, unknown>): ParamValues {
+export function paramValuesOf(
+  params: TemplateParam[],
+  stored: Record<string, unknown>,
+): ParamValues {
   return Object.fromEntries(
     params.map((p) => {
       const v = p.key in stored ? stored[p.key] : p.default;
@@ -77,7 +80,11 @@ export function paramsBody(params: TemplateParam[], v: ParamValues): Record<stri
     else if (p.type === 'boolean') out[p.key] = raw === 'true';
     else if (raw === '') continue;
     else if (p.type === 'integer' || p.type === 'number') out[p.key] = Number(raw);
-    else if (p.type === 'string_list') out[p.key] = raw.split('\n').map((x) => x.trim()).filter(Boolean);
+    else if (p.type === 'string_list')
+      out[p.key] = raw
+        .split('\n')
+        .map((x) => x.trim())
+        .filter(Boolean);
     else out[p.key] = raw;
   }
   return out;
@@ -101,7 +108,10 @@ function TagsInput({
 }) {
   const ti = useInfraT();
   const [draft, setDraft] = useState('');
-  const tags = value.split('\n').map((x) => x.trim()).filter(Boolean);
+  const tags = value
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
   const add = () => {
     const v = draft.trim().replace(/,$/, '');
     if (v && !tags.includes(v) && tags.length < max) onChange([...tags, v].join('\n'));
@@ -112,7 +122,10 @@ function TagsInput({
       {tags.length > 0 && (
         <ul className="m-0 flex list-none flex-wrap gap-1.5 p-0">
           {tags.map((x) => (
-            <li key={x} className="inline-flex items-center gap-1 rounded-full bg-chip py-0.5 pe-1 ps-2.5 text-[13px]">
+            <li
+              key={x}
+              className="inline-flex items-center gap-1 rounded-full bg-chip py-0.5 pe-1 ps-2.5 text-[13px]"
+            >
               <bdi dir="ltr">{x}</bdi>
               <button
                 type="button"
@@ -177,7 +190,8 @@ export function paramErrors(
     }
     if (p.type === 'integer' || p.type === 'number') {
       const n = Number(raw);
-      if (!Number.isFinite(n) || (p.type === 'integer' && !Number.isInteger(n))) out[p.key] = 'number';
+      if (!Number.isFinite(n) || (p.type === 'integer' && !Number.isInteger(n)))
+        out[p.key] = 'number';
       else if ((p.min != null && n < p.min) || (p.max != null && n > p.max)) out[p.key] = 'range';
     }
   }
@@ -190,7 +204,14 @@ export function serverParamErrors(e: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   for (const d of e.details as { loc?: unknown[]; msg?: string }[]) {
     // [infra-S3] item errors (`[…, key, index, field]`) and the list cap are shown by the list itself
-    if (Array.isArray(d.loc) && d.loc[0] === 'body' && d.loc[1] === 'params' && typeof d.loc[2] === 'string' && d.loc.length === 3 && !('cap' in d))
+    if (
+      Array.isArray(d.loc) &&
+      d.loc[0] === 'body' &&
+      d.loc[1] === 'params' &&
+      typeof d.loc[2] === 'string' &&
+      d.loc.length === 3 &&
+      !('cap' in d)
+    )
       out[d.loc[2]] = d.msg ?? e.message;
   }
   return out;
@@ -218,10 +239,13 @@ export function ParamsForm({
   const lang = i18n.language;
   const local = paramErrors(params, values);
   const set = (k: string, x: string) => onChange({ ...values, [k]: x });
-  if (!params.length) return <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.paramsNone')}</p>;
+  if (!params.length)
+    return <p className="m-0 text-sm text-ink-muted">{ti('f0.bind.paramsNone')}</p>;
   return (
     <fieldset className="m-0 grid gap-3 border-0 p-0" data-testid="bind-params">
-      <legend className="mb-1 p-0 text-[13px] font-semibold text-ink-muted">{ti('f0.bind.params')}</legend>
+      <legend className="mb-1 p-0 text-[13px] font-semibold text-ink-muted">
+        {ti('f0.bind.params')}
+      </legend>
       {params.map((p) => {
         const label = l10n(p.label, lang) || p.key;
         const help = p.help ? l10n(p.help, lang) : '';
@@ -231,7 +255,9 @@ export function ParamsForm({
             : '';
         const err =
           serverErrors[p.key] ??
-          (local[p.key] ? ti(`f0.bind.paramErr.${local[p.key]}`, { min: p.min ?? '…', max: p.max ?? '…' }) : undefined);
+          (local[p.key]
+            ? ti(`f0.bind.paramErr.${local[p.key]}`, { min: p.min ?? '…', max: p.max ?? '…' })
+            : undefined);
         const hint = [help, range].filter(Boolean).join(' · ') || undefined;
         const id = `param-${p.key}`;
         const After = extras?.[p.key]?.After;
@@ -268,7 +294,11 @@ export function ParamsForm({
         if (p.type === 'boolean')
           return (
             <div key={p.key} data-param={p.key}>
-              <Checkbox label={label} checked={values[p.key] === 'true'} onChange={(c) => set(p.key, c ? 'true' : 'false')} />
+              <Checkbox
+                label={label}
+                checked={values[p.key] === 'true'}
+                onChange={(c) => set(p.key, c ? 'true' : 'false')}
+              />
               {hint && <p className="m-0 ms-7 text-xs text-ink-muted">{hint}</p>}
             </div>
           );
@@ -276,7 +306,11 @@ export function ParamsForm({
           <div key={p.key} data-param={p.key}>
             <Field label={label} hint={hint} required={needsValue(p)}>
               {p.type === 'enum' ? (
-                <Select id={id} value={values[p.key] ?? ''} onChange={(e) => set(p.key, e.target.value)}>
+                <Select
+                  id={id}
+                  value={values[p.key] ?? ''}
+                  onChange={(e) => set(p.key, e.target.value)}
+                >
                   {(p.default === undefined || p.default === null) && <option value="">—</option>}
                   {(p.values ?? []).map((x) => {
                     const v = typeof x === 'string' ? x : x.value;
@@ -288,34 +322,48 @@ export function ParamsForm({
                   })}
                 </Select>
               ) : p.type === 'string_list' ? (
-                <TagsInput value={values[p.key] ?? ''} onChange={(x) => set(p.key, x)} max={p.max_items ?? 64} label={label} />
+                <TagsInput
+                  value={values[p.key] ?? ''}
+                  onChange={(x) => set(p.key, x)}
+                  max={p.max_items ?? 64}
+                  label={label}
+                />
               ) : (
                 <span className="flex items-center gap-2">
-                <Input
-                  id={id}
-                  dir="ltr"
-                  type={p.type === 'integer' || p.type === 'number' ? 'number' : 'text'}
-                  inputMode={p.type === 'integer' ? 'numeric' : p.type === 'number' ? 'decimal' : undefined}
-                  min={p.min ?? undefined}
-                  max={p.max ?? undefined}
-                  step={p.type === 'integer' ? 1 : 'any'}
-                  maxLength={p.type === 'string' ? (p.max_len ?? 128) : undefined}
-                  value={values[p.key] ?? ''}
-                  onChange={(e) => set(p.key, e.target.value)}
-                  aria-invalid={!!err || undefined}
-                  className="max-w-xs"
-                />
-                {p.unit && (
-                  // [infra-S1] word units translated (days, seconds, …); symbols as they come
-                  <bdi dir={isWordUnit(p.unit) ? 'auto' : 'ltr'} className="text-sm text-ink-muted">
-                    {unitText(ti, p.unit)}
-                  </bdi>
-                )}
+                  <Input
+                    id={id}
+                    dir="ltr"
+                    type={p.type === 'integer' || p.type === 'number' ? 'number' : 'text'}
+                    inputMode={
+                      p.type === 'integer' ? 'numeric' : p.type === 'number' ? 'decimal' : undefined
+                    }
+                    min={p.min ?? undefined}
+                    max={p.max ?? undefined}
+                    step={p.type === 'integer' ? 1 : 'any'}
+                    maxLength={p.type === 'string' ? (p.max_len ?? 128) : undefined}
+                    value={values[p.key] ?? ''}
+                    onChange={(e) => set(p.key, e.target.value)}
+                    aria-invalid={!!err || undefined}
+                    className="max-w-xs"
+                  />
+                  {p.unit && (
+                    // [infra-S1] word units translated (days, seconds, …); symbols as they come
+                    <bdi
+                      dir={isWordUnit(p.unit) ? 'auto' : 'ltr'}
+                      className="text-sm text-ink-muted"
+                    >
+                      {unitText(ti, p.unit)}
+                    </bdi>
+                  )}
                 </span>
               )}
             </Field>
             {err && (
-              <p role="alert" className="m-0 mt-1 text-xs text-status-down" data-testid="param-error">
+              <p
+                role="alert"
+                className="m-0 mt-1 text-xs text-status-down"
+                data-testid="param-error"
+              >
                 <bdi dir="auto">{err}</bdi>
               </p>
             )}

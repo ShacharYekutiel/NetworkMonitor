@@ -2451,7 +2451,7 @@ export type FeatureName =
   // [severity]
   | 'alert_severity'
   // [1.10.0] VPC Flow Logs (network line)
-  | 'aws_flow_logs';
+  | 'cloud_traffic';
 export const FEATURE_NAMES: FeatureName[] = [
   'traps',
   'syslog',
@@ -2485,7 +2485,7 @@ export const FEATURE_NAMES: FeatureName[] = [
   // [severity]
   'alert_severity',
   // [1.10.0]
-  'aws_flow_logs',
+  'cloud_traffic',
 ];
 export type Features = Record<FeatureName, boolean>;
 

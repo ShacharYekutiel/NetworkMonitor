@@ -181,3 +181,57 @@ Backend (both DB modes): connection health `snmp` / `ssh` rows and summary, no s
 ### 11.6 Owner question
 
 - **G-Q1 Connection health on a network-only installation.** Today the page exists only while infrastructure is in use or the AWS inventory is ON; with SNMP / SSH in it, a network-only installation would also benefit, but showing it adds a ☰ entry to every installation (the 1.10 menu that i01 keeps). *Recommended:* show it on every installation where at least one device has an SNMP sensor or a config-backup status (no toggle), and update i01's menu expectation as a 1.11 decision. Until decided the gate is unchanged.
+
+## 12. Stage I — shared cloud layer (plan, 2026-12-30)
+
+Scope (§7 row I, §10, owner decisions H10–H13). Base: stage G with migration 0054. One migration, **0055 `cloud_layer`** (`PLACEHOLDER = "CLOUD-LAYER"`, down_revision `0054`).
+
+### 12.1 Data model (0055: rename in place, no copy of high-volume rows)
+
+| 1.10 | 1.11 | Change |
+|---|---|---|
+| `aws_connections` | `cloud_connections` | + `provider` (`'aws'`) |
+| `aws_accounts` | `cloud_accounts` | + `provider`; `account_id` char(12) → varchar(64), the 12-digit check only where `provider = 'aws'` |
+| `aws_resources` | `cloud_resources` | + `provider`; `vpc_id` → `network`, `region` → `location`; `account_id` varchar(64) |
+| `aws_resource_changes` | `cloud_resource_changes` | same as resources |
+| `aws_refresh_id_seq` | `cloud_refresh_id_seq` | rename |
+| `aws_ip_index` + `aws_flow_addresses` | `cloud_addresses` | **one address index** (dup): the two tables' rows moved (batched, `NETMON_MIGRATION_BATCH_SIZE`), `origin` = `inventory` for the inventory's rows, else the flow-log origin (`record` / `learned` / `lookup`) |
+| `aws_flowlog_sources` / `_objects` / `_cwl_tail` | `cloud_traffic_sources` (+ `provider`) / `cloud_traffic_objects` / `cloud_traffic_tail` | rename |
+| `aws_flow_interfaces` | `cloud_traffic_interfaces` | rename |
+| `aws_flow_records` (+ `_id_seq`, day partitions `_pYYYYMMDD`) | `cloud_traffic_records` (+ `_id_seq`, `_pYYYYMMDD`) | rename (hypertable or partitioned parent, partitions renamed one by one; never copied) |
+| `flow_exporters` kind `aws_vpc` / `aws_unresolved`, `account_id` / `region` / `vpc_id` | kind `cloud_network` / `cloud_unresolved`, + `provider`; `account_id` / `region` / `vpc_id` **kept** (as built: they are the traffic source's own identifiers; renaming them would touch every record-store query for no behaviour change) | generic cloud kind |
+| sensor type `aws_tgw_attachment` (config `attachment_id`, `region`) | `cloud_resource_state` (config `provider`, `resource_type`, `resource_id`, `location`) | one cloud resource-state sensor on stage B's sensor model |
+| toggles `feature_aws_inventory_enabled`, `feature_aws_flow_logs_enabled` | `feature_cloud_inventory_enabled`, `feature_cloud_traffic_enabled` | the two cloud toggles (H13); value carried |
+| settings `aws_inventory_*`, `aws_flowlogs_*`, `aws_change_retention_days`, `aws_deleted_keep_days` | `cloud_inventory_*`, `cloud_traffic_*`, `cloud_change_retention_days`, `cloud_deleted_keep_days` | rows renamed, values kept. AWS-only settings (SigV4/HTTP timeouts, certificate days) keep their `aws_` names |
+| — | `cloud_devices` (new) | H12: one row per machine / gateway resource: `device_id`, `link` (`created` / `joined` / `pending`) + `gone_at` (as built: a gone resource keeps its link, so it comes back to the same device), `reason`, the match candidates |
+| — | `flow_records` (new, empty) | H11: NetFlow / IPFIX / sFlow raw records, written only while `flow_records_enabled` is ON (default OFF), `flow_records_retention_hours`, `flow_records_max_per_day` |
+
+Every index and constraint named after an old table is renamed with it; secrets are untouched (their AAD is `aad_scope` + field, not the table, §3.8). **Downgrade exact**: the renames reversed, `provider` dropped, columns and types restored, the address rows moved back to the two 1.10 tables (byte for byte), the sensor config and toggle / setting rows restored. Refused while 1.11-only data exists (`cloud_devices` rows, `flow_records` rows) unless `NETMON_FORCE_DOWNGRADE=1`; the devices created by H12 then stay as ordinary devices.
+
+### 12.2 API before → after (H10: `/api/aws/*` removed, **no redirect**; upgrade notes)
+
+| 1.10 | 1.11 |
+|---|---|
+| `/api/aws/connections[/{id}[/default\|/cert\|/cert/csr\|/cert/copy]]` | `/api/cloud/connections[...]` (same bodies; answers add `provider`) |
+| `/api/aws/external-id` | `/api/cloud/external-id` |
+| `/api/aws/flowlogs/sources[/{id}[/poll]]`, `/api/aws/flowlogs/discover` | `/api/cloud/traffic/sources[...]`, `/api/cloud/traffic/discover` |
+| three tests: `POST /api/aws/connections/test`, `POST /api/aws/flowlogs/test`, `POST /api/cloud/test` | **one stepped test** `POST /api/cloud/test` with `target` = `connection` \| `account` (default, the 1.10 body) \| `traffic_source`; one step runner on `run_chain`, the same step / hint shapes |
+| two generators: `POST /api/aws/connections/{id}/policies`, `POST /api/aws/flowlogs/policies` (+ `GET /api/cloud/policy`) | **one per provider** `POST /api/cloud/policy` with `for` = `connection` \| `inventory` \| `traffic_source`; `GET /api/cloud/policy` (inventory) unchanged |
+| `/api/flows/device/{filter,records,records.csv,suggest,records/status}` + `/api/flows/cloud/{same}` | **one engine** `/api/flows/search/{same}?source=device\|cloud`; the other `/api/flows/cloud/*` views (status, rr, exposure, entities, breakdown) unchanged |
+| `/api/cloud/resources`, `/changes`, `/graph`, `/ip`, `/lookup` | unchanged paths; rows add `provider`, `network`, `location` (the 1.10 `vpc_id` / `region` fields stay in the answer as aliases in 1.11); graph nodes add the generic `kind` (`account` / `network` / `subnet` / `interface` / `instance` / `gateway` / `internet` / `external`) |
+| — | `GET /api/cloud/devices`, `POST /api/cloud/devices/{id}/approve`, `POST /api/cloud/devices/{id}/reject` (H12, admin; gate `cloud_inventory`) |
+| feature names `aws_inventory`, `aws_flow_logs` | `cloud_inventory`, `cloud_traffic` (`409 feature_disabled` details name the new key) |
+
+### 12.3 Behaviour
+
+- **Device list (H12)**, setting `cloud_inventory_devices_enabled` (OFF by default, under Cloud inventory; with the toggle OFF nothing runs). After each inventory refresh: an EC2 instance → kind `vm`; a NAT gateway or transit gateway → kind `router` (as built: VPN connections are not in the 1.10 inventory, which has no `DescribeVpnConnections` call; adding them is an owner question of the stage I report); networks, subnets, ENIs, security groups stay in the map and search only. One device per resource, keyed by (provider, account, location, type, resource id). A resource joins an existing device **automatically only when both an interface IP and the name match one device**; IP only, name only with an IP clash, or two candidates → "Matches to approve" (approve = join that device, reject = a device of its own). A resource deleted in the cloud → its device "gone" and paused (one event), never deleted. No sensor is created: nothing starts monitoring by itself.
+- **NetFlow raw records (H11)**: `flow_records_enabled` OFF → ingest and every view exactly as 1.10. ON → the collector also stores each decoded record (bounded by `flow_records_max_per_day`, over the cap the record is still summarised, its raw row is counted and dropped: `raw_records.capped` in `GET /api/flows/search/records/status?source=device`); the device source of the search reads the raw records inside their retention, the conversation summaries before.
+- **Settings › Cloud** (tab id `cloud`): one part per provider; the AWS part holds 1.10's AWS tab content (connections, inventory, traffic logs); the device-list card is shared by every provider and follows the provider parts. `?tab=aws` redirects to `?tab=cloud`. The Features rows read "Cloud inventory" and "Cloud traffic logs".
+
+### 12.4 Upgrade behaviour
+
+Nothing stops or starts: every connection, account, source, sensor and exporter keeps its id, state and values; toggles and settings keep their values under the new names; credentials stay sealed exactly as they were (same ciphertext, same AAD). The flow-record store is renamed, not copied (hypertable / partitions kept). `cloud_inventory_devices_enabled` and `flow_records_enabled` are new and OFF. Clients of `/api/aws/*` must move to the new paths (upgrade notes list each).
+
+### 12.5 Tests
+
+Backend, both DB modes: 0055 up / down / up with every renamed table, the two address tables, `flow_exporters`, the sensors and the settings rows dumped before upgrade and after downgrade and compared byte for byte (rows, columns, constraints, indexes), with realistic seed data (connections with sealed secrets, accounts, resources, changes, address rows of both kinds, sources with objects and tail rows, interfaces, records in the hypertable / partitions, cloud exporters with minute rows, a state sensor, toggles ON); refusal and forced downgrade; the renamed record store still writes and is searched; the one test / policy endpoints per target; the search engine with both sources; NetFlow raw records OFF = nothing stored, ON = stored, capped, retention; H12 sync (create, auto-join on IP + name, IP only → pending, approve / reject, gone → paused, nothing monitored, 2 000 instances). Full backend on ts. Frontend: vitest (Cloud tab, `?tab=aws` redirect, search source, device-list card, matches, the new settings with HelpTips, he / en). E2E: the AWS / flow specs on the new paths; i01 with the allowance `AWS_ADDITIONS settings-tab:aws` adapted to the Cloud tab label and `features-row:aws_flow_logs` to the renamed row (no new allowance). Screenshots before (0135f567) and after. No real AWS: the repo's fake AWS / fixtures only.

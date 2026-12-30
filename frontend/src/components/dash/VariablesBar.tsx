@@ -78,7 +78,11 @@ function DeviceBindingPicker({
   const tree = useTree();
   const template = (v.filter as { template?: string }).template;
   const devices = tree.data
-    ? variableOptions(tree.data.groups, { ...v, type: 'device', filter: { group_id: (v.filter as { group_id?: number }).group_id ?? null } })
+    ? variableOptions(tree.data.groups, {
+        ...v,
+        type: 'device',
+        filter: { group_id: (v.filter as { group_id?: number }).group_id ?? null },
+      })
     : [];
   const [device, setDevice] = useState<number | null>(null);
   const [none, setNone] = useState(false);
@@ -113,7 +117,9 @@ function DeviceBindingPicker({
           </option>
         ))}
       </Select>
-      {none && <span className="mt-1 block text-xs text-status-warning">{ti('dash.vars.notBound')}</span>}
+      {none && (
+        <span className="mt-1 block text-xs text-status-warning">{ti('dash.vars.notBound')}</span>
+      )}
     </Field>
   );
 }
