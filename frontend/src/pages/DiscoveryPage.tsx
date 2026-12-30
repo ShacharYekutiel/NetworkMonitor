@@ -12,7 +12,7 @@ import {
   useTargetsSummary,
 } from '../components/discovery/ScanForm';
 import { GroupSelect } from '../components/EntityForms';
-import { AdImportEntry } from '../components/infra/adimport/AdImportEntry';
+import { AddDevicesCard, NEW_SCAN_ANCHOR } from '../components/discovery/AddDevicesCard';
 import { EditIcon, PlayIcon, PlusIcon, RadarIcon, TrashIcon } from '../components/icons';
 import { ActionRow } from '../components/kit';
 import { useToast } from '../components/toast';
@@ -718,13 +718,18 @@ export function DiscoveryPage() {
   return (
     <div>
       <PageHeader title={t('discovery.title')} subtitle={t('discovery.subtitle')} />
+      {/* [1.11 stage G] every way to add devices in one place (the AD import card is part of it) */}
+      <div className="mb-6">
+        <AddDevicesCard />
+      </div>
       {/* prototype .two: the new-scan form, and the recent scans + saved profiles beside it */}
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-        <NewScanCard />
+        <div id={NEW_SCAN_ANCHOR} className="scroll-mt-4">
+          <NewScanCard />
+        </div>
         <div className="grid gap-[26px]">
           <ScansList />
           <ProfilesList />
-          <AdImportEntry />
         </div>
       </div>
     </div>

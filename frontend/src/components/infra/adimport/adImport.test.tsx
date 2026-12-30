@@ -19,7 +19,8 @@ import { DashWrap, dashRoutes, stubViewport } from '../../../test/dash';
 import { clickWhenReady } from '../../../test/race';
 import { InfraFeatureSection } from '../settings/InfraFeatureSection';
 import { S3_LIMITS } from '../settings/InfraLimits';
-import { AdImportEntry } from './AdImportEntry';
+// [1.11 stage G] the import opens from the Discovery page's "Add devices" card
+import { AddDevicesCard } from '../../discovery/AddDevicesCard';
 import {
   AD_FORM_DEFAULT,
   adActions,
@@ -187,7 +188,7 @@ function setup(
 const show = () =>
   render(
     <DashWrap>
-      <AdImportEntry />
+      <AddDevicesCard />
     </DashWrap>,
   );
 const posts = (calls: Call[], path: string) =>
@@ -289,7 +290,7 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
       expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
     );
     await act(async () => {});
-    expect(screen.queryByTestId('ad-import-entry')).toBeNull();
+    expect(screen.queryByTestId('ad-import-open')).toBeNull();
     expect(
       calls.some(
         (c) => c.url.includes('ad-import') || c.url.startsWith('/api/connection-profiles'),
@@ -302,7 +303,7 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
     show();
     await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/auth/me'))).toBe(true));
     await act(async () => {});
-    expect(screen.queryByTestId('ad-import-entry')).toBeNull();
+    expect(screen.queryByTestId('ad-import-open')).toBeNull();
   });
 
   it('the whole flow: OU tree, preview with per-row actions, import body, result', async () => {

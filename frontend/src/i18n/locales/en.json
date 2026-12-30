@@ -8421,5 +8421,33 @@
     "name": {
       "mgmt_cmdlets": "Exchange management cmdlets"
     }
+  },
+  "addDevices": {
+    "title": "Add devices",
+    "device": {
+      "title": "One device",
+      "when": "You know its address: add it with its name, group and credentials.",
+      "action": "Add device"
+    },
+    "scan": {
+      "title": "Scan a network",
+      "when": "Many devices in address ranges: scan, recognise them and add the ones you choose with a template.",
+      "action": "Go to the scan"
+    },
+    "ad": {
+      "title": "Import from Active Directory",
+      "when": "Windows computers listed in the directory: review them and add them as devices with templates.",
+      "action": "Import computers…"
+    },
+    "vms": {
+      "title": "vCenter virtual machines",
+      "when": "Virtual machines read from vCenter: add one as a device from the VM list.",
+      "action": "Open virtual machines"
+    },
+    "seen": {
+      "title": "Devices seen on the network",
+      "when": "Addresses that appeared on the network and are not monitored yet: add them from New devices.",
+      "action": "Open new devices"
+    }
   }
 }
