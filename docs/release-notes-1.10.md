@@ -1,6 +1,6 @@
 # NetworkMonitor 1.10.0: release notes
 
-> Not released yet (the date is set when the owner tags). New: shared AWS connections, VPC Flow Logs with search and the AWS inventory with a cloud
+> Released 30 December 2026. New: shared AWS connections, VPC Flow Logs with search and the AWS inventory with a cloud
 > map, search for on-prem flows, the Internet exposure view and a new-version check (all OFF by default); connection
 > failures in plain words; monitoring that keeps running when the database holds a lock; Find across the system,
 > Connection health, keeping a device template in sync and shared credential accounts for the infrastructure areas;
@@ -625,12 +625,13 @@ never deletes configuration silently: each step below is refused while it would 
   TLS-inspecting proxy, add the corporate root CA to `deploy/certs`. Run *Test* on the connection, the flow-log source
   and the inventory account after the upgrade.
 - **Lenovo ENOS driver:** verified against a simulation only, not yet against a real switch.
+- **Search for on-prem flows:** tested with a simulated NetFlow exporter only, not yet with a real device.
 
 ---
 
 ## בקצרה (עברית)
 
-> עוד לא שוחררה (התאריך ייקבע כשהבעלים יוצר את התגית).
+> שוחררה ב-30 בדצמבר 2026.
 
 **חדש:** חיבורי AWS משותפים בהגדרות › AWS (העוזר עובר אליהם אוטומטית, בלי שום פעולה); VPC Flow Logs מ-S3 או
 CloudWatch, עם **חיפוש** ברשומות, בקשות מול תשובות ותצוגת **חשיפה לאינטרנט**; **מלאי AWS ומפת ענן**: חשבונות, VPC,
@@ -640,6 +641,7 @@ CloudWatch, עם **חיפוש** ברשומות, בקשות מול תשובות �
 כשמסד הנתונים מחזיק נעילה (הגנה פעילה כברירת מחדל). לתחומי התשתית: חיפוש בכל המערכת, דף בריאות החיבורים, סנכרון
 תבניות להתקן וחשבונות התחברות משותפים. כפתורי עזרה (i) ליד השדות בכל הטפסים, תמיד דלוקים. גיבוי קונפיג למתגי
 Lenovo ENOS (לא אומת מול מתג אמיתי).
+החיפוש בזרימות מקומיות נבדק מול סימולטור בלבד, ועדיין לא מול ציוד אמיתי.
 המערכת רק קוראת מ-AWS ולעולם לא משנה בו דבר. ב-26 וב-27 בדצמבר הגרסה נבדקה מול חשבון AWS אמיתי
 באזור אחד (eu-north-1): חיפוש ביומני הזרימה, בקשות מול תשובות, חשיפה לאינטרנט, מלאי AWS ומפת הענן, והעוזר דרך Amazon
 Bedrock, והממצאים תוקנו בגרסה. עדיין לא נבדקו מול חשבון אמיתי: IAM Roles Anywhere, מקור יומני זרימה מ-CloudWatch Logs,
