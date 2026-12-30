@@ -104,7 +104,7 @@ ALLOWED = set(fs.COLUMNS) | set(fs.ALIASES) | SQL_WORDS
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z_0-9]*")
 INJECT = [
     "'; DROP TABLE users; --",
-    '"; DELETE FROM aws_flow_records; --',
+    '"; DELETE FROM cloud_traffic_records; --',
     "1) OR (1=1",
     "pg_sleep(10)",
     "x' OR 'x'='x",
@@ -176,7 +176,7 @@ def test_no_request_text_reaches_the_sql() -> None:
     assert compiled > 200 and failed > 200
 
 
-@pytest.mark.parametrize("alias", ["x", "r; DROP", "aws_flow_records"])
+@pytest.mark.parametrize("alias", ["x", "r; DROP", "cloud_traffic_records"])
 def test_alias_is_allowlisted(alias: str) -> None:
     with pytest.raises(AssertionError):
         fs.compile(fl.parse("port = 1").ast, alias=alias)

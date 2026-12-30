@@ -84,7 +84,7 @@ async def scope_of(session: Any, f: dict[str, Any]) -> Scope:
     vpc = f.get("vpc_id")
     if vpc and str(vpc).startswith(UNRESOLVED_PREFIX):  # a source's "VPC unknown" exporters
         tail = str(vpc)[len(UNRESOLVED_PREFIX) :]
-        where.append("kind = 'aws_unresolved' AND source_id = :usid")
+        where.append("kind = 'cloud_unresolved' AND source_id = :usid")
         p["usid"] = int(tail) if tail.isdigit() else -1
         f = {**f, "vpc_id": None}
     for k in ("account_id", "region", "vpc_id"):
@@ -95,7 +95,7 @@ async def scope_of(session: Any, f: dict[str, Any]) -> Scope:
         sid = int(f["source_id"])
         row = await srcs.get_row(session, sid)
         keys = list(((row or {}).get("stats") or {}).get("cloud_keys") or [])
-        where.append("((kind = 'aws_unresolved' AND source_id = :sid) OR cloud_key = ANY(:sck))")
+        where.append("((kind = 'cloud_unresolved' AND source_id = :sid) OR cloud_key = ANY(:sck))")
         p.update(sid=sid, sck=keys)
         sc.source_ids = [sid]
     sc.exporters = await exporter_rows(session, " AND ".join(where), p)
@@ -119,7 +119,7 @@ async def scope_of(session: Any, f: dict[str, Any]) -> Scope:
         rows = (
             await session.execute(
                 text(
-                    "SELECT cloud_key, eni_id, if_index FROM aws_flow_interfaces WHERE "  # noqa: S608
+                    "SELECT cloud_key, eni_id, if_index FROM cloud_traffic_interfaces WHERE "  # noqa: S608
                     + " AND ".join(cond)
                 ),
                 q,
@@ -240,10 +240,10 @@ async def _addr_info(session: Any, cks: list[str], ips: list[str]) -> dict[str, 
         return {}
     rows = await session.execute(
         text(
-            "SELECT host(a.ip) AS ip, a.eni_id, i.vpc_id, i.subnet_id FROM aws_flow_addresses a "
-            "LEFT JOIN aws_flow_interfaces i ON i.cloud_key = a.cloud_key AND i.eni_id = a.eni_id "
-            "WHERE a.cloud_key = ANY(:ck) AND a.ip = ANY(CAST(:ips AS inet[])) "
-            "ORDER BY a.last_seen"
+            "SELECT host(a.ip) AS ip, a.interface_id AS eni_id, i.vpc_id, i.subnet_id FROM "
+            "cloud_addresses a LEFT JOIN cloud_traffic_interfaces i ON i.cloud_key = "
+            "a.traffic_key AND i.eni_id = a.interface_id WHERE a.origin <> 'inventory' AND "
+            "a.traffic_key = ANY(:ck) AND a.ip = ANY(CAST(:ips AS inet[])) ORDER BY a.last_seen"
         ),
         {"ck": cks, "ips": ips},
     )
@@ -265,7 +265,7 @@ def cidr_group(ip: str, cfg: dict[str, Any]) -> tuple[str, str, str]:
     the private / unique-local address masked to the setting's prefix, else "Internet"."""
     addr = ipaddress.ip_address(ip)
     best = None
-    for b in cfg.get("aws_flowlogs_cidr_blocks") or []:
+    for b in cfg.get("cloud_traffic_cidr_blocks") or []:
         try:
             net = ipaddress.ip_network(b["cidr"], strict=False)
         except (KeyError, ValueError):
@@ -281,7 +281,9 @@ def cidr_group(ip: str, cfg: dict[str, Any]) -> tuple[str, str, str]:
     if any(addr in n for n in PRIVATE_NETS if n.version == addr.version):
         plen = fls.num(
             cfg,
-            "aws_flowlogs_group_prefix_v4" if addr.version == 4 else "aws_flowlogs_group_prefix_v6",
+            "cloud_traffic_group_prefix_v4"
+            if addr.version == 4
+            else "cloud_traffic_group_prefix_v6",
         )
         net = ipaddress.ip_network(f"{addr}/{plen}", strict=False)
         return str(net), str(net), "cidr"
@@ -500,7 +502,8 @@ async def _eni_names(session: Any, sc: Scope) -> dict[tuple[int, int], str]:
         return out
     rows = await session.execute(
         text(
-            "SELECT cloud_key, eni_id, if_index FROM aws_flow_interfaces WHERE cloud_key = ANY(:k)"
+            "SELECT cloud_key, eni_id, if_index FROM cloud_traffic_interfaces WHERE cloud_key = "
+            "ANY(:k)"
         ),
         {"k": sorted(cks)},
     )
@@ -737,7 +740,8 @@ async def breakdown(
         if cks:
             for r in await session.execute(
                 text(
-                    "SELECT cloud_key, eni_id, if_index, subnet_id FROM aws_flow_interfaces WHERE "
+                    "SELECT cloud_key, eni_id, if_index, subnet_id FROM cloud_traffic_interfaces "
+                    "WHERE "
                     "cloud_key = ANY(:k)"
                 ),
                 {"k": cks},
@@ -787,7 +791,7 @@ async def breakdown(
             if e is None:
                 continue
             if by == "source":
-                key = str(e["source_id"]) if e["kind"] == "aws_unresolved" else None
+                key = str(e["source_id"]) if e["kind"] == "cloud_unresolved" else None
                 if key is None:
                     continue
             elif by == "vpc":
@@ -889,7 +893,7 @@ async def entities(session: Any, kind: str, f: dict[str, Any], limit: int) -> li
         return out[:limit]
     if kind in ("account", "region", "vpc"):
         col = {"account": "account_id", "region": "region", "vpc": "vpc_id"}[kind]
-        where, p = [f"{col} IS NOT NULL", "kind = 'aws_vpc'"], {}
+        where, p = [f"{col} IS NOT NULL", "kind = 'cloud_network'"], {}
         for k in ("account_id", "region", "vpc_id"):
             if f.get(k) and k != col:
                 where.append(f"{k} = :{k}")
@@ -928,7 +932,7 @@ async def entities(session: Any, kind: str, f: dict[str, Any], limit: int) -> li
             urows = await session.execute(
                 text(
                     "SELECT source_id, max(last_seen) AS last_seen FROM flow_exporters WHERE "
-                    "kind = 'aws_unresolved' GROUP BY source_id ORDER BY source_id"
+                    "kind = 'cloud_unresolved' GROUP BY source_id ORDER BY source_id"
                 )
             )
             for r in urows:
@@ -961,7 +965,8 @@ async def entities(session: Any, kind: str, f: dict[str, Any], limit: int) -> li
         text(
             f"SELECT {col} AS id, min(account_id) AS account_id, min(region) AS region, "
             f"min(vpc_id) AS vpc_id, min(subnet_id) AS subnet_id, max(last_seen) AS last_seen "
-            f"FROM aws_flow_interfaces WHERE {' AND '.join(where)} GROUP BY {col} ORDER BY {col}"
+            f"FROM cloud_traffic_interfaces WHERE {' AND '.join(where)} GROUP BY {col} ORDER BY "
+            f"{col}"
         ),
         p,
     )  # noqa: S608

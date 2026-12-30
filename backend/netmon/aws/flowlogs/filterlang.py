@@ -125,10 +125,10 @@ DESCRIPTIONS = {  # the field list of `/suggest?field=fields` (en; the UI has en
 KEYWORDS = ("AND", "OR", "NOT", "IN")
 _STOP = set(" \t\r\n\f\v(),=!\"'")
 DEFAULT_LIMITS = {
-    "aws_flowlogs_filter_max_chars": 2000,
-    "aws_flowlogs_filter_max_terms": 64,
-    "aws_flowlogs_filter_max_depth": 16,
-    "aws_flowlogs_filter_max_in_values": 256,
+    "cloud_traffic_filter_max_chars": 2000,
+    "cloud_traffic_filter_max_terms": 64,
+    "cloud_traffic_filter_max_depth": 16,
+    "cloud_traffic_filter_max_in_values": 256,
 }
 
 
@@ -231,7 +231,8 @@ class FilterError:
     candidates: list[dict[str, Any]] | None = None
     hint: str | None = None
     setting: str | None = None
-    # [1.10.0] how many matched when `candidates` lists fewer (`aws_flowlogs_filter_candidates_max`)
+    # [1.10.0] how many matched when `candidates` lists fewer
+    # (`cloud_traffic_filter_candidates_max`)
     candidates_total: int | None = None
 
     def out(self) -> dict[str, Any]:
@@ -253,7 +254,7 @@ class FilterError:
 
 
 class FilterInvalid(Exception):
-    """Every error found; the answer lists at most `aws_flowlogs_filter_errors_max` of them
+    """Every error found; the answer lists at most `cloud_traffic_filter_errors_max` of them
     and gives the total when it lists fewer (`search.filter_invalid`)."""
 
     def __init__(self, errors: list[FilterError]) -> None:
@@ -502,16 +503,16 @@ class _Parser:
         return Bool(op, flat, parts[0].start, parts[-1].end)
 
     def _deeper(self, depth: int, t: Tok) -> int:
-        mx = self.lim["aws_flowlogs_filter_max_depth"]
+        mx = self.lim["cloud_traffic_filter_max_depth"]
         if depth + 1 > mx:
             raise FilterInvalid(
                 [
                     FilterError(
                         "too_deep",
-                        f"More than {mx} nested parentheses / NOT (aws_flowlogs_filter_max_depth)",
+                        f"More than {mx} nested parentheses / NOT (cloud_traffic_filter_max_depth)",
                         t.start,
                         t.end,
-                        setting="aws_flowlogs_filter_max_depth",
+                        setting="cloud_traffic_filter_max_depth",
                     )
                 ]
             )
@@ -589,16 +590,16 @@ class _Parser:
                 )
             )
         self.terms += 1
-        mx = self.lim["aws_flowlogs_filter_max_terms"]
+        mx = self.lim["cloud_traffic_filter_max_terms"]
         if self.terms > mx:
             raise FilterInvalid(
                 [
                     FilterError(
                         "too_many_terms",
-                        f"More than {mx} comparisons (aws_flowlogs_filter_max_terms)",
+                        f"More than {mx} comparisons (cloud_traffic_filter_max_terms)",
                         ft.start,
                         ft.end,
-                        setting="aws_flowlogs_filter_max_terms",
+                        setting="cloud_traffic_filter_max_terms",
                     )
                 ]
             )
@@ -622,7 +623,7 @@ class _Parser:
                 raise self._syntax(["("])
             self.i += 1
             vals = [self._value(f)]
-            mxv = self.lim["aws_flowlogs_filter_max_in_values"]
+            mxv = self.lim["cloud_traffic_filter_max_in_values"]
             while self.tok.kind == ",":
                 self.i += 1
                 v = self._value(f)
@@ -632,11 +633,12 @@ class _Parser:
                         [
                             FilterError(
                                 "too_many_values",
-                                f"More than {mxv} values in IN (aws_flowlogs_filter_max_in_values)",
+                                f"More than {mxv} values in IN "
+                                "(cloud_traffic_filter_max_in_values)",
                                 v.start,
                                 v.end,
                                 field=f,
-                                setting="aws_flowlogs_filter_max_in_values",
+                                setting="cloud_traffic_filter_max_in_values",
                             )
                         ]
                     )
@@ -654,16 +656,16 @@ def parse(
     """The AST of `text` (None: empty / blank) in `grammar` (default: the AWS scope). Raises
     FilterInvalid with the error(s)."""
     lim = {**DEFAULT_LIMITS, **(limits or {})}
-    mx = int(lim["aws_flowlogs_filter_max_chars"])
+    mx = int(lim["cloud_traffic_filter_max_chars"])
     if len(text) > mx:
         raise FilterInvalid(
             [
                 FilterError(
                     "too_long",
-                    f"The filter is longer than {mx} characters (aws_flowlogs_filter_max_chars)",
+                    f"The filter is longer than {mx} characters (cloud_traffic_filter_max_chars)",
                     mx,
                     len(text),
-                    setting="aws_flowlogs_filter_max_chars",
+                    setting="cloud_traffic_filter_max_chars",
                 )
             ]
         )

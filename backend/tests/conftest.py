@@ -107,14 +107,14 @@ TABLES = (
     # [profiles] connection profiles (assignments also cascade with groups / devices)
     "connection_profile_assignments, connection_profiles, "
     "credential_accounts, "  # [idea-S9] shared credential accounts
-    "aws_connections, "  # [4] PR 4-0a (1.10.0)
+    "cloud_connections, "  # [4] PR 4-0a (1.10.0)
     "infra_credential_backoff, "  # a test leaving a backoff row broke a later one in another order
     # [1.10] the AWS inventory (a test leaving rows broke the next one in another order)
-    "aws_ip_index, aws_resource_changes, aws_resources, aws_accounts, "
+    "cloud_addresses, cloud_resource_changes, cloud_resources, cloud_accounts, "
     # [1.10.0] part 2: VPC flow logs
-    "aws_flowlog_sources, aws_flowlog_objects, aws_flowlog_cwl_tail, aws_flow_interfaces, "
-    "aws_flow_addresses, "
-    "aws_flow_records"  # [1.10.0 search] the record store (hypertable / partitioned / table)
+    "cloud_traffic_sources, cloud_traffic_objects, cloud_traffic_tail, cloud_traffic_interfaces, "
+    "cloud_traffic_records, "  # [1.10.0 search] the record store (hypertable / partitioned / table)
+    "cloud_devices, flow_records"  # [1.11 stage I] cloud machines / gateways; NetFlow raw records
 )
 
 
@@ -342,7 +342,7 @@ async def reset_between_tests(rt: Runtime, app: Any) -> None:
         await conn.close()
     rt._has_users = False  # noqa: SLF001
     # rt.aws outlives the TRUNCATE: an earlier test's chain on connection id N (ids restart at 1)
-    # must not show in this test's GET /api/aws/connections/{N} `chains`
+    # must not show in this test's GET /api/cloud/connections/{N} `chains`
     if getattr(rt, "aws", None) is not None:
         rt.aws.invalidate(None)
     # [ops] export files of earlier tests: operation ids restart with the TRUNCATE above

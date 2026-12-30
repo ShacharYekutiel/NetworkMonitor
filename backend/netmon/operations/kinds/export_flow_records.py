@@ -1,9 +1,9 @@
 """[1.10.0 search] `export.flow_records_csv` (architecture § 15.2.27, data-model "[search] Operation
 kind, audit"): the records of a flow-log filter as a background CSV — the same columns, name and
-bytes as the direct `GET /api/flows/cloud/records.csv`, complete up to
-`aws_flowlogs_export_max_rows` (beyond: `counters.truncated` and a last line saying so). Built page
+bytes as the direct `GET /api/flows/search/records.csv?source=cloud`, complete up to
+`cloud_traffic_export_max_rows` (beyond: `counters.truncated` and a last line saying so). Built page
 by page through the search guard (each page under the statement timeout), cancel between pages.
-Any role; feature `aws_flow_logs`. Audited `flow_records.export` (background, the row count)."""
+Any role; feature `cloud_traffic`. Audited `flow_records.export` (background, the row count)."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ class FlowRecordsCsv:
 
         chk = await self._checked(ctx, data)
         cfg = chk["cfg"]
-        mx = fls.num(cfg, "aws_flowlogs_export_direct_max_rows")
+        mx = fls.num(cfg, "cloud_traffic_export_direct_max_rows")
         w = search.window(ctx.rt, cfg, chk["since"], chk["until"])
         act = None if data.action == "all" else data.action
         cond, params = search.where(chk["res"], w, action=act, symmetric=data.symmetric)
@@ -82,7 +82,7 @@ class FlowRecordsCsv:
                     (
                         await s.execute(
                             text(
-                                "SELECT count(*) FROM (SELECT 1 FROM aws_flow_records r WHERE "  # noqa: S608
+                                "SELECT count(*) FROM (SELECT 1 FROM cloud_traffic_records r WHERE "  # noqa: S608
                                 f"{cond} LIMIT :cap) t"
                             ),
                             {**params, "cap": mx + 1},
@@ -112,7 +112,7 @@ class FlowRecordsCsv:
                 await h.finish("failed", error_code=e.code, error=e.message)
                 return
         w = search.window(rt, cfg, since, until)
-        mx = fls.num(cfg, "aws_flowlogs_export_max_rows")
+        mx = fls.num(cfg, "cloud_traffic_export_max_rows")
         act = None if data.action == "all" else data.action
         rows = 0
         truncated = False
@@ -139,7 +139,7 @@ class FlowRecordsCsv:
                     return
                 if truncated:
                     line = csv_line(
-                        [f"# truncated: more than {mx} records (aws_flowlogs_export_max_rows)"]
+                        [f"# truncated: more than {mx} records (cloud_traffic_export_max_rows)"]
                     )
                     await asyncio.to_thread(wr.write, line.encode("utf-8"))
                 size = await asyncio.to_thread(wr.commit)

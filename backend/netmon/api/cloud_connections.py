@@ -1,6 +1,8 @@
 """[4] Shared AWS connections (api.md § [4] "Shared AWS connections", architecture § 15.1.6).
 
-Admin and session only (API tokens are barred on `/api/aws/*`). Always available: a connection
+Admin and session only (API tokens are barred on these paths; `/api/aws/*` in 1.10,
+`/api/cloud/connections*` since
+1.11 stage I). Always available: a connection
 is configuration, not a feature (no toggle). Secrets are write-only (`*_set`,
 `*_unreadable`) and never logged or audited; the ExternalId never reaches the audit log."""
 
@@ -209,7 +211,7 @@ async def _validate_row(rt: Any, row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _flowlogs_on(rt: Any) -> bool:
-    return bool(rt.features.enabled("aws_flow_logs"))
+    return bool(rt.features.enabled("cloud_traffic"))
 
 
 async def _on_flowlog_sources(rt: Any, session: Any, row: dict[str, Any]) -> list[dict[str, Any]]:
@@ -303,12 +305,12 @@ async def _audit_override_changes(
 
 
 # ---------------------------------------------------------------- CRUD
-@router.get("/api/aws/connections")
+@router.get("/api/cloud/connections")
 async def list_connections(_: Admin, __: SessionUser, rt: RT, session: DB) -> list[dict]:
     return [await connection_out(rt, session, r) for r in await conns.list_rows(session)]
 
 
-@router.post("/api/aws/connections", status_code=201)
+@router.post("/api/cloud/connections", status_code=201)
 async def create_connection(
     body: AwsConnectionFields, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -329,12 +331,12 @@ async def create_connection(
     return await connection_out(rt, session, new)
 
 
-@router.get("/api/aws/connections/{conn_id}")
+@router.get("/api/cloud/connections/{conn_id}")
 async def get_connection(conn_id: int, _: Admin, __: SessionUser, rt: RT, session: DB) -> dict:
     return await connection_out(rt, session, await _row_or_404(session, conn_id))
 
 
-@router.patch("/api/aws/connections/{conn_id}")
+@router.patch("/api/cloud/connections/{conn_id}")
 async def patch_connection(
     conn_id: int,
     body: AwsConnectionPatch,
@@ -386,7 +388,7 @@ async def patch_connection(
     return await connection_out(rt, session, await _row_or_404(session, conn_id))
 
 
-@router.delete("/api/aws/connections/{conn_id}", status_code=204)
+@router.delete("/api/cloud/connections/{conn_id}", status_code=204)
 async def delete_connection(
     conn_id: int, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> Response:
@@ -407,7 +409,7 @@ async def delete_connection(
     return Response(status_code=204)
 
 
-@router.post("/api/aws/connections/{conn_id}/default")
+@router.post("/api/cloud/connections/{conn_id}/default")
 async def make_default(
     conn_id: int,
     user: Admin,
@@ -495,7 +497,6 @@ async def _consumer_accesses(session: Any, rt: Any, row: dict[str, Any]) -> list
     return out
 
 
-@router.post("/api/aws/connections/test")
 async def test_connection(
     body: AwsTestIn, user: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -576,7 +577,6 @@ async def test_connection(
 
 
 # ---------------------------------------------------------------- policies
-@router.post("/api/aws/connections/{conn_id}/policies")
 async def get_policies(
     conn_id: int,
     _: Admin,
@@ -608,7 +608,7 @@ def _host_files_conflict(v: dict[str, Any]) -> None:
         )
 
 
-@router.post("/api/aws/connections/{conn_id}/cert")
+@router.post("/api/cloud/connections/{conn_id}/cert")
 async def upload_cert(
     conn_id: int, request: Request, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -684,7 +684,7 @@ async def upload_cert(
     return info
 
 
-@router.delete("/api/aws/connections/{conn_id}/cert", status_code=204)
+@router.delete("/api/cloud/connections/{conn_id}/cert", status_code=204)
 async def delete_cert(
     conn_id: int, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> Response:
@@ -714,7 +714,7 @@ def _csr_out(v: dict[str, Any], sk: str) -> dict[str, Any]:
     }
 
 
-@router.post("/api/aws/connections/{conn_id}/cert/csr")
+@router.post("/api/cloud/connections/{conn_id}/cert/csr")
 async def make_csr(
     conn_id: int, body: CsrIn, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -763,7 +763,7 @@ def _slug(name: str) -> str:
     return out.strip("-") or "connection"
 
 
-@router.get("/api/aws/connections/{conn_id}/cert/csr")
+@router.get("/api/cloud/connections/{conn_id}/cert/csr")
 async def download_csr(conn_id: int, _: Admin, __: SessionUser, rt: RT, session: DB) -> Response:
     row = await _row_or_404(session, conn_id)
     pem = row["settings"].get("ra_csr_pem")
@@ -778,7 +778,7 @@ async def download_csr(conn_id: int, _: Admin, __: SessionUser, rt: RT, session:
     )
 
 
-@router.delete("/api/aws/connections/{conn_id}/cert/csr", status_code=204)
+@router.delete("/api/cloud/connections/{conn_id}/cert/csr", status_code=204)
 async def delete_csr(
     conn_id: int, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> Response:
@@ -794,7 +794,7 @@ async def delete_csr(
     return Response(status_code=204)
 
 
-@router.post("/api/aws/connections/{conn_id}/cert/copy")
+@router.post("/api/cloud/connections/{conn_id}/cert/copy")
 async def copy_cert(
     conn_id: int, body: CertCopyIn, _: Admin, __: SessionUser, rt: RT, session: DB, ctx: Audit
 ) -> dict:
@@ -861,7 +861,7 @@ async def copy_cert(
 
 
 # ---------------------------------------------------------------- ExternalId
-@router.post("/api/aws/external-id")
+@router.post("/api/cloud/external-id")
 async def external_id(_: Admin, __: SessionUser) -> dict:
     return {"external_id": "".join(secrets.choice(EXTERNAL_ID_ALPHABET) for _ in range(32))}
 

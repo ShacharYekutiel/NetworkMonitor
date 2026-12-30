@@ -25,8 +25,10 @@ async def _exporter(rt: Runtime) -> int:
         eid = (
             await s.execute(
                 text(
-                    "INSERT INTO flow_exporters (kind, ext_key, cloud_key, action, state, "
-                    "protocols, first_seen, last_seen) VALUES ('aws_unresolved', 'awsfl:0:accept', "
+                    "INSERT INTO flow_exporters (provider, kind, ext_key, cloud_key, action, "
+                    "state, "
+                    "protocols, first_seen, last_seen) VALUES ('aws', 'cloud_unresolved', "
+                    "'awsfl:0:accept', "
                     "'awsfl:0', 'accept', 'accepted', ARRAY['vpc_flow_log'], now(), now()) "
                     "RETURNING id"
                 )

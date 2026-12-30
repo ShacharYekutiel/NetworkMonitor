@@ -1,4 +1,5 @@
-"""[1.10.0] The assistant's read-only AWS tool `list_aws_connections` (netmon.assistant.tools_aws):
+"""[1.10.0] The assistant's read-only AWS tool `list_cloud_connections`
+(netmon.assistant.tools_aws):
 admins only, an explicit projection without any secret, key, certificate body, ExternalId or
 full URL, and gated on the assistant feature."""
 
@@ -17,7 +18,7 @@ SECRET = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 TOKEN = "FwoGZXIvYXdzEXAMPLETOKENFwoGZXIvYXdzEXAMPLETOKEN"
 
 
-async def test_list_aws_connections(rt: Any, clean: Any) -> None:
+async def test_list_cloud_connections(rt: Any, clean: Any) -> None:
     await store_connection(
         rt,
         {
@@ -33,7 +34,7 @@ async def test_list_aws_connections(rt: Any, clean: Any) -> None:
         },
         name="Network account",
     )  # fmt: skip
-    res = await call(rt, "list_aws_connections", {})
+    res = await call(rt, "list_cloud_connections", {})
     assert res.ok, res.envelope
     item = res.envelope["data"]["items"][0]
     assert item["name"] == "Network account" and item["is_default"] is True
@@ -47,11 +48,11 @@ async def test_list_aws_connections(rt: Any, clean: Any) -> None:
         assert s not in blob, s
     # not an administrator: refused, nothing read
     viewer = await tools.run_tool(
-        rt, name="list_aws_connections", raw_args={}, offered=list(tools.ORDER), user_id=2,
+        rt, name="list_cloud_connections", raw_args={}, offered=list(tools.ORDER), user_id=2,
         username="v", role="viewer", gate=gate(**ALL_ON), policy=redact.Policy.make(),
         now=rt.clock.now(), timezone="UTC", kb_sources={},
     )  # fmt: skip
     assert viewer.error == "feature_disabled"
     # the assistant OFF: not offered
-    off = await call(rt, "list_aws_connections", {}, g=gate(**{**ALL_ON, "assistant": False}))
+    off = await call(rt, "list_cloud_connections", {}, g=gate(**{**ALL_ON, "assistant": False}))
     assert off.error == "feature_disabled"

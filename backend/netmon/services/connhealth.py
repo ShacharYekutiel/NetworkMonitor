@@ -1,9 +1,9 @@
 """[idea-S4] Connection health: one read of every connection NetworkMonitor keeps to the outside
-(no toggle of its own: on while any infra area or `aws_inventory` is ON).
+(no toggle of its own: on while any infra area or `cloud_inventory` is ON).
 
 Read only, from what is already stored: nothing is tested or asked of a monitored system here.
-- AWS connections (`aws_connections`): the last Test, the Roles Anywhere certificate's expiry.
-- AWS inventory accounts (`aws_accounts`, while `aws_inventory` is ON): the last refresh and its
+- AWS connections (`cloud_connections`): the last Test, the Roles Anywhere certificate's expiry.
+- AWS inventory accounts (`cloud_accounts`, while `cloud_inventory` is ON): the last refresh and its
   error code, the last Test.
 - Infrastructure collection (`infra_collection_state`, while an infra area is ON): per device and
   source (vSphere, NetApp, WinRM, SQL, LDAP, PowerShell, HTTP ...) the state, last success, last
@@ -55,7 +55,7 @@ def _days_left(not_after: str | None, now: datetime) -> float | None:
     return round((end - now).total_seconds() / 86400.0, 1)
 
 
-async def _aws_connections(rt: Any, session: Any, now: datetime) -> list[dict[str, Any]]:
+async def _cloud_connections(rt: Any, session: Any, now: datetime) -> list[dict[str, Any]]:
     from netmon.aws import certs
     from netmon.aws import connections as conns
     from netmon.services import settings as settings_svc
@@ -103,11 +103,11 @@ async def _aws_connections(rt: Any, session: Any, now: datetime) -> list[dict[st
     return out
 
 
-async def _aws_accounts(session: Any) -> list[dict[str, Any]]:
+async def _cloud_accounts(session: Any) -> list[dict[str, Any]]:
     rows = (
         await session.execute(
             text(
-                "SELECT id, account_id, name, enabled, status, last_test FROM aws_accounts "
+                "SELECT id, account_id, name, enabled, status, last_test FROM cloud_accounts "
                 "ORDER BY lower(name), id"
             )
         )
@@ -366,9 +366,9 @@ async def overview(rt: Any, session: Any) -> dict[str, Any]:
 
     now = datetime.now(UTC)
     out: dict[str, Any] = {"generated_at": iso(now)}
-    out["aws_connections"] = await _aws_connections(rt, session, now)
-    if rt.features.enabled("aws_inventory"):
-        out["aws_accounts"] = await _aws_accounts(session)
+    out["cloud_connections"] = await _cloud_connections(rt, session, now)
+    if rt.features.enabled("cloud_inventory"):
+        out["cloud_accounts"] = await _cloud_accounts(session)
     if await infra_used(rt, session):  # [1.11 stage D]
         out["infra"] = await _infra(session)
         out["paused_credentials"] = await _paused(session)
@@ -380,7 +380,7 @@ async def overview(rt: Any, session: Any) -> dict[str, Any]:
     if rt.features.enabled("config_backup"):
         out["ssh"] = await _ssh(session, inv)
     summary = dict.fromkeys(HEALTHS, 0)
-    for part in ("aws_connections", "aws_accounts", "infra", "snmp", "ssh"):
+    for part in ("cloud_connections", "cloud_accounts", "infra", "snmp", "ssh"):
         for row in out.get(part, []):
             summary[row["health"]] += 1
     out["summary"] = summary

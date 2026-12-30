@@ -31,6 +31,10 @@ HOURLY_DDL = {
     "flow_host_1h": "ip inet NOT NULL, direction text NOT NULL, other boolean NOT NULL",
 }
 CHUNK = "6 hours"
+# [1.11 stage I] H11: the NetFlow raw records (migration 0055 creates a plain empty table; it is
+# made a hypertable here, as the minute tables, while it is empty)
+RECORDS = "flow_records"
+RECORDS_CHUNK = "1 hour"
 CAGG_START_OFFSET_H = 6
 ROLLUP_HOURS = 3
 BATCH = 50000
@@ -56,6 +60,19 @@ def retention_values(cfg: dict[str, Any]) -> tuple[int, int, int]:
         num("flow_minute_retention_hours", 48, 24, 336),
         num("flow_rollup_retention_days", 30, 7, 400),
     )
+
+
+def records_retention_h(cfg: dict[str, Any]) -> int:
+    """[1.11 stage I] `flow_records_retention_hours` (the raw NetFlow records)."""
+    try:
+        v = int(cfg.get("flow_records_retention_hours", 24))
+    except (TypeError, ValueError):
+        v = 24
+    return min(max(v, 1), 720)
+
+
+def records_enabled(cfg: dict[str, Any]) -> bool:
+    return bool(cfg.get("flow_records_enabled", False))
 
 
 # ================================================================ bootstrap
@@ -131,6 +148,7 @@ async def _try_cagg(conn: AsyncConnection, cfg: dict[str, Any]) -> str:
                     "create_default_indexes => FALSE)"
                 )
             )
+    await _records_hypertable(conn)
     for name, (source, keys) in HOURLY.items():
         cols = ", ".join(keys)
         group = ", ".join(str(i) for i in range(1, len(keys) + 3))
@@ -156,6 +174,24 @@ async def _try_cagg(conn: AsyncConnection, cfg: dict[str, Any]) -> str:
                 )
             )
     return "cagg"
+
+
+async def _records_hypertable(conn: AsyncConnection) -> None:
+    """[1.11 stage I] `flow_records` as a hypertable (1-hour chunks, so the retention drops
+    whole hours). Only while it is empty or already one: a filled plain table (a fallback run
+    that stored records) stays plain and the hourly retention deletes in batches."""
+    if await _relkind(conn, RECORDS) is None:
+        return
+    async with conn.begin_nested():
+        await conn.execute(
+            text(
+                f"SELECT create_hypertable('{RECORDS}', 'time', chunk_time_interval => "
+                f"INTERVAL '{RECORDS_CHUNK}', if_not_exists => TRUE, migrate_data => FALSE, "
+                "create_default_indexes => FALSE) "
+                f"WHERE NOT EXISTS (SELECT 1 FROM {RECORDS} LIMIT 1) OR EXISTS (SELECT 1 FROM "
+                f"timescaledb_information.hypertables WHERE hypertable_name = '{RECORDS}')"
+            )
+        )
 
 
 async def _drop_partial_caggs(conn: AsyncConnection) -> None:
@@ -186,6 +222,7 @@ async def apply_policies(engine: AsyncEngine, cfg: dict[str, Any]) -> bool:
     aggregates). False when any policy cannot be set."""
     raw_h, minute_h, rollup_d = retention_values(cfg)
     plan = [
+        (RECORDS, f"{records_retention_h(cfg)} hours"),  # [1.11 stage I]
         ("flow_if_1m", f"{minute_h} hours"),
         ("flow_app_1m", f"{minute_h} hours"),
         ("flow_host_1m", f"{minute_h} hours"),
@@ -316,7 +353,32 @@ async def write_flushes(session: Any, batch: list[tuple[int, Flush]]) -> int:
         if rows[table]:
             await session.execute(text(sql), _columns(rows[table], nkeys))
             n += len(rows[table])
+    raw = [(eid, *r) for eid, f in batch for r in f.raw_rows]  # [1.11 stage I] H11
+    if raw:
+        await session.execute(text(INSERT_RECORDS), _raw_columns(raw))
+        n += len(raw)
     return n
+
+
+INSERT_RECORDS = """
+INSERT INTO flow_records (time, exporter_id, in_if, out_if, src_ip, dst_ip, protocol, src_port,
+                          dst_port, bytes, packets)
+SELECT * FROM unnest(CAST(:t AS timestamptz[]), CAST(:e AS integer[]), CAST(:i AS integer[]),
+                     CAST(:o AS integer[]), CAST(CAST(:s AS text[]) AS inet[]),
+                     CAST(CAST(:d AS text[]) AS inet[]), CAST(:p AS smallint[]),
+                     CAST(:sp AS integer[]), CAST(:dp AS integer[]), CAST(:b AS bigint[]),
+                     CAST(:k AS bigint[]))
+"""
+
+
+def _raw_columns(rows: list[tuple[Any, ...]]) -> dict[str, list[Any]]:
+    """[(exporter_id, ts, in_if, out_if, src, dst, proto, sport, dport, bytes, packets)]."""
+    names = ("e", "t", "i", "o", "s", "d", "p", "sp", "dp", "b", "k")
+    cols: dict[str, list[Any]] = {n: [] for n in names}
+    for r in rows:
+        for n, v in zip(names, r, strict=True):
+            cols[n].append(datetime.fromtimestamp(v, UTC) if n == "t" else v)
+    return cols
 
 
 async def write_batch(rt: Runtime, batch: list[tuple[int, Flush]]) -> int:
@@ -479,6 +541,7 @@ async def run_retention(rt: Runtime, cfg: dict[str, Any]) -> dict[str, int]:
         raw_h, minute_h, rollup_d = retention_values(cfg)
         now = rt.clock.now()
         plan = [
+            (RECORDS, now - timedelta(hours=records_retention_h(cfg))),  # [1.11 stage I]
             ("flow_conv_1m", now - timedelta(hours=raw_h)),
             ("flow_if_1m", now - timedelta(hours=minute_h)),
             ("flow_app_1m", now - timedelta(hours=minute_h)),

@@ -90,8 +90,8 @@ NEW_FEATURES = (
     "dashboards",
     # [1.11 stage D] the five infra area toggles and `infra_mgmt_cmdlets` are removed (owner H1,
     # design §3.4): no feature, no setting key, no API gate (RETIRED below)
-    "aws_inventory",  # [1.10] AWS inventory
-    "aws_flow_logs",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
+    "cloud_inventory",  # [1.10] AWS inventory
+    "cloud_traffic",  # [1.10.0] part 2 (network line): VPC Flow Logs, OFF by default
 )
 RETIRED_FEATURES = (
     "infra_servers",
@@ -111,7 +111,7 @@ NEW_SETTINGS: dict[str, Any] = {
     # [1.10.0 search, exposure] the Internet exposure view of Flows > AWS, OFF by default, and its
     # two limits at their code defaults (also in FLOWLOG_DEFAULTS above: listed as the contract)
     "flows_exposure_enabled": False,
-    "aws_flowlogs_exposure_sensitive_ports": [
+    "cloud_traffic_exposure_sensitive_ports": [
         22,
         23,
         135,
@@ -131,11 +131,11 @@ NEW_SETTINGS: dict[str, Any] = {
         11211,
         27017,
     ],
-    "aws_flowlogs_exposure_top_sources": 5,
+    "cloud_traffic_exposure_top_sources": 5,
     # [1.10.0] former constants of the filter language / suggestions (the old values)
-    "aws_flowlogs_filter_errors_max": 20,
-    "aws_flowlogs_filter_candidates_max": 10,
-    "aws_flowlogs_lookup_max": 100,
+    "cloud_traffic_filter_errors_max": 20,
+    "cloud_traffic_filter_candidates_max": 10,
+    "cloud_traffic_lookup_max": 100,
     # [1.10.0] owner item 8: the new-version check, OFF (no request of any kind while OFF)
     "update_check_enabled": False,
     "update_check_interval_h": 24,
@@ -281,14 +281,14 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_sharepoint_app_pools_ignore": ["SharePoint Web Services Root"],
     "infra_sharepoint_app_pool_stopped_status": "down",
     # [1.10] AWS inventory (services.settings.AWS_LIMITS: the contract values as defaults)
-    "aws_inventory_interval_min": 15,
-    "aws_change_retention_days": 180,
-    "aws_inventory_max_pages": 200,
-    "aws_inventory_concurrency": 4,
-    "aws_inventory_max_row_kb": 256,
-    "aws_inventory_max_page_mb": 64,
-    "aws_deleted_keep_days": 30,
-    "aws_inventory_tag_keys": [],  # only these tag keys are stored besides Name (none)
+    "cloud_inventory_interval_min": 15,
+    "cloud_change_retention_days": 180,
+    "cloud_inventory_max_pages": 200,
+    "cloud_inventory_concurrency": 4,
+    "cloud_inventory_max_row_kb": 256,
+    "cloud_inventory_max_page_mb": 64,
+    "cloud_deleted_keep_days": 30,
+    "cloud_inventory_tag_keys": [],  # only these tag keys are stored besides Name (none)
     # [idea-S5] keep a device template in sync (services.settings.SYNC_LIMITS)
     "template_sync_interval_min": 60,
     "template_sync_max_new": 32,

@@ -57,13 +57,13 @@ class Prepared:
 
 # ---------------------------------------------------------------- dimensions
 async def iface_maps(rt: Any, enis: set[str]) -> tuple[dict[str, str], dict[str, str]]:
-    """ENI → VPC / subnet from `aws_flow_interfaces` (filled from records or the lookup)."""
+    """ENI → VPC / subnet from `cloud_traffic_interfaces` (filled from records or the lookup)."""
     if not enis:
         return {}, {}
     async with rt.sessionmaker() as s:
         rows = await s.execute(
             text(
-                "SELECT eni_id, vpc_id, subnet_id FROM aws_flow_interfaces "
+                "SELECT eni_id, vpc_id, subnet_id FROM cloud_traffic_interfaces "
                 "WHERE eni_id = ANY(:e) ORDER BY last_seen"
             ),
             {"e": sorted(enis)},
@@ -80,7 +80,7 @@ async def iface_maps(rt: Any, enis: set[str]) -> tuple[dict[str, str], dict[str,
 async def ensure_exporters(
     rt: Any, cks: dict[str, nz.CloudKey], source_id: int, max_vpcs: int, now: datetime
 ) -> tuple[set[str], dict[str, int]]:
-    """Cloud exporter pairs of the batch's cloud keys (at most `max_vpcs` `aws_vpc` keys).
+    """Cloud exporter pairs of the batch's cloud keys (at most `max_vpcs` `cloud_network` keys).
     Returns (allowed cloud keys, {ext_key: exporter id})."""
     unresolved = nz.unresolved_key(source_id)
     want = dict(cks)
@@ -98,7 +98,7 @@ async def ensure_exporters(
                 await s.execute(
                     text(
                         "SELECT count(DISTINCT cloud_key) FROM flow_exporters "
-                        "WHERE kind = 'aws_vpc'"
+                        "WHERE kind = 'cloud_network'"
                     )
                 )
             ).scalar_one()
@@ -116,14 +116,15 @@ async def ensure_exporters(
             for action in ("accept", "reject"):
                 await s.execute(
                     text(
-                        "INSERT INTO flow_exporters (address, kind, ext_key, cloud_key, action, "
-                        "account_id, region, vpc_id, source_id, state, protocols, sampling_seen, "
-                        "first_seen, last_seen) VALUES (NULL, :kind, :ext, :ck, :act, :acct, "
-                        ":region, :vpc, :src, 'accepted', ARRAY['vpc_flow_log'], 1, :now, :now) "
+                        "INSERT INTO flow_exporters (address, kind, provider, ext_key, "
+                        "cloud_key, action, account_id, region, vpc_id, source_id, state, "
+                        "protocols, sampling_seen, first_seen, last_seen) VALUES (NULL, :kind, "
+                        "'aws', :ext, :ck, :act, :acct, :region, :vpc, :src, 'accepted', "
+                        "ARRAY['vpc_flow_log'], 1, :now, :now) "
                         "ON CONFLICT (ext_key) WHERE ext_key IS NOT NULL DO NOTHING"
                     ),
                     {
-                        "kind": "aws_vpc" if ck.vpc else "aws_unresolved",
+                        "kind": "cloud_network" if ck.vpc else "cloud_unresolved",
                         "ext": f"{key}:{action}",
                         "ck": key,
                         "act": action,
@@ -168,7 +169,10 @@ async def ensure_interfaces(
             rows = {
                 r.eni_id: int(r.if_index)
                 for r in await s.execute(
-                    text("SELECT eni_id, if_index FROM aws_flow_interfaces WHERE cloud_key = :ck"),
+                    text(
+                        "SELECT eni_id, if_index FROM cloud_traffic_interfaces WHERE cloud_key = "
+                        ":ck"
+                    ),
                     {"ck": ck},
                 )
             }
@@ -180,7 +184,8 @@ async def ensure_interfaces(
                     out[(ck, eni)] = rows[eni]
                     await s.execute(
                         text(
-                            "UPDATE aws_flow_interfaces SET last_seen = GREATEST(last_seen, :now), "
+                            "UPDATE cloud_traffic_interfaces SET last_seen = GREATEST(last_seen, "
+                            ":now), "
                             "vpc_id = coalesce(:vpc, vpc_id), subnet_id = "
                             "coalesce(:sub, subnet_id), "
                             "instance_id = coalesce(:inst, instance_id), "
@@ -205,7 +210,8 @@ async def ensure_interfaces(
                 count += 1
                 await s.execute(
                     text(
-                        "INSERT INTO aws_flow_interfaces (cloud_key, eni_id, if_index, vpc_id, "
+                        "INSERT INTO cloud_traffic_interfaces (cloud_key, eni_id, if_index, "
+                        "vpc_id, "
                         "subnet_id, instance_id, account_id, region, resolved_by, first_seen, "
                         "last_seen) VALUES (:ck, :eni, :idx, :vpc, :sub, :inst, :acct, :region, "
                         ":how, :now, :now)"
@@ -242,20 +248,22 @@ async def ensure_addresses(
             for ip in sorted(ips):
                 await s.execute(
                     text(
-                        "INSERT INTO aws_flow_addresses (cloud_key, ip, eni_id, origin, last_seen) "
-                        "VALUES (:ck, CAST(:ip AS inet), :eni, 'learned', :now) "
-                        "ON CONFLICT (cloud_key, ip) DO UPDATE SET eni_id = EXCLUDED.eni_id, "
-                        "last_seen = EXCLUDED.last_seen, origin = CASE WHEN "
-                        "aws_flow_addresses.origin = 'lookup' AND aws_flow_addresses.eni_id = "
-                        "EXCLUDED.eni_id THEN 'lookup' ELSE 'learned' END"
+                        "INSERT INTO cloud_addresses (traffic_key, ip, interface_id, origin, "
+                        "last_seen) VALUES (:ck, CAST(:ip AS inet), :eni, 'learned', :now) "
+                        "ON CONFLICT (traffic_key, ip) WHERE origin <> 'inventory' DO UPDATE SET "
+                        "interface_id = EXCLUDED.interface_id, last_seen = EXCLUDED.last_seen, "
+                        "origin = CASE WHEN cloud_addresses.origin = 'lookup' AND "
+                        "cloud_addresses.interface_id = EXCLUDED.interface_id THEN 'lookup' "
+                        "ELSE 'learned' END"
                     ),
                     {"ck": ck, "ip": ip, "eni": eni, "now": now},
                 )
             await s.execute(
                 text(
-                    "DELETE FROM aws_flow_addresses WHERE cloud_key = :ck AND eni_id = :eni AND "
-                    "ip NOT IN (SELECT ip FROM aws_flow_addresses WHERE cloud_key = :ck AND "
-                    "eni_id = :eni ORDER BY last_seen DESC, ip LIMIT :n)"
+                    "DELETE FROM cloud_addresses WHERE origin <> 'inventory' AND traffic_key = "
+                    ":ck AND interface_id = :eni AND ip NOT IN (SELECT ip FROM cloud_addresses "
+                    "WHERE origin <> 'inventory' AND traffic_key = :ck AND interface_id = :eni "
+                    "ORDER BY last_seen DESC, ip LIMIT :n)"
                 ),
                 {"ck": ck, "eni": eni, "n": max_per_eni},
             )
@@ -263,8 +271,8 @@ async def ensure_addresses(
         if cks:
             for r in await s.execute(
                 text(
-                    "SELECT cloud_key, host(ip) AS ip, eni_id FROM aws_flow_addresses "
-                    "WHERE cloud_key = ANY(:k)"
+                    "SELECT traffic_key AS cloud_key, host(ip) AS ip, interface_id AS eni_id "
+                    "FROM cloud_addresses WHERE origin <> 'inventory' AND traffic_key = ANY(:k)"
                 ),
                 {"k": sorted(cks)},
             ):
@@ -316,7 +324,7 @@ async def prepare(
     )
     cks = {it.ck.cloud_key: it.ck for it in items}
     allowed, ids = await ensure_exporters(
-        rt, cks, src["id"], fls.num(cfg, "aws_flowlogs_max_vpcs"), now
+        rt, cks, src["id"], fls.num(cfg, "cloud_traffic_max_vpcs"), now
     )
     p.counters["vpc_limit"] += nz.remap_unresolved(items, allowed, src["id"])
     p.cloud_keys = {it.ck.cloud_key for it in items}
@@ -336,7 +344,7 @@ async def prepare(
         if r.instance:
             info["instance"] = r.instance
     ifx, over = await ensure_interfaces(
-        rt, need, fls.num(cfg, "aws_flowlogs_max_enis_per_vpc"), now
+        rt, need, fls.num(cfg, "cloud_traffic_max_enis_per_vpc"), now
     )
     p.counters["eni_limit"] += over
     p.interfaces_seen = set(ifx)
@@ -345,7 +353,7 @@ async def prepare(
         rt,
         learned,
         {it.ck.cloud_key for it in items},
-        fls.num(cfg, "aws_flowlogs_max_addresses_per_eni"),
+        fls.num(cfg, "cloud_traffic_max_addresses_per_eni"),
         now,
     )
     minute_h = int(cfg.get("flow_minute_retention_hours", 48))
@@ -362,7 +370,7 @@ async def prepare(
         top_hosts=int(cfg.get("flow_top_hosts", 200)),
         top_conversations=int(cfg.get("flow_top_conversations", 500)),
         services=ServiceMap(overrides=cfg.get("flow_app_overrides") or []),
-        max_keys=fls.num(cfg, "aws_flowlogs_max_keys_per_batch"),
+        max_keys=fls.num(cfg, "cloud_traffic_max_keys_per_batch"),
     )
     for ext, minutes in res.records.items():
         for minute, recs in minutes.items():
@@ -453,7 +461,7 @@ async def _raw_batch(
             if enis:
                 for r in await s.execute(
                     text(
-                        "SELECT cloud_key, eni_id, if_index FROM aws_flow_interfaces WHERE "
+                        "SELECT cloud_key, eni_id, if_index FROM cloud_traffic_interfaces WHERE "
                         "cloud_key = ANY(:c) AND eni_id = ANY(:e)"
                     ),
                     {"c": cks, "e": enis},
@@ -513,7 +521,7 @@ async def _write_common(
     hours = sorted(set(row.get("dirty_hours") or []) | prep.hours)
     await s.execute(
         text(
-            "UPDATE aws_flowlog_sources SET stats = CAST(:st AS jsonb), "
+            "UPDATE cloud_traffic_sources SET stats = CAST(:st AS jsonb), "
             "dirty_hours = CAST(:dh AS timestamptz[]) WHERE id = :id"
         ),
         {"st": json.dumps(stats, default=str), "dh": hours, "id": row["id"]},
@@ -555,7 +563,7 @@ async def commit_s3(
             if o.get("prev_attempts") is not None:
                 res = await s.execute(
                     text(
-                        "UPDATE aws_flowlog_objects SET etag = :etag, size = :size, state = :st, "
+                        "UPDATE cloud_traffic_objects SET etag = :etag, size = :size, state = :st, "
                         "reason = :rs, records = :rec, attempts = :att, retry_at = :ra, "
                         "processed_at = :now WHERE source_id = :sid AND key = :key AND "
                         "state = 'failed' AND attempts = :pa RETURNING key"
@@ -565,7 +573,7 @@ async def commit_s3(
             else:
                 res = await s.execute(
                     text(
-                        "INSERT INTO aws_flowlog_objects (source_id, key, etag, size, key_time, "
+                        "INSERT INTO cloud_traffic_objects (source_id, key, etag, size, key_time, "
                         "state, reason, records, attempts, retry_at, processed_at) VALUES "
                         "(:sid, :key, :etag, :size, :kt, :st, :rs, :rec, :att, :ra, :now) "
                         "ON CONFLICT (source_id, key) DO NOTHING RETURNING key"
@@ -613,7 +621,7 @@ async def commit_cwl(
         if tail_rows:
             await s.execute(
                 text(
-                    "INSERT INTO aws_flowlog_cwl_tail (source_id, event_hash, ingestion_ms) "
+                    "INSERT INTO cloud_traffic_tail (source_id, event_hash, ingestion_ms) "
                     "SELECT :sid, h, i FROM unnest(CAST(:h AS bigint[]), CAST(:i AS bigint[])) "
                     "AS t(h, i) ON CONFLICT (source_id, event_hash) DO NOTHING"
                 ),
@@ -623,14 +631,14 @@ async def commit_cwl(
         if final:
             await s.execute(
                 text(
-                    "DELETE FROM aws_flowlog_cwl_tail WHERE source_id = :sid AND ingestion_ms <= :c"
+                    "DELETE FROM cloud_traffic_tail WHERE source_id = :sid AND ingestion_ms <= :c"
                 ),
                 {"sid": source_id, "c": cur.prune_below(new_cursor, tail_ms)},
             )
         n = int(
             (
                 await s.execute(
-                    text("SELECT count(*) FROM aws_flowlog_cwl_tail WHERE source_id = :sid"),
+                    text("SELECT count(*) FROM cloud_traffic_tail WHERE source_id = :sid"),
                     {"sid": source_id},
                 )
             ).scalar_one()
@@ -638,8 +646,8 @@ async def commit_cwl(
         if n > tail_max:
             res = await s.execute(
                 text(
-                    "DELETE FROM aws_flowlog_cwl_tail WHERE source_id = :sid AND event_hash IN "
-                    "(SELECT event_hash FROM aws_flowlog_cwl_tail WHERE source_id = :sid "
+                    "DELETE FROM cloud_traffic_tail WHERE source_id = :sid AND event_hash IN "
+                    "(SELECT event_hash FROM cloud_traffic_tail WHERE source_id = :sid "
                     "ORDER BY ingestion_ms, event_hash LIMIT :n)"
                 ),
                 {"sid": source_id, "n": n - tail_max},
@@ -648,7 +656,7 @@ async def commit_cwl(
         if dropped:
             delta = {**delta, "tail_overflow": delta.get("tail_overflow", 0) + dropped}
         await s.execute(
-            text("UPDATE aws_flowlog_sources SET cursor = CAST(:c AS jsonb) WHERE id = :id"),
+            text("UPDATE cloud_traffic_sources SET cursor = CAST(:c AS jsonb) WHERE id = :id"),
             {"c": json.dumps(new_cursor), "id": source_id},
         )
         await _write_common(s, row, prep, delta, now)
@@ -668,7 +676,7 @@ async def set_cursor(
             await s.rollback()
             raise Conflict()
         await s.execute(
-            text("UPDATE aws_flowlog_sources SET cursor = CAST(:c AS jsonb) WHERE id = :id"),
+            text("UPDATE cloud_traffic_sources SET cursor = CAST(:c AS jsonb) WHERE id = :id"),
             {"c": json.dumps(new), "id": source_id},
         )
         await s.commit()
@@ -708,7 +716,7 @@ async def finish_poll(
             sets.append("detected = CAST(:d AS jsonb)")
             params["d"] = json.dumps(detected, default=str)
         await s.execute(
-            text(f"UPDATE aws_flowlog_sources SET {', '.join(sets)} WHERE id = :id"),  # noqa: S608
+            text(f"UPDATE cloud_traffic_sources SET {', '.join(sets)} WHERE id = :id"),  # noqa: S608
             params,
         )
         await s.commit()

@@ -30,8 +30,9 @@ SENSOR_TYPES_ORDER = [
     "config_backup",  # [3] passive event sensors
     "new_mac",
     # [1.10] AWS state sensors (migration 0046): listed and created only while their feature is
-    # ON (FEATURE_TYPES); before the binding-only block, which stays the list's last nine
-    "aws_tgw_attachment",
+    # ON (FEATURE_TYPES); before the binding-only block, which stays the list's last nine.
+    # [1.11 stage I] one cloud resource-state sensor (migration 0055: was `aws_tgw_attachment`)
+    "cloud_resource_state",
     # [infra-F0] binding-only types, one per source (data-model § [infra-F0] Sensor types):
     # created only by template bindings, never by POST /api/sensors (append-only list)
     "win_query",
@@ -62,7 +63,7 @@ BINDING_ONLY_SOURCES: dict[str, str] = {
 AUTO_SENSOR_TYPES = {"ping", "snmp_system", "snmp_cpu", "snmp_memory"}
 # [1.10] a type that exists only while its feature is ON (architecture § 15.2.7): hidden from
 # GET /api/sensor-types and refused by create / test while OFF (the list is then today's)
-FEATURE_TYPES: dict[str, str] = {"aws_tgw_attachment": "aws_inventory"}
+FEATURE_TYPES: dict[str, str] = {"cloud_resource_state": "cloud_inventory"}
 
 
 @dataclass(frozen=True)
@@ -199,14 +200,23 @@ SENSOR_TYPES: dict[str, SensorTypeDef] = {
             ChannelDef("ssl_days_left", "d", warning_min=14, down_min=3),
         ],
     ),
-    "aws_tgw_attachment": SensorTypeDef(  # [1.10] state from the last inventory refresh
-        "aws_tgw_attachment",
+    # [1.10] state from the last inventory refresh; [1.11 stage I] one sensor for every
+    # provider and resource type with a known "up" state (netmon.cloud.sensor.UP_STATES)
+    "cloud_resource_state": SensorTypeDef(
+        "cloud_resource_state",
         False,
         "available",
         [
+            ConfigField("provider", "enum", default="aws", options=["aws"]),
+            ConfigField(
+                "resource_type",
+                "enum",
+                default="tgw_attachment",
+                options=["tgw_attachment", "tgw", "nat_gateway", "instance"],
+            ),
             ConfigField("account_id", "str", required=True),
-            ConfigField("attachment_id", "str", required=True),
-            ConfigField("region", "str_nullable", default=None),
+            ConfigField("resource_id", "str", required=True),
+            ConfigField("location", "str_nullable", default=None),
         ],
         [ChannelDef("available", "", down_min=1)],
     ),

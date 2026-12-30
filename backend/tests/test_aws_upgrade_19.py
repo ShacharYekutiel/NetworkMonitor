@@ -99,11 +99,14 @@ async def test_upgrade_from_1_9_keeps_the_assistant_working(
         c = await asyncpg.connect(url)
         try:
             assert await c.fetchval("SELECT version_num FROM alembic_version") == migration_head()
-            rows = [dict(r) for r in await c.fetch("SELECT * FROM aws_connections")]
+            rows = [dict(r) for r in await c.fetch("SELECT * FROM cloud_connections")]
             asst = json.loads(await c.fetchval("SELECT value FROM settings WHERE key='assistant'"))
             dump = " ".join(
                 [r["v"] for r in await c.fetch("SELECT value::text AS v FROM settings")]
-                + [r["v"] for r in await c.fetch("SELECT settings::text AS v FROM aws_connections")]
+                + [
+                    r["v"]
+                    for r in await c.fetch("SELECT settings::text AS v FROM cloud_connections")
+                ]
                 + [
                     r["v"]
                     for r in await c.fetch("SELECT row_to_json(a)::text AS v FROM audit_log a")

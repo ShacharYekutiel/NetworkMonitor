@@ -1,4 +1,4 @@
-"""[1.10.0 search] Compile a resolved filter AST to a SQL condition over `aws_flow_records`
+"""[1.10.0 search] Compile a resolved filter AST to a SQL condition over `cloud_traffic_records`
 (architecture § 15.2.25 / § 15.2.26, data-model "Compile" vectors). Pure.
 
 Only constant fragments are written here: the column names of `COLUMNS`, the operators of the

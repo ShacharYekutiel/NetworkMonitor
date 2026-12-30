@@ -48,6 +48,31 @@ class RawItem:
     override: int | None = None
 
 
+class RawRecordGate:
+    """[1.11 stage I] H11: whether the decoded records are also kept as raw rows
+    (`flow_records_enabled`) and the daily cap (`flow_records_max_per_day`, per UTC day of the
+    receive time). Over the cap a record is still summarised; its raw row is dropped and
+    counted (`flow_records_capped`). Set from the loop, read by the worker thread."""
+
+    def __init__(self, enabled: bool = False, max_per_day: int = 10_000_000) -> None:
+        self.enabled = enabled
+        self.max_per_day = max_per_day
+        self.day = -1
+        self.count = 0
+        self.stored = 0
+        self.capped = 0
+
+    def take(self, ts: float, n: int) -> int:
+        day = int(ts // 86400)
+        if day != self.day:
+            self.day, self.count = day, 0
+        ok = max(0, min(n, self.max_per_day - self.count))
+        self.count += ok
+        self.stored += ok
+        self.capped += n - ok
+        return ok
+
+
 @dataclass
 class ExporterStats:
     records: int = 0
@@ -85,6 +110,7 @@ class FlowWorker:
         self._thread: threading.Thread | None = None
         self._last_sweep = time.monotonic()
         self._lock = threading.Lock()  # counters read by the loop
+        self.raw_gate = RawRecordGate()  # [1.11 stage I] OFF: nothing kept
 
     # ---------------------------------------------------------------- lifecycle
     @property
@@ -218,7 +244,13 @@ class FlowWorker:
             if not recs:
                 return
         exporter = item.exporter
-        self.agg.add(exporter, int(item.ts // 60) * 60, recs, item.override)
+        minute = int(item.ts // 60) * 60
+        self.agg.add(exporter, minute, recs, item.override)
+        gate = self.raw_gate
+        if gate.enabled:  # [1.11 stage I] H11
+            keep = gate.take(item.ts, ok)
+            if keep:
+                self.agg.add_raw(exporter, minute, item.ts, recs[:keep], item.override)
         st = self._stats.get(exporter)
         if st is None:
             st = self._stats[exporter] = ExporterStats()

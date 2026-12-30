@@ -1,4 +1,4 @@
-"""[1.10.0 search] Rows of the record store (`aws_flow_records`, architecture § 15.2.23). Pure.
+"""[1.10.0 search] Rows of the record store (`cloud_traffic_records`, architecture § 15.2.23). Pure.
 
 `rows(...)` turns a batch's classified items (the records AND the status records of a source
 with `raw_store` ON) into the COPY tuples of `COLUMNS`, in batch order (data records, then the

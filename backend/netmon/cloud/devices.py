@@ -1,0 +1,274 @@
+"""[1.11 stage I] H12: the machines and gateways of the cloud inventory in the device list
+(docs/design-1.11.md §10 row H12, §12.3; api.md "[1.11 stage I] Cloud devices").
+
+Runs after each inventory refresh of an account, only while `cloud_inventory` is ON and the
+setting `cloud_inventory_devices_enabled` is ON (default OFF: the device list as in 1.10). Reads
+only the stored inventory (`cloud_resources`); never a cloud call, never a sensor.
+
+- Which resources: `MACHINES[provider]` — an instance is a `vm`, a NAT gateway or a transit
+  gateway a `router`. Networks, subnets, interfaces, security groups and the rest stay in the
+  map and the search only. One row per resource in `cloud_devices`, keyed by (provider, account,
+  location, type, resource id).
+- Matching a new resource to the existing devices: a device matches by address when its `host`
+  or one of its `source_addresses` is one of the resource's addresses, by name when its name
+  equals the resource's name (case-insensitive). Exactly one device matching both → `joined`
+  automatically. Anything else that matches (address only, name only, or more than one
+  device) → `pending` with the candidates ("Matches to approve": approve = join the chosen
+  candidate, reject = a device of its own). No match → a new device of its own (`created`) in the
+  top-level group `GROUP_NAME` (made on first need), host = its first address (else the
+  resource id), enabled, no sensor: nothing is polled until an admin adds a sensor.
+- A resource no longer in the inventory (deleted, or its region / account no longer read) →
+  `gone_at`, its device paused (`enabled` false) with one event; never deleted. When it comes
+  back, `gone_at` is cleared and one event says so; the device stays paused (nothing starts by
+  itself).
+- Bounded: one batch of `BATCH` resources per statement round; 2 000 instances are a few
+  queries (tested)."""
+
+from __future__ import annotations
+
+import ipaddress
+import logging
+from typing import Any
+
+from sqlalchemy import text
+
+log = logging.getLogger("netmon.cloud.devices")
+
+SETTING = "cloud_inventory_devices_enabled"
+GROUP_NAME = "Cloud"
+# provider → resource type → device kind
+MACHINES: dict[str, dict[str, str]] = {
+    "aws": {"instance": "vm", "nat_gateway": "router", "tgw": "router"},
+}
+BATCH = 500
+
+
+def addresses(rtype: str, data: dict[str, Any] | None) -> list[str]:
+    """The resource's interface addresses from its stored projection (valid IPs only)."""
+    d = data or {}
+    raw: list[Any] = []
+    if rtype == "instance":
+        raw = list(d.get("private_ips") or [])
+    elif rtype == "nat_gateway":
+        for a in d.get("addresses") or []:
+            if isinstance(a, dict):
+                raw += [a.get("private_ip"), a.get("public_ip")]
+    out: list[str] = []
+    for v in raw:
+        try:
+            ip = str(ipaddress.ip_address(str(v)))
+        except ValueError:
+            continue
+        if ip not in out:
+            out.append(ip)
+    return out
+
+
+async def enabled(session: Any) -> bool:
+    from netmon.services import settings as settings_svc
+
+    return bool(await settings_svc.get(session, SETTING))
+
+
+async def _group(session: Any) -> int:
+    gid = (
+        await session.execute(
+            text("SELECT id FROM groups WHERE parent_id IS NULL AND name = :n ORDER BY id LIMIT 1"),
+            {"n": GROUP_NAME},
+        )
+    ).scalar()
+    if gid is not None:
+        return int(gid)
+    return int(
+        (
+            await session.execute(
+                text("INSERT INTO groups (name) VALUES (:n) RETURNING id"), {"n": GROUP_NAME}
+            )
+        ).scalar_one()
+    )
+
+
+async def _candidates(session: Any, ips: list[str], name: str | None) -> tuple[set[int], set[int]]:
+    by_ip: set[int] = set()
+    if ips:
+        rows = await session.execute(
+            text(
+                "SELECT id FROM devices WHERE host = ANY(CAST(:ips AS text[])) "
+                "OR source_addresses && CAST(:ips AS inet[])"
+            ),
+            {"ips": ips},
+        )
+        by_ip = {int(r[0]) for r in rows}
+    by_name: set[int] = set()
+    if name:
+        rows = await session.execute(
+            text("SELECT id FROM devices WHERE lower(name) = lower(:n)"), {"n": name}
+        )
+        by_name = {int(r[0]) for r in rows}
+    return by_ip, by_name
+
+
+async def new_device(session: Any, row: dict[str, Any]) -> int:
+    """A device of the resource's own (no sensor). The kind is set as discovery would (an
+    instance through `infra_kind` = vm, a gateway as the detected class `router`)."""
+    from netmon.models import Device
+
+    kind = MACHINES[row["provider"]][row["type"]]
+    ips = list(row.get("ips") or [])
+    d = Device(
+        group_id=await _group(session),
+        name=(row.get("name") or row["resource_id"])[:128],
+        host=(ips[0] if ips else row["resource_id"])[:255],
+        description=f"{row['provider']} {row['type']} {row['resource_id']} "
+        f"({row['account_id']}, {row['location']})",
+        enabled=True,
+        infra_kind="vm" if kind == "vm" else None,
+    )
+    if kind != "vm":
+        d.kind, d.kind_source, d.kind_detected = kind, "discovery", kind
+        d.__dict__["_netmon_kind_explicit"] = True  # netmon.links.kind.sync: set here
+    session.add(d)
+    await session.flush()
+    return int(d.id)
+
+
+async def sync_account(rt: Any, provider: str, account_id: str) -> dict[str, int]:
+    """One account after its refresh. Returns the counts (created, joined, pending, gone,
+    back). Never raises for the caller's refresh: errors are logged."""
+    out = {"created": 0, "joined": 0, "pending": 0, "gone": 0, "back": 0}
+    types = list(MACHINES.get(provider, {}))
+    if not types:
+        return out
+    from netmon.services import events as events_svc
+
+    events: list[Any] = []
+    async with rt.sessionmaker() as s:
+        live = (
+            (
+                await s.execute(
+                    text(
+                        "SELECT location, type, resource_id, name, data FROM cloud_resources "
+                        "WHERE provider = :p AND account_id = :a AND type = ANY(:t) "
+                        "AND deleted_at IS NULL ORDER BY location, type, resource_id"
+                    ),
+                    {"p": provider, "a": account_id, "t": types},
+                )
+            )
+            .mappings()
+            .all()
+        )
+        known = {
+            (r["location"], r["type"], r["resource_id"]): r
+            for r in (
+                await s.execute(
+                    text(
+                        "SELECT id, location, type, resource_id, device_id, link, gone_at "
+                        "FROM cloud_devices WHERE provider = :p AND account_id = :a"
+                    ),
+                    {"p": provider, "a": account_id},
+                )
+            ).mappings()
+        }
+        now = rt.clock.now()
+        seen: set[tuple[str, str, str]] = set()
+        for i, r in enumerate(live):
+            key = (r["location"], r["type"], r["resource_id"])
+            seen.add(key)
+            ips = addresses(r["type"], r["data"] if isinstance(r["data"], dict) else None)
+            name = r["name"] or None
+            k = known.get(key)
+            if k is not None:
+                await s.execute(
+                    text(
+                        "UPDATE cloud_devices SET name = :n, ips = CAST(:ips AS inet[]), "
+                        "last_seen = :now, gone_at = NULL WHERE id = :id"
+                    ),
+                    {"n": name, "ips": ips, "now": now, "id": k["id"]},
+                )
+                if k["gone_at"] is not None:
+                    out["back"] += 1
+                    events.append(
+                        await events_svc.add_event(
+                            s, "system",
+                            f"Cloud {r['type']} {r['resource_id']} is back in the inventory; "
+                            "its device stays paused",
+                            device_id=k["device_id"],
+                        )
+                    )  # fmt: skip
+                continue
+            by_ip, by_name = await _candidates(s, ips, name)
+            both = by_ip & by_name
+            row = {"provider": provider, "account_id": account_id, "location": r["location"],
+                   "type": r["type"], "resource_id": r["resource_id"], "name": name,
+                   "ips": ips}  # fmt: skip
+            if len(both) == 1 and len(by_ip | by_name) == 1:
+                link, reason, dev, cands = "joined", None, next(iter(both)), []
+            elif by_ip or by_name:
+                cands = sorted(by_ip | by_name)
+                reason = "ip_only" if (by_ip and not by_name and len(by_ip) == 1) else "ambiguous"
+                link, dev = "pending", None
+            else:
+                link, reason, dev, cands = "created", None, await new_device(s, row), []
+            out[link] += 1
+            await s.execute(
+                text(
+                    "INSERT INTO cloud_devices (provider, account_id, location, type, "
+                    "resource_id, name, ips, device_id, link, reason, candidates, first_seen, "
+                    "last_seen) VALUES (:p, :a, :l, :t, :r, :n, CAST(:ips AS inet[]), :d, :k, "
+                    ":why, CAST(:c AS integer[]), :now, :now)"
+                ),
+                {"p": provider, "a": account_id, "l": r["location"], "t": r["type"],
+                 "r": r["resource_id"], "n": name, "ips": ips, "d": dev, "k": link,
+                 "why": reason, "c": cands, "now": now},
+            )  # fmt: skip
+            if (i + 1) % BATCH == 0:
+                await s.flush()
+        for key, k in known.items():
+            if key in seen or k["gone_at"] is not None:
+                continue
+            out["gone"] += 1
+            await s.execute(
+                text("UPDATE cloud_devices SET gone_at = :now WHERE id = :id"),
+                {"now": now, "id": k["id"]},
+            )
+            if k["device_id"] is not None:
+                await s.execute(
+                    text("UPDATE devices SET enabled = false WHERE id = :d"), {"d": k["device_id"]}
+                )
+            events.append(
+                await events_svc.add_event(
+                    s, "system",
+                    f"Cloud {key[1]} {key[2]} is no longer in the inventory; its device is paused",
+                    device_id=k["device_id"],
+                )
+            )  # fmt: skip
+        await s.commit()
+    if events:
+        events_svc.published(rt, events)
+    return out
+
+
+def row_out(r: Any, devices: dict[int, str]) -> dict[str, Any]:
+    return {
+        "id": int(r["id"]),
+        "provider": r["provider"],
+        "account_id": r["account_id"],
+        "location": r["location"],
+        "type": r["type"],
+        "kind": MACHINES.get(r["provider"], {}).get(r["type"]),
+        "resource_id": r["resource_id"],
+        "name": r["name"],
+        "ips": [str(x) for x in (r["ips"] or [])],
+        "device_id": r["device_id"],
+        "device_name": devices.get(int(r["device_id"])) if r["device_id"] is not None else None,
+        "link": r["link"],
+        "reason": r["reason"],
+        "candidates": [
+            {"id": int(c), "name": devices.get(int(c))} for c in (r["candidates"] or [])
+        ],
+        "gone": r["gone_at"] is not None,
+        "first_seen": r["first_seen"],
+        "last_seen": r["last_seen"],
+        "decided_by": r["decided_by"],
+        "decided_at": r["decided_at"],
+    }

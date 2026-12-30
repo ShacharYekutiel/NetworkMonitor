@@ -1,5 +1,5 @@
 """[1.10] The runtime's lookup (`lookup.for_runtime`): the stored inventory read per batch with
-MemoryLookup's rules; empty while `aws_inventory` is OFF."""
+MemoryLookup's rules; empty while `cloud_inventory` is OFF."""
 
 from __future__ import annotations
 
@@ -55,12 +55,12 @@ async def _seed(rt: Runtime) -> None:
         ),  # fmt: skip
     ]
     async with rt.sessionmaker() as s:
-        await s.execute(text("DELETE FROM aws_ip_index"))
-        await s.execute(text("DELETE FROM aws_resources"))
-        await s.execute(text("DELETE FROM aws_accounts"))
+        await s.execute(text("DELETE FROM cloud_addresses"))
+        await s.execute(text("DELETE FROM cloud_resources"))
+        await s.execute(text("DELETE FROM cloud_accounts"))
         await s.execute(
             text(
-                "INSERT INTO aws_accounts (account_id, name, regions) "
+                "INSERT INTO cloud_accounts (account_id, name, regions) "
                 "VALUES (:a, 'Prod', '{eu-west-1}')"
             ),
             {"a": A},
@@ -68,8 +68,9 @@ async def _seed(rt: Runtime) -> None:
         for r in rows:
             await s.execute(
                 text(
-                    "INSERT INTO aws_resources (account_id, region, type, resource_id, parent_id, "
-                    "vpc_id, name, data, deleted_at) VALUES (:a, 'eu-west-1', :t, :r, :p, :v, :n, "
+                    "INSERT INTO cloud_resources (account_id, location, type, resource_id, "
+                    "parent_id, "
+                    "network, name, data, deleted_at) VALUES (:a, 'eu-west-1', :t, :r, :p, :v, :n, "
                     "CAST(:d AS jsonb), :x)"
                 ),
                 r,
@@ -80,8 +81,9 @@ async def _seed(rt: Runtime) -> None:
         ):
             await s.execute(
                 text(
-                    "INSERT INTO aws_ip_index (ip, eni_id, account_id, region, vpc_id, kind) "
-                    "VALUES (CAST(:ip AS inet), :e, :a, 'eu-west-1', :v, 'private')"
+                    "INSERT INTO cloud_addresses (ip, interface_id, origin, account_id, location, "
+                    "network, kind) VALUES (CAST(:ip AS inet), :e, 'inventory', :a, 'eu-west-1', "
+                    ":v, 'private')"
                 ),
                 {"ip": ip, "e": eni, "a": acct, "v": vpc},
             )
@@ -93,10 +95,10 @@ async def test_off_is_empty_on_reads_the_stored_inventory(rt: Runtime) -> None:
     await _seed(rt)
     lk = for_runtime(rt)
     assert isinstance(lk, DbLookup) and isinstance(for_runtime(None), NullLookup)
-    await rt.features.apply({"aws_inventory": False})
+    await rt.features.apply({"cloud_inventory": False})
     assert not lk.available()
     assert await lk.resolve_ips(["10.0.1.10"]) == {} and await lk.names(["vpc-1"]) == {}
-    await rt.features.apply({"aws_inventory": True})
+    await rt.features.apply({"cloud_inventory": True})
     assert lk.available()
     got = await lk.resolve_ips(["10.0.1.10", "10.9.9.9", ("10.0.1.10", "vpc-9")])
     assert set(got) == {"10.0.1.10", ("10.0.1.10", "vpc-9")}
@@ -115,13 +117,13 @@ async def test_off_is_empty_on_reads_the_stored_inventory(rt: Runtime) -> None:
         A: "Prod", "vpc-1": "prod", "i-1": "web-1",
     }  # fmt: skip
     assert await lk.resolve_ips([]) == {} and await lk.resolve_ips(["not-an-ip"]) == {}
-    await rt.features.apply({"aws_inventory": False})
+    await rt.features.apply({"cloud_inventory": False})
 
 
 @requires_db
 async def test_search_methods_read_the_stored_inventory(rt: Runtime) -> None:
-    """[1.10.0 search] find / by_name / enis_of over `aws_resources` / `aws_accounts`, with
-    MemoryLookup's rules; empty while `aws_inventory` is OFF; LIKE wildcards are plain text."""
+    """[1.10.0 search] find / by_name / enis_of over `cloud_resources` / `cloud_accounts`, with
+    MemoryLookup's rules; empty while `cloud_inventory` is OFF; LIKE wildcards are plain text."""
     await _seed(rt)
     async with rt.sessionmaker() as s:
         for rid, name, data, cidrs in (
@@ -132,8 +134,9 @@ async def test_search_methods_read_the_stored_inventory(rt: Runtime) -> None:
             kind = "subnet" if rid.startswith("subnet-") else "instance"
             await s.execute(
                 text(
-                    "INSERT INTO aws_resources (account_id, region, type, resource_id, parent_id, "
-                    "vpc_id, name, data, cidrs) VALUES (:a, 'eu-west-1', :t, :r, :p, 'vpc-1', :n, "
+                    "INSERT INTO cloud_resources (account_id, location, type, resource_id, "
+                    "parent_id, "
+                    "network, name, data, cidrs) VALUES (:a, 'eu-west-1', :t, :r, :p, 'vpc-1', :n, "
                     "CAST(:d AS jsonb), CAST(:c AS cidr[]))"
                 ),
                 {
@@ -148,10 +151,10 @@ async def test_search_methods_read_the_stored_inventory(rt: Runtime) -> None:
             )
         await s.commit()
     lk = for_runtime(rt)
-    await rt.features.apply({"aws_inventory": False})
+    await rt.features.apply({"cloud_inventory": False})
     assert await lk.find(["instance"], "web", 10) == []
     assert await lk.by_name("instance", "web-1") == [] and await lk.enis_of(["i-1"]) == {}
-    await rt.features.apply({"aws_inventory": True})
+    await rt.features.apply({"cloud_inventory": True})
     try:
         got = await lk.find(["instance", "subnet", "account"], "web", 10)
         assert [(r.kind, r.id, r.name) for r in got] == [
@@ -169,4 +172,4 @@ async def test_search_methods_read_the_stored_inventory(rt: Runtime) -> None:
         assert await lk.by_name("instance", "nope") == []
         assert await lk.enis_of(["i-1", "i-2", "i-x"]) == {"i-1": ["eni-web"], "i-2": ["eni-w2"]}
     finally:
-        await rt.features.apply({"aws_inventory": False})
+        await rt.features.apply({"cloud_inventory": False})

@@ -161,7 +161,7 @@ def _iso(t: int | datetime) -> str:
 
 
 async def _source(rt: Runtime, admin: httpx.AsyncClient) -> int:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     sid = await insert_source(rt, raw_store=True)
     return sid
 
@@ -173,7 +173,7 @@ async def _caught_up(rt: Runtime, sid: int) -> None:
 
     await execute(
         rt,
-        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{lag_s}', '0') WHERE id = :i",
+        "UPDATE cloud_traffic_sources SET stats = jsonb_set(stats, '{lag_s}', '0') WHERE id = :i",
         i=sid,
     )
 
@@ -257,8 +257,8 @@ async def test_3343_walkthrough(rt: Runtime, admin: httpx.AsyncClient, fl_env: A
     q = span["records"]
     recs = (
         await admin.get(
-            "/api/flows/cloud/records",
-            params={**q, "symmetric": "true", "limit": 100},
+            "/api/flows/search/records",
+            params={"source": "cloud", **q, "symmetric": "true", "limit": 100},
         )
     ).json()
     assert len(recs["items"]) == 30
@@ -520,11 +520,11 @@ async def test_eligibility_errors_and_timeout(
     # the guard: a statement past the search timeout (data, so the slow expression runs)
     _scenario(rt, fl_env["mock"], "heartbeat_3343", minutes=5, red_at=1, red_replies=[0])
     assert (await poll(rt, sid))["ok"]
-    await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 100})
+    await admin.put("/api/settings", json={"cloud_traffic_search_timeout_ms": 100})
     monkeypatch.setattr(rr, "EPOCH", "(SELECT TIMESTAMPTZ '2000-01-01' FROM pg_sleep(0.5))")
     r = await _rr(admin, "port = 3343", since, now)
     assert r.status_code == 503 and r.json()["error"]["code"] == "search_timeout"
-    await feats(admin, aws_flow_logs=False)
+    await feats(admin, cloud_traffic=False)
     assert (await _rr(admin, "port = 3343", since, now)).status_code == 409
 
 
@@ -540,7 +540,7 @@ async def test_usage_measured_after_the_first_stored_batch(
     st.usage_at = None  # measured long ago
     assert (await poll(rt, sid))["ok"]
     assert st.usage.get("oldest_record_at") is not None and st.usage["table_bytes"] > 0
-    status = (await admin.get("/api/flows/cloud/records/status")).json()
+    status = (await admin.get("/api/flows/search/records/status?source=cloud")).json()
     assert status["oldest_record_at"] is not None
     # within the pacing interval a further batch does not measure again
     at = st.usage_at

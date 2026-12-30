@@ -156,7 +156,7 @@ async def _serve(url: str, tmp: Any) -> dict[str, Any]:
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
             r = await c.post("/api/setup", json=ADMIN)
             assert r.status_code == 201, r.text
-            r = await c.put("/api/settings", json={"feature_aws_flow_logs_enabled": True})
+            r = await c.put("/api/settings", json={"feature_cloud_traffic_enabled": True})
             assert r.status_code == 200, r.text
             until = srv.clock.now().replace(second=0, microsecond=0) + timedelta(minutes=1)
             rng = {"since": (until - timedelta(hours=1)).isoformat(), "until": until.isoformat()}
@@ -164,9 +164,9 @@ async def _serve(url: str, tmp: Any) -> dict[str, Any]:
                 "/api/flows/top/applications", params={"scope": "cloud", "action": "all", **rng}
             )
             assert apps.status_code == 200, apps.text
-            srcs_ = await c.get("/api/aws/flowlogs/sources")
+            srcs_ = await c.get("/api/cloud/traffic/sources")
             assert srcs_.status_code == 200, srcs_.text
-            st = await c.get("/api/flows/cloud/records/status")
+            st = await c.get("/api/flows/search/records/status", params={"source": "cloud"})
             assert st.status_code == 200, st.text
             return {
                 "mode": srv.flow_records_mode,
@@ -242,6 +242,9 @@ async def test_upgrade_with_flow_log_data_and_downgrade(
         (src,) = seen["sources"]
         assert src["raw_store"] is False and src["raw"]["stored_total"] == 0
         assert src["stats"]["counters"]["records"] == 3
+        # [1.11 stage I] back to this migration itself (0055 renames the tables in place; its
+        # downgrade restores the 1.10 names, byte for byte)
+        await _downgrade(engine, rev)
         c = await asyncpg.connect(url)
         try:
             after = await _snapshot(c)

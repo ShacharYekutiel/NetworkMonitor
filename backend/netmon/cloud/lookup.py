@@ -18,7 +18,8 @@ Contract (agreed with the network lead; docs/dev/aws-inventory-1.10.md § Lookup
   objects. `NullLookup` answers `[]` / `{}`.
 
 `MemoryLookup` is the pure implementation over inventory rows (tests, and the shape the
-database-backed lookup over `aws_ip_index` / `aws_resources` must match)."""
+database-backed lookup over the inventory rows of `cloud_addresses` / `cloud_resources` must
+match)."""
 
 from __future__ import annotations
 
@@ -137,7 +138,8 @@ def norm_ip(ip: str) -> str | None:
 
 
 def ip_entries(rows: Iterable[Res]) -> list[tuple[str, str, IpKind]]:
-    """(ip, eni_id, kind) of every ENI row: the rows of `aws_ip_index` for one refresh."""
+    """(ip, eni_id, kind) of every ENI row: the inventory rows of `cloud_addresses` for one
+    refresh."""
     out: list[tuple[str, str, IpKind]] = []
     for r in rows:
         if r.type != "eni":
@@ -345,8 +347,9 @@ class MemoryLookup:
 
 
 # ---------------------------------------------------------------- the runtime's lookup
-_RES_COLS = (
-    "id, account_id, region, type, resource_id, parent_id, vpc_id, name, state, data, deleted_at"
+_RES_COLS = (  # [1.11 stage I] the generic columns read under the provider's (AWS) names
+    "id, account_id, location AS region, type, resource_id, parent_id, network AS vpc_id, name, "
+    "state, data, deleted_at"
 )
 
 
@@ -369,7 +372,8 @@ def _res(row: Any) -> tuple[Res, datetime | None]:
 
 
 class DbLookup:
-    """The lookup over the stored inventory (`aws_ip_index`, `aws_resources`, `aws_accounts`):
+    """The lookup over the stored inventory (`cloud_addresses`, `cloud_resources`,
+    `cloud_accounts`):
     per call, one batch read of the rows it needs, then MemoryLookup's rules on them, so the
     two never differ. While the feature is OFF every answer is empty (checked per call: one
     instance can be kept)."""
@@ -379,7 +383,7 @@ class DbLookup:
 
     def available(self) -> bool:
         features = getattr(self.rt, "features", None)
-        return bool(features is not None and features.enabled("aws_inventory"))
+        return bool(features is not None and features.enabled("cloud_inventory"))
 
     async def _memory(
         self, session: Any, eni_ids: Iterable[str], other_ids: Iterable[str] = ()
@@ -390,7 +394,7 @@ class DbLookup:
         rows = (
             await session.execute(
                 text(
-                    f"SELECT {_RES_COLS} FROM aws_resources WHERE type = 'eni' "
+                    f"SELECT {_RES_COLS} FROM cloud_resources WHERE type = 'eni' "
                     "AND resource_id = ANY(:e)"
                 ),
                 {"e": enis},
@@ -405,7 +409,7 @@ class DbLookup:
             extra = (
                 await session.execute(
                     text(
-                        f"SELECT {_RES_COLS} FROM aws_resources WHERE resource_id = ANY(:i) "
+                        f"SELECT {_RES_COLS} FROM cloud_resources WHERE resource_id = ANY(:i) "
                         "AND type <> 'eni'"
                     ),
                     {"i": more},
@@ -432,7 +436,10 @@ class DbLookup:
             enis = (
                 (
                     await session.execute(
-                        text("SELECT DISTINCT eni_id FROM aws_ip_index WHERE host(ip) = ANY(:a)"),
+                        text(
+                            "SELECT DISTINCT interface_id FROM cloud_addresses WHERE origin = "
+                            "'inventory' AND host(ip) = ANY(:a)"
+                        ),
                         {"a": addrs},
                     )
                 )
@@ -466,7 +473,7 @@ class DbLookup:
                 for a, n in (
                     await session.execute(
                         text(
-                            "SELECT account_id, name FROM aws_accounts WHERE account_id = ANY(:k)"
+                            "SELECT account_id, name FROM cloud_accounts WHERE account_id = ANY(:k)"
                         ),
                         {"k": keys},
                     )
@@ -474,7 +481,7 @@ class DbLookup:
             }
             rows = (
                 await session.execute(
-                    text(f"SELECT {_RES_COLS} FROM aws_resources WHERE resource_id = ANY(:k)"),
+                    text(f"SELECT {_RES_COLS} FROM cloud_resources WHERE resource_id = ANY(:k)"),
                     {"k": keys},
                 )
             ).all()
@@ -492,7 +499,7 @@ class DbLookup:
         cols = _RES_COLS + ", cidrs"
         rows = (
             await session.execute(
-                text(f"SELECT {cols} FROM aws_resources WHERE {where}"),  # noqa: S608
+                text(f"SELECT {cols} FROM cloud_resources WHERE {where}"),  # noqa: S608
                 params,
             )
         ).all()
@@ -509,7 +516,7 @@ class DbLookup:
             for row in (
                 await session.execute(
                     text(
-                        f"SELECT {cols} FROM aws_resources WHERE resource_id = ANY(:p) "
+                        f"SELECT {cols} FROM cloud_resources WHERE resource_id = ANY(:p) "
                         "AND type IN ('subnet', 'vpc')"
                     ),
                     {"p": parents},
@@ -520,7 +527,7 @@ class DbLookup:
         accts = {
             str(a).strip(): str(n)
             for a, n in (
-                await session.execute(text("SELECT account_id, name FROM aws_accounts"))
+                await session.execute(text("SELECT account_id, name FROM cloud_accounts"))
             ).all()
         }
         return MemoryLookup([r for r, _ in parsed], deleted=deleted, account_names=accts)
@@ -545,7 +552,7 @@ class DbLookup:
                 "lower(coalesce(name, resource_id)) LIMIT :n",
                 {"t": types, "p": self._like(prefix), "n": lim * 4 + 10},
             )
-        # accounts: every row of `aws_accounts` (MemoryLookup's account names)
+        # accounts: every row of `cloud_accounts` (MemoryLookup's account names)
         return await mem.find(want, prefix, lim)
 
     async def by_name(self, kind: str, name: str) -> list[NamedRef]:
@@ -577,7 +584,7 @@ class DbLookup:
             rows = (
                 await session.execute(
                     text(
-                        f"SELECT {_RES_COLS} FROM aws_resources WHERE (type = 'instance' AND "
+                        f"SELECT {_RES_COLS} FROM cloud_resources WHERE (type = 'instance' AND "
                         "resource_id = ANY(:i)) OR (type = 'eni' AND data->>'instance_id' = "
                         "ANY(:i))"
                     ),
@@ -589,7 +596,7 @@ class DbLookup:
 
 def for_runtime(rt: Any) -> Lookup:
     """The lookup the flow views use: NullLookup without a runtime database, else the stored
-    inventory's (empty answers while `aws_inventory` is OFF, checked per call)."""
+    inventory's (empty answers while `cloud_inventory` is OFF, checked per call)."""
     if rt is None or getattr(rt, "sessionmaker", None) is None:
         return NullLookup()
     return DbLookup(rt)

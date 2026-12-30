@@ -13,7 +13,7 @@ reply packets (ACCEPT only), REJECT packets per direction, SYN / SYN-ACK records
 
 States per bucket (first match wins): `pending` (AWS has not delivered both directions yet),
 `missing` (a NODATA / SKIPDATA record of a scope ENI overlaps it; never red), `idle`
-(`req < aws_flowlogs_rr_min_requests`), `red` (`ratio < aws_flowlogs_rr_red_ratio_pct / 100`),
+(`req < cloud_traffic_rr_min_requests`), `red` (`ratio < cloud_traffic_rr_red_ratio_pct / 100`),
 `ok`. Consecutive red buckets merge into spans. The pure part (`states`, `spans`) is tested on
 its own; the SQL through the search guard (read-only, statement timeout, concurrency)."""
 
@@ -59,7 +59,7 @@ WITH m AS (
          CASE WHEN r.direction = 1 THEN r.dst_port ELSE r.src_port END AS lport,
          CASE WHEN r.direction = 1 THEN r.src_ip ELSE r.dst_ip END AS rip,
          CASE WHEN r.direction = 1 THEN r.src_port ELSE r.dst_port END AS rport
-  FROM aws_flow_records r JOIN flow_exporters e ON e.id = r.exporter_id
+  FROM cloud_traffic_records r JOIN flow_exporters e ON e.id = r.exporter_id
   WHERE {cond} AND r.direction IN (1, 2)
 ), o AS (
   SELECT m.*, CASE
@@ -113,12 +113,12 @@ SELECT e.cloud_key AS ck, r.if_index, array_agg(DISTINCT r.source_id) AS sources
   bool_or(r.end_ts - r.start_ts > make_interval(secs => :wide)) AS wide,
   sum(r.packets) AS packets,
   min(least(r.src_port, r.dst_port)) AS low_port, min(r.protocol) AS pmin, max(r.protocol) AS pmax
-FROM aws_flow_records r JOIN flow_exporters e ON e.id = r.exporter_id
+FROM cloud_traffic_records r JOIN flow_exporters e ON e.id = r.exporter_id
 WHERE {cond} AND r.direction IN (1, 2) GROUP BY 1, 2
 """
 MISSING_SQL = """
 SELECT r.start_ts, r.end_ts, r.log_status, e.cloud_key AS ck, r.if_index
-FROM aws_flow_records r JOIN flow_exporters e ON e.id = r.exporter_id
+FROM cloud_traffic_records r JOIN flow_exporters e ON e.id = r.exporter_id
 WHERE r.log_status IN (1, 2) AND r.start_ts < CAST(:until AS timestamptz)
   AND r.end_ts >= CAST(:since AS timestamptz) - make_interval(secs => 600) AND r.if_index <> 0
   AND e.cloud_key = ANY(:cks)
@@ -234,7 +234,7 @@ def spans(points: list[Point], bucket_s: int, records: dict[str, Any] | None = N
 
 def bucket_seconds(requested: int | None, window_s: int, range_s: float, max_points: int) -> int:
     """The request's value rounded up to a multiple of 60, at least the window, and never more
-    than `aws_flowlogs_rr_max_points` buckets; auto: max(60, window, ⌈range / max / 60⌉ × 60)."""
+    than `cloud_traffic_rr_max_points` buckets; auto: max(60, window, ⌈range / max / 60⌉ × 60)."""
     floor_s = max(60, window_s, math.ceil(range_s / max_points / 60) * 60)
     if requested is None:
         return floor_s
@@ -305,7 +305,7 @@ async def series(
             bucket_s,
             window_s,
             (u - w.records_since).total_seconds(),
-            fls.num(cfg, "aws_flowlogs_rr_max_points"),
+            fls.num(cfg, "cloud_traffic_rr_max_points"),
         )
         rows = (
             await db.execute(
@@ -366,8 +366,8 @@ async def series(
     states(
         points,
         bucket_s=bs,
-        threshold_pct=fls.num(cfg, "aws_flowlogs_rr_red_ratio_pct"),
-        min_requests=fls.num(cfg, "aws_flowlogs_rr_min_requests"),
+        threshold_pct=fls.num(cfg, "cloud_traffic_rr_red_ratio_pct"),
+        min_requests=fls.num(cfg, "cloud_traffic_rr_min_requests"),
         missing=missing_buckets(miss_rows, buckets, bs, scope),
         pending_from=pending_from,
     )
@@ -398,8 +398,8 @@ async def series(
         "orientation": orient,
         "orientation_source": source,
         "service": {"port": port, "protocol": protocol},
-        "threshold_pct": fls.num(cfg, "aws_flowlogs_rr_red_ratio_pct"),
-        "min_requests": fls.num(cfg, "aws_flowlogs_rr_min_requests"),
+        "threshold_pct": fls.num(cfg, "cloud_traffic_rr_red_ratio_pct"),
+        "min_requests": fls.num(cfg, "cloud_traffic_rr_min_requests"),
         "tcp_flags": flags,
         "pending_from": iso(pending_from) if pending_from is not None else None,
         "points": [p.out() for p in points],

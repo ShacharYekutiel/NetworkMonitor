@@ -32,7 +32,7 @@ MISSED_TO_DELETE = 2
 
 @dataclass(frozen=True)
 class Stored:
-    """One stored `aws_resources` row of this (account, region)."""
+    """One stored `cloud_resources` row of this (account, region)."""
 
     row: project.Row
     missed: int = 0

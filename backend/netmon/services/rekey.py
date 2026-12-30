@@ -4,7 +4,7 @@
 Registry of everything encrypted with `netmon.services.crypto`: the 1.4.2 secrets at rest
 (netmon.services.secretbox) and the older ones (SSH credentials, LDAP bind password, Kerberos
 keytab, OIDC client secret, assistant AWS secrets) and [4] the shared AWS connections
-(`aws_connections.settings`, AAD `<aad_scope>.<field>`). One transaction: a value that the old
+(`cloud_connections.settings`, AAD `<aad_scope>.<field>`). One transaction: a value that the old
 key cannot decrypt aborts the whole re-key (nothing changed).
 """
 
@@ -241,10 +241,10 @@ def rekey_all(conn: Any, old: str, new: str) -> int:
         if v is not None:
             upd("UPDATE settings SET value = CAST(:v AS jsonb) WHERE key = :k", v, k=r.key)
     # [4] shared AWS connections (migration P4-1; absent on a database at 0012)
-    if conn.execute(text("SELECT to_regclass('aws_connections')")).scalar() is not None:
+    if conn.execute(text("SELECT to_regclass('cloud_connections')")).scalar() is not None:
         from netmon.aws import connections as aws_conns
 
-        for r in conn.execute(text("SELECT id, aad_scope, settings FROM aws_connections")).all():
+        for r in conn.execute(text("SELECT id, aad_scope, settings FROM cloud_connections")).all():
             pairs = [
                 (stored, aws_conns.aad(r.aad_scope, name))
                 for stored, name in aws_conns.SECRET_FIELDS.items()
@@ -252,7 +252,7 @@ def rekey_all(conn: Any, old: str, new: str) -> int:
             v = _fields(old, new, r.settings, pairs, f"aws_connection:{r.id}", memo)
             if v is not None:
                 upd(
-                    "UPDATE aws_connections SET settings = CAST(:v AS jsonb) WHERE id = :i",
+                    "UPDATE cloud_connections SET settings = CAST(:v AS jsonb) WHERE id = :i",
                     v,
                     i=r.id,
                 )

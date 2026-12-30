@@ -220,7 +220,7 @@ ORDER = (
     "list_notification_channels",
     "search_knowledge",
     "export_table",  # [1.8.0] a table as an Excel / CSV download (purpose ask)
-    "list_aws_connections",  # [1.10.0] shared AWS connections, admins only (tools_aws)
+    "list_cloud_connections",  # [1.10.0] shared AWS connections, admins only (tools_aws)
     # [idea-S6] the AWS inventory and the infrastructure areas (tools_infra), each under its feature
     "list_cloud_resources",
     "list_cloud_changes",

@@ -30,7 +30,7 @@ def mock(tmp_path_factory: pytest.TempPathFactory) -> Any:
 async def _feature(c: httpx.AsyncClient, on: bool) -> None:
     r = await c.put(
         "/api/settings",
-        json={"feature_aws_inventory_enabled": on, "feature_audit_enabled": True},
+        json={"feature_cloud_inventory_enabled": on, "feature_audit_enabled": True},
     )
     assert r.status_code == 200, r.text
 
@@ -181,22 +181,22 @@ async def test_external_id_write_only(
 async def test_connection_in_use_by_account(
     rt: Runtime, on: httpx.AsyncClient, mock: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """aws_accounts.connection_id is ON DELETE RESTRICT: the connection lists the account and
+    """cloud_accounts.connection_id is ON DELETE RESTRICT: the connection lists the account and
     its delete answers 409 (not a database error); without the account it deletes."""
     await env_setup(rt, mock, monkeypatch)
     keep = await create_ak(on, mock, "Default keys")  # the default: never the one deleted
     conn = await create_ak(on, mock, "Inventory keys")
     assert keep["id"] != conn["id"]
     a = (await on.post("/api/cloud/accounts", json=_body(connection_id=conn["id"]))).json()
-    got = (await on.get(f"/api/aws/connections/{conn['id']}")).json()
-    assert {"kind": "aws_inventory", "id": a["id"], "name": "Production",
+    got = (await on.get(f"/api/cloud/connections/{conn['id']}")).json()
+    assert {"kind": "cloud_inventory", "id": a["id"], "name": "Production",
             "access_mode": "direct"} in got["used_by"]  # fmt: skip
-    r = await on.delete(f"/api/aws/connections/{conn['id']}")
+    r = await on.delete(f"/api/cloud/connections/{conn['id']}")
     assert r.status_code == 409, r.text
-    assert r.json()["error"]["details"] == [{"used_by": ["aws_inventory"]}]
+    assert r.json()["error"]["details"] == [{"used_by": ["cloud_inventory"]}]
     # both rows are intact after the refused delete
-    assert (await on.get(f"/api/aws/connections/{conn['id']}")).status_code == 200
+    assert (await on.get(f"/api/cloud/connections/{conn['id']}")).status_code == 200
     kept = (await on.get(f"/api/cloud/accounts/{a['id']}")).json()
     assert kept["connection_id"] == conn["id"]
     assert (await on.delete(f"/api/cloud/accounts/{a['id']}")).status_code == 204
-    assert (await on.delete(f"/api/aws/connections/{conn['id']}")).status_code == 204
+    assert (await on.delete(f"/api/cloud/connections/{conn['id']}")).status_code == 204

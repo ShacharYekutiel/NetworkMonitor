@@ -451,13 +451,13 @@ STORAGE_LIMITS: dict[str, tuple[int, int, int]] = {
 # [1.10] AWS inventory (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md "No hard-coded
 # ceilings": every fixed bound of the contract is a setting whose default is the contract value)
 AWS_LIMITS: dict[str, tuple[int, int, int]] = {
-    "aws_inventory_interval_min": (15, 5, 1440),
-    "aws_change_retention_days": (180, 7, 3650),
-    "aws_inventory_max_pages": (200, 0, 1_000_000),  # pages per Describe call; 0 = no limit
-    "aws_inventory_concurrency": (4, 1, 64),  # API calls at a time per account
-    "aws_inventory_max_row_kb": (256, 0, 65_536),  # one stored projection; 0 = no limit
-    "aws_inventory_max_page_mb": (64, 0, 4096),  # one API answer; 0 = no limit
-    "aws_deleted_keep_days": (30, 1, 3650),  # deleted resources stay resolvable (old flows)
+    "cloud_inventory_interval_min": (15, 5, 1440),
+    "cloud_change_retention_days": (180, 7, 3650),
+    "cloud_inventory_max_pages": (200, 0, 1_000_000),  # pages per Describe call; 0 = no limit
+    "cloud_inventory_concurrency": (4, 1, 64),  # API calls at a time per account
+    "cloud_inventory_max_row_kb": (256, 0, 65_536),  # one stored projection; 0 = no limit
+    "cloud_inventory_max_page_mb": (64, 0, 4096),  # one API answer; 0 = no limit
+    "cloud_deleted_keep_days": (30, 1, 3650),  # deleted resources stay resolvable (old flows)
 }
 # [idea-S5] keep a device template in sync (netmon.services.template_sync): no fixed ceiling,
 # every bound is a setting
@@ -488,23 +488,29 @@ SYNC_REASONS: dict[str, str] = {
 # ... and the tag keys stored besides `Name` (contract `aws_cloud.tag_keys`, default none: only
 # the listed keys are ever stored, never all tags)
 AWS_OTHER: dict[str, Any] = {
-    "aws_inventory_tag_keys": [],
+    "cloud_inventory_tag_keys": [],
+    # [1.11 stage I] H12: machines and gateways of the cloud inventory in the device list. OFF by
+    # default (a new feature; OFF = the device list exactly as in 1.10). Never creates a sensor.
+    "cloud_inventory_devices_enabled": False,
 }
 AWS_TAG_KEYS_MAX = 50  # AWS's own limit of tags on one resource
 AWS_REASONS: dict[str, str] = {
-    "aws_inventory_interval_min": "minutes between two inventory refreshes of each account and "
+    "cloud_inventory_interval_min": "minutes between two inventory refreshes of each account and "
     "region",
-    "aws_change_retention_days": "days the record of created, changed and deleted AWS resources "
+    "cloud_change_retention_days": "days the record of created, changed and deleted AWS resources "
     "is kept",
-    "aws_inventory_max_pages": "pages read from one AWS list call before it is recorded as "
+    "cloud_inventory_max_pages": "pages read from one AWS list call before it is recorded as "
     "truncated; 0 = no limit",
-    "aws_inventory_concurrency": "AWS API calls made at the same time for one account",
-    "aws_inventory_max_row_kb": "largest stored detail of one AWS resource; longer lists are "
+    "cloud_inventory_concurrency": "AWS API calls made at the same time for one account",
+    "cloud_inventory_max_row_kb": "largest stored detail of one AWS resource; longer lists are "
     "shortened and marked truncated; 0 = no limit",
-    "aws_inventory_max_page_mb": "largest answer accepted from one AWS API call; 0 = no limit",
-    "aws_deleted_keep_days": "days a deleted AWS resource stays known, so older flows keep its "
+    "cloud_inventory_max_page_mb": "largest answer accepted from one AWS API call; 0 = no limit",
+    "cloud_deleted_keep_days": "days a deleted AWS resource stays known, so older flows keep its "
     "name",
-    "aws_inventory_tag_keys": "AWS tag keys stored besides Name; no other tag is ever stored",
+    "cloud_inventory_tag_keys": "AWS tag keys stored besides Name; no other tag is ever stored",
+    "cloud_inventory_devices_enabled": "machines (instances) and gateways (NAT, transit) of the "
+    "cloud inventory also appear in the device list, joined to an existing device only when an "
+    "address and the name both match it; nothing is monitored until a sensor is added",
 }
 STORAGE_REASONS: dict[str, str] = {
     "infra_storage_block_excess_privileges": "a storage account that can change the system "

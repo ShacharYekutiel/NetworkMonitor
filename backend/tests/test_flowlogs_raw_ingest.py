@@ -8,7 +8,7 @@ database mode (CI runs both: TimescaleDB hypertable and NETMON_DISABLE_TIMESCALE
   between two CloudWatch Logs slices leaves the first slice's rows and the re-read adds the rest
   once;
 - the daily budget: rows over it are counted (`dropped_*`), the health reason
-  `limit:aws_flowlogs_raw_max_records_day` and one `system` event, the summaries complete; a new
+  `limit:cloud_traffic_raw_max_records_day` and one `system` event, the summaries complete; a new
   UTC day resets it;
 - the savepoint: a database error in the raw write commits the aggregates and the register,
   counts `errors_total`, sets `raw_store_error`;
@@ -81,7 +81,8 @@ async def _addresses(rt: Runtime) -> None:
     for eni, ip in ((A, "10.0.1.10"), (B, "10.0.2.20")):
         await execute(
             rt,
-            "INSERT INTO aws_flow_addresses VALUES (:ck, CAST(:ip AS inet), :eni, 'lookup', now()) "
+            "INSERT INTO cloud_addresses (traffic_key, ip, interface_id, origin, last_seen) "
+            "VALUES (:ck, CAST(:ip AS inet), :eni, 'lookup', now()) "
             "ON CONFLICT DO NOTHING",
             ck=CK,
             ip=ip,
@@ -110,13 +111,13 @@ async def _snapshot(rt: Runtime, sid: int) -> dict[str, Any]:
     out["interfaces"] = [
         tuple(r)
         for r in await rows(
-            rt, "SELECT cloud_key, eni_id, if_index FROM aws_flow_interfaces ORDER BY 1, 2"
+            rt, "SELECT cloud_key, eni_id, if_index FROM cloud_traffic_interfaces ORDER BY 1, 2"
         )
     ]
     src = await source(rt, sid)
     out["counters"] = src["stats"]["counters"]
     out["register"] = [
-        tuple(r) for r in await rows(rt, "SELECT state, records FROM aws_flowlog_objects")
+        tuple(r) for r in await rows(rt, "SELECT state, records FROM cloud_traffic_objects")
     ]
     return out
 
@@ -125,8 +126,9 @@ async def _restart_tables(rt: Runtime) -> None:
     await execute(
         rt,
         "TRUNCATE flow_exporters, flow_if_1m, flow_app_1m, flow_host_1m, flow_conv_1m, "
-        "aws_flowlog_sources, aws_flowlog_objects, aws_flowlog_cwl_tail, aws_flow_interfaces, "
-        "aws_flow_addresses, aws_flow_records, events RESTART IDENTITY CASCADE",
+        "cloud_traffic_sources, cloud_traffic_objects, cloud_traffic_tail, "
+        "cloud_traffic_interfaces, "
+        "cloud_addresses, cloud_traffic_records, events RESTART IDENTITY CASCADE",
     )
     rt.flowlogs.reset_state()
 
@@ -137,7 +139,7 @@ async def _records(rt: Runtime) -> list[Any]:
         "SELECT host(src_ip) AS src, host(dst_ip) AS dst, src_port, dst_port, protocol, packets, "
         "bytes, action, direction, counted, log_status, tcp_flags, flow_direction, "
         "host(pkt_src_ip) AS pkt_src, if_index, exporter_id, source_id, start_ts, end_ts "
-        "FROM aws_flow_records ORDER BY id",
+        "FROM cloud_traffic_records ORDER BY id",
     )
 
 
@@ -153,7 +155,7 @@ async def test_store_on_keeps_summaries_identical(
     out = await poll(rt, sid)
     assert out["ok"], out
     off = await _snapshot(rt, sid)
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0
     assert "raw" not in (await source(rt, sid))["stats"]
     assert off["counters"]["twin_skipped"] == 1 and off["counters"]["nodata"] == 1
     # the same object with the store ON
@@ -182,20 +184,20 @@ async def test_store_on_keeps_summaries_identical(
     assert [r.exporter_id for r in recs] == [acc, acc, rej, rej, acc, acc]
     ifx = {
         r.eni_id: r.if_index
-        for r in await rows(rt, "SELECT eni_id, if_index FROM aws_flow_interfaces")
+        for r in await rows(rt, "SELECT eni_id, if_index FROM cloud_traffic_interfaces")
     }
     assert [r.if_index for r in recs] == [ifx[A], ifx[B], ifx[B], ifx[B], ifx[A], ifx[B]]
     raw = (await source(rt, sid))["stats"]["raw"]
     assert raw["stored_today"] == 6 and raw["stored_total"] == 6 and raw["dropped_today"] == 0
     assert raw["first_stored_at"] and sum(raw["days"].values()) == 6
     # the source answer and the records status (viewer) carry the usage
-    await feats(admin, aws_flow_logs=True)
-    r = await admin.get(f"/api/aws/flowlogs/sources/{sid}")
+    await feats(admin, cloud_traffic=True)
+    r = await admin.get(f"/api/cloud/traffic/sources/{sid}")
     assert r.status_code == 200
     body_ = r.json()
     assert body_["raw_store"] is True and body_["raw"]["stored_today"] == 6
     assert body_["raw"]["over_budget"] is False and body_["raw"]["budget"] == 0
-    st = (await admin.get("/api/flows/cloud/records/status")).json()
+    st = (await admin.get("/api/flows/search/records/status?source=cloud")).json()
     assert st["mode"] == rt.flow_records_mode and st["retention_h"] == 72
     assert [(s["id"], s["raw_store"], s["usage"]["stored_today"]) for s in st["sources"]] == [
         (sid, True, 6)
@@ -205,7 +207,7 @@ async def test_store_on_keeps_summaries_identical(
     assert [s["raw_store"] for s in cs["sources"]] == [True]
     # a second poll reads nothing again: no duplicate row
     out = await poll(rt, sid)
-    assert out["ok"] and await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 6
+    assert out["ok"] and await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 6
 
 
 async def test_s3_crash_between_write_and_commit(
@@ -222,15 +224,15 @@ async def test_s3_crash_between_write_and_commit(
     rt.flowlogs.fail_after_write = crash
     out = await poll(rt, sid)
     assert not out["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
-    assert await scalar(rt, "SELECT count(*) FROM aws_flowlog_objects") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_objects") == 0
     assert "raw" not in (await source(rt, sid))["stats"]
     rt.flowlogs.fail_after_write = None
     rt.flowlogs.reset_state()  # a restart
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 6
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 6
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 6
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 6
     assert (await source(rt, sid))["stats"]["raw"]["stored_total"] == 6
 
 
@@ -273,7 +275,7 @@ async def test_cwl_exactly_once_across_a_crash_between_slices(
     rt.flowlogs.fail_after_write = crash_on_second
     out = await poll(rt, sid)
     assert not out["ok"]
-    partial = int(await scalar(rt, "SELECT count(*) FROM aws_flow_records"))
+    partial = int(await scalar(rt, "SELECT count(*) FROM cloud_traffic_records"))
     assert 0 < partial < 5
     assert partial == (await source(rt, sid))["stats"]["raw"]["stored_total"]
     rt.flowlogs.fail_after_write = None
@@ -290,7 +292,7 @@ async def test_cwl_exactly_once_across_a_crash_between_slices(
 
 async def test_daily_budget(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
     mock = fl_env["mock"]
-    r = await admin.put("/api/settings", json={"aws_flowlogs_raw_max_records_day": 2})
+    r = await admin.put("/api/settings", json={"cloud_traffic_raw_max_records_day": 2})
     assert r.status_code == 200, r.text
     key, body = _object(rt)
     put(mock, key, body)
@@ -298,35 +300,35 @@ async def test_daily_budget(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) 
     sid = await insert_source(rt, raw_store=True)
     out = await poll(rt, sid)
     assert out["ok"], out
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 2
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 2
     src = await source(rt, sid)
     raw = src["stats"]["raw"]
     assert (raw["stored_today"], raw["dropped_today"], raw["dropped_total"]) == (2, 4, 4)
-    assert "limit:aws_flowlogs_raw_max_records_day" in src["health_reasons"]
+    assert "limit:cloud_traffic_raw_max_records_day" in src["health_reasons"]
     assert src["health"] == "warning"
     ev = await rows(rt, "SELECT message FROM events WHERE message LIKE '%daily record budget%'")
-    assert len(ev) == 1 and "aws_flowlogs_raw_max_records_day" in ev[0].message
+    assert len(ev) == 1 and "cloud_traffic_raw_max_records_day" in ev[0].message
     assert "summaries are complete" in ev[0].message
     # the summaries are complete (twin skipped as always)
     assert (await totals(rt))["flow_app_1m"] == 1000 + 60 + 120
-    await feats(admin, aws_flow_logs=True)
-    api = (await admin.get(f"/api/aws/flowlogs/sources/{sid}")).json()["raw"]
+    await feats(admin, cloud_traffic=True)
+    api = (await admin.get(f"/api/cloud/traffic/sources/{sid}")).json()["raw"]
     assert api["over_budget"] is True and api["budget"] == 2 and api["dropped_today"] == 4
     # a second object the same day: all over budget
     k2, b2 = _object(rt, 10)
     put(mock, k2, b2)
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 2
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 2
     assert (await source(rt, sid))["stats"]["raw"]["dropped_today"] == 10
     # a new UTC day: the budget starts again
     await execute(
         rt,
-        "UPDATE aws_flowlog_sources SET stats = jsonb_set(stats, '{raw,day}', '\"2000-01-01\"')",
+        "UPDATE cloud_traffic_sources SET stats = jsonb_set(stats, '{raw,day}', '\"2000-01-01\"')",
     )
     k3, b3 = _object(rt, 5)
     put(mock, k3, b3)
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 4
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 4
     raw = (await source(rt, sid))["stats"]["raw"]
     assert (raw["stored_today"], raw["dropped_today"], raw["stored_total"]) == (2, 4, 4)
 
@@ -351,8 +353,8 @@ async def test_raw_error_rolls_back_to_the_savepoint_only(
     sid = await insert_source(rt, raw_store=True)
     out = await poll(rt, sid)
     assert out["ok"], out
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
-    assert await scalar(rt, "SELECT count(*) FROM aws_flowlog_objects WHERE state = 'done'") == 1
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_objects WHERE state = 'done'") == 1
     assert (await totals(rt))["flow_app_1m"] == 1000 + 60 + 120
     src = await source(rt, sid)
     assert src["stats"]["raw"]["errors_total"] == 6 and src["stats"]["raw"]["stored_total"] == 0
@@ -364,21 +366,21 @@ async def test_raw_error_rolls_back_to_the_savepoint_only(
     k2, b2 = _object(rt, 10)
     put(mock, k2, b2)
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 6
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 6
 
 
 async def test_too_old_and_turned_off_mid_poll(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, monkeypatch: Any
 ) -> None:
     mock = fl_env["mock"]
-    r = await admin.put("/api/settings", json={"aws_flowlogs_raw_retention_hours": 1})
+    r = await admin.put("/api/settings", json={"cloud_traffic_raw_retention_hours": 1})
     assert r.status_code == 200, r.text
     key, body = _object(rt, 90)  # inside the 6 h lookback, older than the record retention
     put(mock, key, body)
     await _addresses(rt)  # the twin is skipped by the summaries
     sid = await insert_source(rt, raw_store=True)
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0
     raw = (await source(rt, sid))["stats"]["raw"]
     assert raw["too_old_total"] == 6 and raw["stored_total"] == 0
     assert (await totals(rt))["flow_app_1m"] == 1000 + 60 + 120  # the summaries have them
@@ -388,11 +390,11 @@ async def test_too_old_and_turned_off_mid_poll(
     real = rt.flowlogs.report_prep
 
     async def switch_off(src: dict[str, Any], counters: Any) -> None:
-        await execute(rt, "UPDATE aws_flowlog_sources SET raw_store = false")
+        await execute(rt, "UPDATE cloud_traffic_sources SET raw_store = false")
         await real(src, counters)
 
     monkeypatch.setattr(rt.flowlogs, "report_prep", switch_off)
     assert (await poll(rt, sid))["ok"]
-    assert await scalar(rt, "SELECT count(*) FROM aws_flow_records") == 0
+    assert await scalar(rt, "SELECT count(*) FROM cloud_traffic_records") == 0
     assert (await source(rt, sid))["stats"]["raw"]["stored_total"] == 0
     assert (await totals(rt))["flow_app_1m"] == 2 * (1000 + 60 + 120)

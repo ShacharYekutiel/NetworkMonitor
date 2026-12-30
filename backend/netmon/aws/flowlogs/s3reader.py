@@ -237,7 +237,7 @@ async def _register(rt: Any, source_id: int, keys: list[str]) -> dict[str, dict[
         rows = await s.execute(
             text(
                 "SELECT key, etag, state, reason, attempts, retry_at, key_time FROM "
-                "aws_flowlog_objects WHERE source_id = :sid AND key = ANY(:k)"
+                "cloud_traffic_objects WHERE source_id = :sid AND key = ANY(:k)"
             ),
             {"sid": source_id, "k": keys},
         )
@@ -248,7 +248,7 @@ async def _newest_per_flow_log(rt: Any, source_id: int, partition: str) -> dict[
     async with rt.sessionmaker() as s:
         rows = await s.execute(
             text(
-                "SELECT key, key_time FROM aws_flowlog_objects WHERE source_id = :sid AND "
+                "SELECT key, key_time FROM cloud_traffic_objects WHERE source_id = :sid AND "
                 "key LIKE :p ESCAPE '\\'"
             ),
             {
@@ -280,7 +280,7 @@ class S3Poll:
         self.st = PollState()
         self.st.cursor = dict(src.get("cursor") or {})
         self.st.detected = dict(src.get("detected") or {})
-        self.max_pages = fls.num(cfg, "aws_flowlogs_max_list_pages")
+        self.max_pages = fls.num(cfg, "cloud_traffic_max_list_pages")
 
     # ------------------------------------------------------------ discovery
     async def _page(self, prefix: str, **kw: Any) -> Any:
@@ -294,7 +294,7 @@ class S3Poll:
         self, force: bool
     ) -> tuple[str | None, list[str], list[tuple[str, str]], bool | None]:
         """(layout, accounts, [(account, region)], hourly) — from the source / `detected`,
-        re-listed at the first poll and every `aws_flowlogs_discovery_min`."""
+        re-listed at the first poll and every `cloud_traffic_discovery_min`."""
         src, det = self.src, self.st.detected
         prefix = src.get("prefix") or ""
         layout = src["layout"] if src["layout"] != "auto" else det.get("layout")
@@ -357,7 +357,7 @@ class S3Poll:
             t = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
         except ValueError:
             return True
-        return self.now - t >= timedelta(minutes=fls.num(self.cfg, "aws_flowlogs_discovery_min"))
+        return self.now - t >= timedelta(minutes=fls.num(self.cfg, "cloud_traffic_discovery_min"))
 
     # ------------------------------------------------------------ listing
     async def list_partition(
@@ -422,17 +422,17 @@ class S3Poll:
                     )
                 )
         parts.sort()
-        cap = fls.num(self.cfg, "aws_flowlogs_max_partitions")
+        cap = fls.num(self.cfg, "cloud_traffic_max_partitions")
         if len(parts) > cap:
             st.counters["deferred_partitions"] += len(parts) - cap
             await self.svc.limit_hit(
                 src,
-                "aws_flowlogs_max_partitions",
+                "cloud_traffic_max_partitions",
                 cap,
                 f"listed only the newest {cap} of {len(parts)} partitions",
             )
             parts = parts[-cap:]
-        threshold = fls.num(self.cfg, "aws_flowlogs_full_list_pages")
+        threshold = fls.num(self.cfg, "cloud_traffic_full_list_pages")
         known = self.st.cursor.get("partitions") or {}
         listed: list[tuple[S3Object, lay.KeyInfo]] = []
         seen_parts = set()
@@ -462,7 +462,7 @@ class S3Poll:
             st.counters["deferred_pages"] += 1
             await self.svc.limit_hit(
                 src,
-                "aws_flowlogs_max_list_pages",
+                "cloud_traffic_max_list_pages",
                 self.max_pages,
                 "reached the list pages per poll; the rest is listed next poll",
             )
@@ -473,9 +473,9 @@ class S3Poll:
         src, st, cfg = self.src, self.st, self.cfg
         sid = src["id"]
         reg = await _register(self.rt, sid, [o.key for o, _ in listed])
-        retry_max = fls.num(cfg, "aws_flowlogs_retry_failed")
+        retry_max = fls.num(cfg, "cloud_traffic_retry_failed")
         lookback_cut = self.now - timedelta(hours=int(src["lookback_h"]))
-        max_obj = fls.num(cfg, "aws_flowlogs_max_object_mb") * 1024 * 1024
+        max_obj = fls.num(cfg, "cloud_traffic_max_object_mb") * 1024 * 1024
         accts, fls_ids = set(src.get("log_accounts") or []), set(src.get("flow_log_ids") or [])
         todo: list[tuple[S3Object, lay.KeyInfo, int | None]] = []
         marks: list[dict[str, Any]] = []
@@ -526,8 +526,8 @@ class S3Poll:
                 )
                 await self.svc.limit_hit(
                     src,
-                    "aws_flowlogs_max_object_mb",
-                    fls.num(cfg, "aws_flowlogs_max_object_mb"),
+                    "cloud_traffic_max_object_mb",
+                    fls.num(cfg, "cloud_traffic_max_object_mb"),
                     f"object {o.key} is larger than the limit",
                 )
                 continue
@@ -538,7 +538,7 @@ class S3Poll:
                 "lookback_h",
                 int(src["lookback_h"]),
                 f"skipped {st.counters['skipped_old']} objects older than its lookback "
-                f"({src['lookback_h']} h); raise the lookback or aws_flowlogs_max_records_s",
+                f"({src['lookback_h']} h); raise the lookback or cloud_traffic_max_records_s",
             )
         if marks:
             await self._commit([], marks)
@@ -547,11 +547,11 @@ class S3Poll:
 
     async def read_all(self, todo: list[tuple[S3Object, lay.KeyInfo, int | None]]) -> None:
         src, st, cfg = self.src, self.st, self.cfg
-        batch_records = fls.num(cfg, "aws_flowlogs_batch_records")
-        batch_objects = fls.num(cfg, "aws_flowlogs_batch_objects")
-        max_out = fls.num(cfg, "aws_flowlogs_max_decompressed_mb") * 1024 * 1024
+        batch_records = fls.num(cfg, "cloud_traffic_batch_records")
+        batch_objects = fls.num(cfg, "cloud_traffic_batch_objects")
+        max_out = fls.num(cfg, "cloud_traffic_max_decompressed_mb") * 1024 * 1024
         per_source = asyncio.Semaphore(
-            max(1, fls.num(cfg, "aws_flowlogs_max_concurrent_reads") // 2)
+            max(1, fls.num(cfg, "cloud_traffic_max_concurrent_reads") // 2)
         )
         budget = int(src["max_records_per_poll"])
         keep_status = bool(src.get("raw_store"))  # [1.10.0 search] read at poll start
@@ -572,7 +572,7 @@ class S3Poll:
         batch: list[ReadResult] = []
         n_batch = 0
         i = 0
-        width = max(1, fls.num(cfg, "aws_flowlogs_max_concurrent_reads"))
+        width = max(1, fls.num(cfg, "cloud_traffic_max_concurrent_reads"))
         while i < len(todo):
             if st.records >= budget:
                 st.counters["deferred_polls"] += 1
@@ -595,7 +595,7 @@ class S3Poll:
         st, src, cfg = self.st, self.src, self.cfg
         marks, records, status_records = [], [], []
         delta: Counter[str] = Counter()
-        retry_max = fls.num(cfg, "aws_flowlogs_retry_failed")
+        retry_max = fls.num(cfg, "cloud_traffic_retry_failed")
         for r in batch:
             base = {
                 "key": r.obj.key,
@@ -612,8 +612,8 @@ class S3Poll:
                     delta["too_large"] += 1
                     await self.svc.limit_hit(
                         src,
-                        "aws_flowlogs_max_decompressed_mb",
-                        fls.num(cfg, "aws_flowlogs_max_decompressed_mb"),
+                        "cloud_traffic_max_decompressed_mb",
+                        fls.num(cfg, "cloud_traffic_max_decompressed_mb"),
                         f"object {r.obj.key} decompresses beyond the limit",
                     )
                 if r.error != "too_large":  # too_large: its limit:<setting> reason says why

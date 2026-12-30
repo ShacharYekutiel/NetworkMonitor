@@ -112,7 +112,7 @@ async def test_ip_finds_a_device_monitored_by_name(
 
     try:
         # [1.11 stage D] no area toggle any more: the device part answers while infrastructure
-        # is in use (or `aws_inventory` is ON); here infrastructure is in use, AWS OFF
+        # is in use (or `cloud_inventory` is ON); here infrastructure is in use, AWS OFF
         _features(rt)
         monkeypatch.setattr(svc, "infra_in_use", lambda _rt: True)
         assert [d["id"] for d in await found("192.0.2.7")] == [by_ip["id"]]  # not polled yet

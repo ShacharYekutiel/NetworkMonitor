@@ -1,14 +1,14 @@
 """[1.10 M6] `rt.cloud`, the AWS inventory collector (architecture § 15.2.2 / § 15.2.3;
 docs/dev/aws-inventory-1.10.md).
 
-A feature component for `aws_inventory`: while ON, one loop refreshes each enabled account when
-it is due (`aws_inventory_interval_min`), accounts in sequence, the regions of an account in
-sequence, at most `aws_inventory_concurrency` API calls at a time per account. While OFF nothing
+A feature component for `cloud_inventory`: while ON, one loop refreshes each enabled account when
+it is due (`cloud_inventory_interval_min`), accounts in sequence, the regions of an account in
+sequence, at most `cloud_inventory_concurrency` API calls at a time per account. While OFF nothing
 runs and no AWS request is made; a refresh in flight is cancelled at its next await point (its
 uncommitted writes are discarded).
 
 One refresh of an account:
-1. credentials from the shared connection's chain (`rt.aws.chain("aws_inventory:<id>")`), and
+1. credentials from the shared connection's chain (`rt.aws.chain("cloud_inventory:<id>")`), and
    `sts:GetCallerIdentity`: the identity must be in the account (else nothing is written:
    `account_mismatch`);
 2. the regions (typed, or `ec2:DescribeRegions` for all enabled regions);
@@ -16,7 +16,8 @@ One refresh of an account:
    the page cap, through an HTTP client that may send only those operations
    (`INVENTORY_OPERATIONS`, on top of the transport's read-only rule);
 4. the pure plan (`netmon.cloud.refresh.plan`) and its writes, one transaction per region:
-   `aws_resources`, `aws_resource_changes`, `aws_ip_index`, the account's `status`.
+   `cloud_resources`, `cloud_resource_changes`, the inventory rows of `cloud_addresses`, the
+   account's `status`.
 
 A type derived from another call (a subnet's route table and NACL, a security group's rules) is
 only as usable as the calls it is built from: when one of them failed or was truncated the
@@ -176,8 +177,9 @@ def _j(v: Any) -> Any:
 async def load_stored(session: Any, account_id: str, region: str) -> list[Stored]:
     res = await session.execute(
         text(
-            "SELECT type, resource_id, parent_id, vpc_id, name, cidrs::text[] AS cidrs, state, "
-            "data, missed, deleted_at FROM aws_resources WHERE account_id = :a AND region = :r"
+            "SELECT type, resource_id, parent_id, network AS vpc_id, name, cidrs::text[] AS "
+            "cidrs, state, data, missed, deleted_at FROM cloud_resources WHERE account_id = :a "
+            "AND location = :r"
         ),
         {"a": account_id, "r": region},
     )
@@ -207,12 +209,12 @@ async def apply_plan(
     if p.upserts:
         await session.execute(
             text(
-                "INSERT INTO aws_resources (account_id, region, type, resource_id, parent_id, "
-                "vpc_id, name, cidrs, state, data, first_seen, last_seen, missed, deleted_at) "
-                "VALUES (:a, :r, :type, :rid, :parent, :vpc, :name, CAST(:cidrs AS cidr[]), "
-                ":state, CAST(:data AS jsonb), :now, :now, 0, NULL) "
-                "ON CONFLICT (account_id, region, type, resource_id) DO UPDATE SET "
-                "parent_id = EXCLUDED.parent_id, vpc_id = EXCLUDED.vpc_id, name = EXCLUDED.name, "
+                "INSERT INTO cloud_resources (provider, account_id, location, type, resource_id, "
+                "parent_id, network, name, cidrs, state, data, first_seen, last_seen, missed, "
+                "deleted_at) VALUES ('aws', :a, :r, :type, :rid, :parent, :vpc, :name, "
+                "CAST(:cidrs AS cidr[]), :state, CAST(:data AS jsonb), :now, :now, 0, NULL) "
+                "ON CONFLICT (account_id, location, type, resource_id) DO UPDATE SET "
+                "parent_id = EXCLUDED.parent_id, network = EXCLUDED.network, name = EXCLUDED.name, "
                 "cidrs = EXCLUDED.cidrs, state = EXCLUDED.state, data = EXCLUDED.data, "
                 "last_seen = EXCLUDED.last_seen, missed = 0, deleted_at = NULL"
             ),
@@ -234,7 +236,7 @@ async def apply_plan(
     if p.missed:
         await session.execute(
             text(
-                "UPDATE aws_resources SET missed = :n WHERE account_id = :a AND region = :r "
+                "UPDATE cloud_resources SET missed = :n WHERE account_id = :a AND location = :r "
                 "AND type = :type AND resource_id = :rid"
             ),
             [{**key, "type": t, "rid": rid, "n": n} for (t, rid), n in p.missed.items()],
@@ -242,8 +244,8 @@ async def apply_plan(
     if p.deleted:
         await session.execute(
             text(
-                "UPDATE aws_resources SET deleted_at = :now, missed = missed + 1 "
-                "WHERE account_id = :a AND region = :r AND type = :type AND resource_id = :rid "
+                "UPDATE cloud_resources SET deleted_at = :now, missed = missed + 1 "
+                "WHERE account_id = :a AND location = :r AND type = :type AND resource_id = :rid "
                 "AND deleted_at IS NULL"
             ),
             [{**key, "type": t, "rid": rid} for t, rid in p.deleted],
@@ -251,8 +253,8 @@ async def apply_plan(
     if p.changes:
         await session.execute(
             text(
-                "INSERT INTO aws_resource_changes (time, refresh_id, account_id, region, type, "
-                "resource_id, vpc_id, name, kind, change) VALUES (:now, :refresh, :a, :r, :type, "
+                "INSERT INTO cloud_resource_changes (time, refresh_id, account_id, location, type, "
+                "resource_id, network, name, kind, change) VALUES (:now, :refresh, :a, :r, :type, "
                 ":rid, :vpc, :name, :kind, CAST(:change AS jsonb))"
             ),
             [
@@ -273,7 +275,11 @@ async def apply_plan(
     enis = {s.row.resource_id: s.row for s in stored if s.row.type == "eni"}
     enis.update({r.resource_id: r for r in p.upserts if r.type == "eni"})
     await session.execute(
-        text("DELETE FROM aws_ip_index WHERE account_id = :a AND region = :r"), key
+        text(
+            "DELETE FROM cloud_addresses WHERE origin = 'inventory' AND account_id = :a AND "
+            "location = :r"
+        ),
+        key,
     )
     seen: set[tuple[str, str]] = set()
     ip_rows = []
@@ -290,29 +296,30 @@ async def apply_plan(
     if ip_rows:
         await session.execute(
             text(
-                "INSERT INTO aws_ip_index (ip, eni_id, account_id, region, vpc_id, subnet_id, "
-                "name, kind) VALUES (CAST(:ip AS inet), :eni, :a, :r, :vpc, :subnet, :name, :kind) "
+                "INSERT INTO cloud_addresses (ip, interface_id, origin, account_id, location, "
+                "network, subnet, name, kind) VALUES (CAST(:ip AS inet), :eni, 'inventory', :a, "
+                ":r, :vpc, :subnet, :name, :kind) "
                 # ENI ids are unique in AWS; a repeated (ip, ENI) never aborts the refresh
-                "ON CONFLICT (ip, eni_id) DO NOTHING"
+                "ON CONFLICT (ip, interface_id) WHERE origin = 'inventory' DO NOTHING"
             ),
             ip_rows,
         )
 
 
 async def purge(session: Any, now: datetime, retention_days: int, deleted_keep_days: int) -> None:
-    """Deleted rows past `aws_deleted_keep_days`, change records past
-    `aws_change_retention_days`."""
+    """Deleted rows past `cloud_deleted_keep_days`, change records past
+    `cloud_change_retention_days`."""
     await session.execute(
-        text("DELETE FROM aws_resources WHERE deleted_at IS NOT NULL AND deleted_at < :t"),
+        text("DELETE FROM cloud_resources WHERE deleted_at IS NOT NULL AND deleted_at < :t"),
         {"t": now - timedelta(days=deleted_keep_days)},
     )
     await session.execute(
-        text("DELETE FROM aws_ip_index i WHERE NOT EXISTS (SELECT 1 FROM aws_resources r "
-             "WHERE r.type = 'eni' AND r.resource_id = i.eni_id "
-             "AND r.account_id = i.account_id AND r.region = i.region)"),
+        text("DELETE FROM cloud_addresses i WHERE i.origin = 'inventory' AND NOT EXISTS "
+             "(SELECT 1 FROM cloud_resources r WHERE r.type = 'eni' AND r.resource_id = "
+             "i.interface_id AND r.account_id = i.account_id AND r.location = i.location)"),
     )  # fmt: skip
     await session.execute(
-        text("DELETE FROM aws_resource_changes WHERE time < :t"),
+        text("DELETE FROM cloud_resource_changes WHERE time < :t"),
         {"t": now - timedelta(days=retention_days)},
     )
 
@@ -320,9 +327,9 @@ async def purge(session: Any, now: datetime, retention_days: int, deleted_keep_d
 async def purge_account(session: Any, account_id: str) -> None:
     """An account removed (or its id changed): its inventory goes with it; change records stay
     until their retention."""
-    for table in ("aws_ip_index", "aws_resources"):
+    for table, only in (("cloud_addresses", "origin = 'inventory' AND "), ("cloud_resources", "")):
         await session.execute(
-            text(f"DELETE FROM {table} WHERE account_id = :a"),  # noqa: S608 — fixed names
+            text(f"DELETE FROM {table} WHERE {only}account_id = :a"),  # noqa: S608 — fixed names
             {"a": account_id},
         )
 
@@ -330,10 +337,10 @@ async def purge_account(session: Any, account_id: str) -> None:
 async def purge_regions(session: Any, account_id: str, *, keep: list[str]) -> None:
     """The rows of the account's regions that are no longer refreshed (removed from the account,
     or no longer enabled in AWS)."""
-    for table in ("aws_ip_index", "aws_resources"):
+    for table, only in (("cloud_addresses", "origin = 'inventory' AND "), ("cloud_resources", "")):
         await session.execute(
-            text(f"DELETE FROM {table} WHERE account_id = :a "  # noqa: S608 — fixed names
-                 "AND NOT (region = ANY(:keep))"),
+            text(f"DELETE FROM {table} WHERE {only}account_id = :a "  # noqa: S608 — fixed names
+                 "AND NOT (location = ANY(:keep))"),
             {"a": account_id, "keep": list(keep)},
         )  # fmt: skip
 
@@ -360,7 +367,7 @@ def region_status(
 
 
 class InventoryCollector:
-    features = ("aws_inventory",)
+    features = ("cloud_inventory",)
 
     def __init__(self, rt: Runtime) -> None:
         self.rt = rt
@@ -374,7 +381,7 @@ class InventoryCollector:
 
     # ------------------------------------------------------------ component
     async def start(self, snapshot: dict[str, bool]) -> None:
-        if snapshot.get("aws_inventory"):
+        if snapshot.get("cloud_inventory"):
             await self._start()
 
     async def feature_changed(self, name: str, on: bool) -> None:
@@ -389,7 +396,7 @@ class InventoryCollector:
     async def _start(self) -> None:
         from netmon.cloud import sensor
 
-        sensor.bind(self.rt)  # [1.10 M8] the aws_tgw_attachment sensor reads this runtime's state
+        sensor.bind(self.rt)  # [1.10 M8] the cloud_resource_state sensor reads this runtime's state
         self.on = True
         self._loop_task = asyncio.ensure_future(self._loop())
 
@@ -418,14 +425,14 @@ class InventoryCollector:
             return int(await settings_svc.get(session, k))
 
         lim = Limits(
-            max_pages=await num("aws_inventory_max_pages"),
-            concurrency=max(1, await num("aws_inventory_concurrency")),
-            max_row_kb=await num("aws_inventory_max_row_kb"),
-            max_page_mb=await num("aws_inventory_max_page_mb"),
-            tag_keys=tuple(await settings_svc.get(session, "aws_inventory_tag_keys") or ()),
+            max_pages=await num("cloud_inventory_max_pages"),
+            concurrency=max(1, await num("cloud_inventory_concurrency")),
+            max_row_kb=await num("cloud_inventory_max_row_kb"),
+            max_page_mb=await num("cloud_inventory_max_page_mb"),
+            tag_keys=tuple(await settings_svc.get(session, "cloud_inventory_tag_keys") or ()),
         )
-        keep = (await num("aws_change_retention_days"), await num("aws_deleted_keep_days"))
-        return lim, await num("aws_inventory_interval_min"), keep
+        keep = (await num("cloud_change_retention_days"), await num("cloud_deleted_keep_days"))
+        return lim, await num("cloud_inventory_interval_min"), keep
 
     # ------------------------------------------------------------ loop
     async def _loop(self) -> None:
@@ -502,14 +509,31 @@ class InventoryCollector:
             status["duration_ms"] = int((time.monotonic() - t0) * 1000)
             async with self.rt.sessionmaker() as s:
                 await s.execute(
-                    text("UPDATE aws_accounts SET status = CAST(:st AS jsonb) WHERE id = :i "
+                    text("UPDATE cloud_accounts SET status = CAST(:st AS jsonb) WHERE id = :i "
                          "AND account_id = :a"),
                     {"st": json.dumps(status), "i": acct_id, "a": acct["account_id"]},
                 )  # fmt: skip
                 await s.commit()
+            await self._devices(acct)  # [1.11 stage I] H12, after the account's status
             return status
         finally:
             self.running = None
+
+    async def _devices(self, acct: dict[str, Any]) -> None:
+        """[1.11 stage I] H12: the account's machines / gateways in the device list while the
+        setting `cloud_inventory_devices_enabled` is ON (default OFF: nothing). Never fails
+        the refresh."""
+        from netmon.cloud import devices as cdev
+
+        try:
+            async with self.rt.sessionmaker() as s:
+                if not await cdev.enabled(s):
+                    return
+            await cdev.sync_account(self.rt, "aws", str(acct["account_id"]))
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            log.exception("Cloud devices of account %s could not be updated", acct["account_id"])
 
     async def _refresh(
         self,
@@ -522,7 +546,9 @@ class InventoryCollector:
         if view is None or not conns.configured(view):
             raise make("aws_connection_unconfigured")
         account_id = str(acct["account_id"])
-        provider = self.rt.aws.chain(f"aws_inventory:{account_id}", view, acct.get("access") or {})
+        provider = self.rt.aws.chain(
+            f"cloud_inventory:{account_id}", view, acct.get("access") or {}
+        )
         http = self._http(view)
         # 1. the identity is in this account
         creds = await provider.get()
@@ -567,7 +593,7 @@ class InventoryCollector:
                 prev = status["regions"].get(region) or {}
                 p = plan(stored, res.reads, prev.get("baseline") or [])
                 refresh_id = int(
-                    (await s.execute(text("SELECT nextval('aws_refresh_id_seq')"))).scalar_one()
+                    (await s.execute(text("SELECT nextval('cloud_refresh_id_seq')"))).scalar_one()
                 )
                 now = self.rt.clock.now()
                 await apply_plan(s, account_id, region, p, refresh_id, now, stored)

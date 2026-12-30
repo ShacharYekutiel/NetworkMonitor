@@ -6,7 +6,7 @@ Allowed while `assistant` is OFF (preparation): settings, test, models, usage, k
 settings. `GET /api/assistant/status` and the KB test need it ON.
 
 [4] PR 4-0a: the authentication moved to the shared AWS connections (`/api/aws/connections*`,
-`netmon.api.aws_connections`): the settings carry `connection_id` / `access` instead, a 1.4.x
+`netmon.api.cloud_connections`): the settings carry `connection_id` / `access` instead, a 1.4.x
 authentication field in a body is refused ("moved to Settings → AWS"), `/api/assistant/cert*`
 are removed."""
 

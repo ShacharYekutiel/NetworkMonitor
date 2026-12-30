@@ -1,10 +1,10 @@
-"""[1.10.0 search] The flow-log record store `aws_flow_records` (architecture § 15.2.22–15.2.24,
-data-model "[search] aws_flow_records").
+"""[1.10.0 search] The flow-log record store `cloud_traffic_records` (1.10 `aws_flow_records`;
+architecture § 15.2.22–15.2.24, data-model "[search] cloud_traffic_records").
 
 Modes, decided at every start by `bootstrap` (right after the flows storage bootstrap, whatever
 the features) and reported as `rt.flow_records_mode`:
 - `hypertable` (TimescaleDB): compression and retention policies from the settings;
-- `partitioned` (plain PostgreSQL): daily UTC range partitions `aws_flow_records_pYYYYMMDD`,
+- `partitioned` (plain PostgreSQL): daily UTC range partitions `cloud_traffic_records_pYYYYMMDD`,
   created ahead / on demand, a partition dropped once its upper bound is older than the retention;
 - `table`: a non-empty plain table that could not be converted (batched DELETE retention).
 The migration creates a plain empty table; it is converted only while empty.
@@ -35,8 +35,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("netmon.aws.flowlogs.rawstore")
 
-TABLE = "aws_flow_records"
-PARTITION_PREFIX = "aws_flow_records_p"
+TABLE = "cloud_traffic_records"
+PARTITION_PREFIX = "cloud_traffic_records_p"
 COPY_CHUNK = 10_000
 DELETE_BATCH = 10_000
 LOCK_TIMEOUT = "5s"
@@ -48,9 +48,9 @@ ROW_BYTES_IPV6 = 56  # ≈ 24 B heap + ≈ 32 B index per IPv6 row
 ERROR_WINDOW = timedelta(hours=1)
 
 # Frozen DDL of the plain-PostgreSQL re-creation (same columns, CHECKs and indexes as the
-# migration `0048_aws_flow_records`; a test compares both).
+# migration `0048_cloud_traffic_records`; a test compares both).
 COLUMNS_DDL = """
-    id bigint NOT NULL DEFAULT nextval('aws_flow_records_id_seq'),
+    id bigint NOT NULL DEFAULT nextval('cloud_traffic_records_id_seq'),
     start_ts timestamptz NOT NULL,
     end_ts timestamptz NOT NULL,
     source_id integer NOT NULL,
@@ -59,11 +59,11 @@ COLUMNS_DDL = """
     src_ip inet NULL,
     dst_ip inet NULL,
     src_port integer NOT NULL DEFAULT 0
-        CONSTRAINT aws_flow_records_src_port_check CHECK (src_port BETWEEN 0 AND 65535),
+        CONSTRAINT cloud_traffic_records_src_port_check CHECK (src_port BETWEEN 0 AND 65535),
     dst_port integer NOT NULL DEFAULT 0
-        CONSTRAINT aws_flow_records_dst_port_check CHECK (dst_port BETWEEN 0 AND 65535),
+        CONSTRAINT cloud_traffic_records_dst_port_check CHECK (dst_port BETWEEN 0 AND 65535),
     protocol smallint NOT NULL DEFAULT 0
-        CONSTRAINT aws_flow_records_protocol_check CHECK (protocol BETWEEN 0 AND 255),
+        CONSTRAINT cloud_traffic_records_protocol_check CHECK (protocol BETWEEN 0 AND 255),
     packets bigint NOT NULL DEFAULT 0,
     bytes bigint NOT NULL DEFAULT 0,
     action smallint NOT NULL,
@@ -74,16 +74,16 @@ COLUMNS_DDL = """
     flow_direction smallint NULL,
     pkt_src_ip inet NULL,
     pkt_dst_ip inet NULL,
-    CONSTRAINT aws_flow_records_status_check
+    CONSTRAINT cloud_traffic_records_status_check
         CHECK ((log_status = 0) = (src_ip IS NOT NULL AND dst_ip IS NOT NULL))
 """
 INDEXES = (
-    ("ix_aws_flow_records_time", "start_ts DESC, id DESC"),
-    ("ix_aws_flow_records_eni", "exporter_id, if_index, start_ts"),
-    ("ix_aws_flow_records_src_ip", "src_ip, start_ts"),
-    ("ix_aws_flow_records_dst_ip", "dst_ip, start_ts"),
-    ("ix_aws_flow_records_src_port", "src_port, start_ts"),
-    ("ix_aws_flow_records_dst_port", "dst_port, start_ts"),
+    ("ix_cloud_traffic_records_time", "start_ts DESC, id DESC"),
+    ("ix_cloud_traffic_records_eni", "exporter_id, if_index, start_ts"),
+    ("ix_cloud_traffic_records_src_ip", "src_ip, start_ts"),
+    ("ix_cloud_traffic_records_dst_ip", "dst_ip, start_ts"),
+    ("ix_cloud_traffic_records_src_port", "src_port, start_ts"),
+    ("ix_cloud_traffic_records_dst_port", "dst_port, start_ts"),
 )
 
 
@@ -102,7 +102,7 @@ def pg_code(exc: BaseException) -> str:
 
 
 def retention_h(cfg: dict[str, Any]) -> int:
-    return fls.num(cfg, "aws_flowlogs_raw_retention_hours")
+    return fls.num(cfg, "cloud_traffic_raw_retention_hours")
 
 
 # ================================================================ status of the store
@@ -177,7 +177,7 @@ async def create_partitioned(conn: AsyncConnection) -> None:
     """The plain table → `PARTITION BY RANGE (start_ts)` (the caller holds the lock and has
     checked it is empty)."""
     await conn.execute(text(f"DROP TABLE IF EXISTS {TABLE}"))
-    await conn.execute(text("CREATE SEQUENCE IF NOT EXISTS aws_flow_records_id_seq AS bigint"))
+    await conn.execute(text("CREATE SEQUENCE IF NOT EXISTS cloud_traffic_records_id_seq AS bigint"))
     await conn.execute(text(f"CREATE TABLE {TABLE} ({COLUMNS_DDL}) PARTITION BY RANGE (start_ts)"))
     for name, cols in INDEXES:
         await conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {TABLE} ({cols})"))
@@ -224,7 +224,7 @@ async def _convert(conn: AsyncConnection, timescale: bool, cfg: dict[str, Any]) 
             if not empty:
                 raise _NotEmpty()
             if timescale:
-                minutes = fls.num(cfg, "aws_flowlogs_raw_chunk_minutes")
+                minutes = fls.num(cfg, "cloud_traffic_raw_chunk_minutes")
                 await conn.execute(
                     text(
                         f"SELECT create_hypertable('{TABLE}', 'start_ts', chunk_time_interval => "
@@ -267,8 +267,8 @@ async def apply_policies(engine: AsyncEngine, cfg: dict[str, Any]) -> tuple[bool
     """(compression, retention policy) of the hypertable from the settings; every policy is
     re-applied (removed first). Compression unavailable (Apache-only build) → False."""
     ret_h = retention_h(cfg)
-    comp_h = fls.num(cfg, "aws_flowlogs_raw_compress_after_hours")
-    chunk_m = fls.num(cfg, "aws_flowlogs_raw_chunk_minutes")
+    comp_h = fls.num(cfg, "cloud_traffic_raw_compress_after_hours")
+    chunk_m = fls.num(cfg, "cloud_traffic_raw_chunk_minutes")
     async with engine.connect() as conn:
         await _try(conn, f"SELECT set_chunk_time_interval('{TABLE}', INTERVAL '{chunk_m} minutes')")
         compression = await _compression_enabled(conn)
@@ -322,7 +322,7 @@ async def run_bootstrap(rt: Runtime) -> None:
 
 
 async def settings_changed(rt: Any, cfg: dict[str, Any]) -> None:
-    """A `aws_flowlogs_raw_*` key changed: the Timescale policies are re-applied at once."""
+    """A `cloud_traffic_raw_*` key changed: the Timescale policies are re-applied at once."""
     st = state_of(rt)
     if st.mode != "hypertable" or getattr(rt, "engine", None) is None:
         return
@@ -443,7 +443,7 @@ async def run_retention(
     rt: Any, cfg: dict[str, Any], *, feature_on: bool, now: datetime | None = None
 ) -> dict[str, int]:
     """Hourly (the retention loop of `flows.storage.run_retention`, whatever the features):
-    partitions ahead while `aws_flow_logs` is ON; old records removed in every mode even while
+    partitions ahead while `cloud_traffic` is ON; old records removed in every mode even while
     it is OFF (records never outlive their retention)."""
     st = state_of(rt)
     out = {"flow_records": 0, "flow_record_partitions": 0}
@@ -455,7 +455,7 @@ async def run_retention(
         if st.mode == "partitioned":
             if feature_on:
                 today = now.astimezone(UTC).date()
-                ahead = fls.num(cfg, "aws_flowlogs_raw_partitions_ahead_days")
+                ahead = fls.num(cfg, "cloud_traffic_raw_partitions_ahead_days")
                 await ensure_partitions(rt, [today + timedelta(days=i) for i in range(ahead + 1)])
             out["flow_record_partitions"] = await drop_old_partitions(rt, cutoff)
         elif st.mode == "hypertable":
@@ -638,7 +638,7 @@ def usage_out(
 ) -> dict[str, Any]:
     """`FlowLogRawUsage` of one source (today's counters are 0 on a new UTC day)."""
     raw = roll_day(raw_stats(stats), now.astimezone(UTC).date().isoformat())
-    budget = fls.num(cfg, "aws_flowlogs_raw_max_records_day")
+    budget = fls.num(cfg, "cloud_traffic_raw_max_records_day")
     return {
         "day": raw["day"],
         "stored_today": int(raw["stored_today"]),
@@ -673,12 +673,12 @@ def approx_bytes(
 
 
 def health_reasons(stats: dict[str, Any] | None, now: datetime) -> list[str]:
-    """`limit:aws_flowlogs_raw_max_records_day` while records were dropped today (UTC),
+    """`limit:cloud_traffic_raw_max_records_day` while records were dropped today (UTC),
     `raw_store_error` while a raw write failed in the last hour."""
     raw = raw_stats(stats)
     out = []
     if raw.get("day") == now.astimezone(UTC).date().isoformat() and int(raw["dropped_today"]):
-        out.append("limit:aws_flowlogs_raw_max_records_day")
+        out.append("limit:cloud_traffic_raw_max_records_day")
     t = parse_time(raw.get("last_error_at"))
     if t is not None and now - t <= ERROR_WINDOW:
         out.append("raw_store_error")
@@ -763,7 +763,7 @@ async def write(
         return out
     today = now.astimezone(UTC).date().isoformat()
     raw = roll_day(raw_stats(source_row.get("stats")), today)
-    budget = fls.num(cfg, "aws_flowlogs_raw_max_records_day")
+    budget = fls.num(cfg, "cloud_traffic_raw_max_records_day")
     allowed = budget - int(raw["stored_today"]) if budget > 0 else None
     cutoff = int((now - timedelta(hours=retention_h(cfg))).timestamp())
 
@@ -848,7 +848,7 @@ def estimate(
     """`FlowLogVolumeEstimate` (api.md)."""
     rb = row_bytes(fields, ipv6_share)
     ret = retention_h(cfg)
-    budget = fls.num(cfg, "aws_flowlogs_raw_max_records_day")
+    budget = fls.num(cfg, "cloud_traffic_raw_max_records_day")
     return {
         "records_per_day": int(records_per_day),
         "basis": basis,
@@ -859,7 +859,7 @@ def estimate(
         "row_bytes": rb,
         "retention_h": ret,
         "storage_bytes": storage_bytes(
-            int(records_per_day), rb, ret, fls.num(cfg, "aws_flowlogs_raw_compress_after_hours")
+            int(records_per_day), rb, ret, fls.num(cfg, "cloud_traffic_raw_compress_after_hours")
         ),
         "mode": mode,
         "budget": budget,

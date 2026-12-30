@@ -4,7 +4,7 @@ key / Roles Anywhere (upload, PKCS#12, CSR) / default chain (IMDSv2), error mapp
 health state, usage caps, Knowledge Base, List models, access control, migration 0008.
 
 [4] PR 4-0a: the authentication lives in the shared AWS connection "Default"
-(`/api/aws/connections`); the assistant settings carry the Bedrock fields and `connection_id` /
+(`/api/cloud/connections`); the assistant settings carry the Bedrock fields and `connection_id` /
 `access`. The tests below create the connection first (`put_conn`) and send only the
 assistant fields to `/api/assistant/*`; the certificate endpoints are the connection's."""
 
@@ -103,12 +103,12 @@ async def put_conn(
     """[4] Create or update the connection "Default" from the 1.4.x-shaped fields of `conn()`
     (STS pointed at the mock) and return the assistant (Bedrock) fields."""
     cf, af = split({**conn(mock, mode, **kw), "sts_endpoint_url": mock.url})
-    existing = [x for x in (await c.get("/api/aws/connections")).json() if x["name"] == "Default"]
+    existing = [x for x in (await c.get("/api/cloud/connections")).json() if x["name"] == "Default"]
     if existing:
         body = {**cf, **({"test_id": test_id} if test_id else {})}
-        r = await c.patch(f"/api/aws/connections/{existing[0]['id']}", json=body)
+        r = await c.patch(f"/api/cloud/connections/{existing[0]['id']}", json=body)
     else:
-        r = await c.post("/api/aws/connections", json={**cf, "name": "Default"})
+        r = await c.post("/api/cloud/connections", json={**cf, "name": "Default"})
     assert r.status_code in (200, 201), r.text
     # [1.10.0] the assistant's endpoint overrides receive requests signed with the
     # connection's secret: confirmed in the assistant request (never stored there)
@@ -123,7 +123,7 @@ async def put_conn(
 
 
 async def conn_id(c: httpx.AsyncClient) -> int:
-    return int((await c.get("/api/aws/connections")).json()[0]["id"])
+    return int((await c.get("/api/cloud/connections")).json()[0]["id"])
 
 
 async def feats(c: httpx.AsyncClient, **kw: bool) -> dict[str, Any]:
@@ -148,7 +148,7 @@ async def enable(c: httpx.AsyncClient, settings: dict[str, Any]) -> dict[str, An
 
 async def upload(c: httpx.AsyncClient, files: dict[str, Any]) -> Any:
     cid = await conn_id(c)
-    return await c.post(f"/api/aws/connections/{cid}/cert", files=files)
+    return await c.post(f"/api/cloud/connections/{cid}/cert", files=files)
 
 
 def pki_file(mock: Any, name: str) -> bytes:
@@ -235,7 +235,7 @@ async def test_settings_secrets_and_profiles(env: httpx.AsyncClient, mock: Any) 
     assert "secret_access_key" not in s and "auth_mode" not in s and "certificate" not in s
     assert s["connection_id"] is None and s["access"]["mode"] == "direct"
     assert s["connection"]["name"] == "Default" and s["connection"]["is_default"] is True
-    cn = (await c.get("/api/aws/connections")).json()[0]
+    cn = (await c.get("/api/cloud/connections")).json()[0]
     assert cn["secret_access_key"] is None and cn["secret_access_key_set"] is True
     assert not any(k.endswith("_enc") for k in cn) and SECRET not in str(cn)
     assert s["profile"]["scope"] == "geo" and s["profile"]["geography"] == "us"
@@ -263,8 +263,8 @@ async def test_settings_secrets_and_profiles(env: httpx.AsyncClient, mock: Any) 
         assert (await c.put("/api/assistant/settings", json=bad)).status_code == 422, bad
     cid = await conn_id(c)
     for bad in ({"access_key_id": "nope"}, {"ra_session_seconds": 10}, {"region": "Europe"}):
-        assert (await c.patch(f"/api/aws/connections/{cid}", json=bad)).status_code == 422, bad
-    r = await c.patch(f"/api/aws/connections/{cid}", json={"secret_access_key": ""})
+        assert (await c.patch(f"/api/cloud/connections/{cid}", json=bad)).status_code == 422, bad
+    r = await c.patch(f"/api/cloud/connections/{cid}", json={"secret_access_key": ""})
     assert r.json()["secret_access_key_set"] is False
     for action in ("assistant.settings_update", "aws_connection.create", "aws_connection.update"):
         rows = (await c.get("/api/audit", params={"action": action})).json()
@@ -475,7 +475,7 @@ async def test_roles_anywhere_upload_and_session_cache(
         },
     )
     assert r.status_code == 200 and r.json()["key_type"] == "ec", r.text
-    s = (await c.get("/api/aws/connections")).json()[0]
+    s = (await c.get("/api/cloud/connections")).json()[0]
     assert s["certificate"]["key_type"] == "ec" and s["certificate"]["chain"]
     res = await enable(c, settings)
     assert "source roles_anywhere" in res["steps"][1]["detail"]
@@ -493,7 +493,7 @@ async def test_roles_anywhere_upload_and_session_cache(
     assert len(mock.requests("create_session")) == n + 1  # one session for the live client
     # deleting the certificate while ON in roles_anywhere mode is refused
     cid = await conn_id(c)
-    assert (await c.delete(f"/api/aws/connections/{cid}/cert")).status_code == 409
+    assert (await c.delete(f"/api/cloud/connections/{cid}/cert")).status_code == 409
     # untrusted certificate -> rolesanywhere_failed with a hint
     mock.mode("untrusted_cert", "sessions")
     res = (await c.post("/api/assistant/test", json={"settings": settings})).json()
@@ -514,14 +514,14 @@ async def test_csr_generate_and_upload(env: httpx.AsyncClient, mock: Any) -> Non
     settings = await put_conn(c, mock, "roles_anywhere")
     cid = await conn_id(c)
     r = await c.post(
-        f"/api/aws/connections/{cid}/cert/csr",
+        f"/api/cloud/connections/{cid}/cert/csr",
         json={"common_name": "netmonitor.example.net", "key_type": "ec"},
     )
     assert r.status_code == 200, r.text
     assert "BEGIN CERTIFICATE REQUEST" in r.json()["pem"] and "PRIVATE" not in r.text
-    d = await c.get(f"/api/aws/connections/{cid}/cert/csr")
+    d = await c.get(f"/api/cloud/connections/{cid}/cert/csr")
     assert d.status_code == 200 and "netmonitor-default.csr" in d.headers["content-disposition"]
-    s = (await c.get(f"/api/aws/connections/{cid}")).json()
+    s = (await c.get(f"/api/cloud/connections/{cid}")).json()
     assert s["csr"]["subject"] == "CN=netmonitor.example.net"
     # the internal CA (the mock's issuing CA) signs the CSR
     csr = x509.load_pem_x509_csr(d.content)
@@ -546,12 +546,12 @@ async def test_csr_generate_and_upload(env: httpx.AsyncClient, mock: Any) -> Non
     r = await upload(c, {"file": ("issued.pem", cert.public_bytes(serialization.Encoding.PEM))})
     assert r.status_code == 200, r.text
     assert r.json()["serial_decimal"] == str(0xBEEF)
-    s = (await c.get(f"/api/aws/connections/{cid}")).json()
+    s = (await c.get(f"/api/cloud/connections/{cid}")).json()
     assert s["csr"] is None and s["certificate"]["serial_decimal"] == str(0xBEEF)
     res = (await c.post("/api/assistant/test", json={"settings": settings})).json()
     assert res["ok"], res
-    assert (await c.delete(f"/api/aws/connections/{cid}/cert/csr")).status_code == 204
-    assert (await c.get(f"/api/aws/connections/{cid}/cert/csr")).status_code == 404
+    assert (await c.delete(f"/api/cloud/connections/{cid}/cert/csr")).status_code == 204
+    assert (await c.get(f"/api/cloud/connections/{cid}/cert/csr")).status_code == 404
     acts = {
         r["action"] for r in (await c.get("/api/audit", params={"page_size": 200})).json()["items"]
     }
@@ -685,15 +685,16 @@ async def test_ssrf_blocked_endpoints_reject_before_outbound(
         ("/api/assistant/models", {"settings": {**settings, "endpoint_url": meta}}),
         ("/api/assistant/test", {"settings": {**settings, "endpoint_url": meta}}),
         (
-            "/api/aws/connections/test",
+            "/api/cloud/test",
             {
+                "target": "connection",
                 "connection": {
                     "name": "x",
                     "auth_mode": "default_chain",
                     "region": "us-east-1",
                     "proxy_mode": "custom",
                     "proxy_url": meta + ":80",
-                }
+                },
             },
         ),  # fmt: skip
         (
@@ -703,7 +704,7 @@ async def test_ssrf_blocked_endpoints_reject_before_outbound(
     ]
     for path, body in blocked:
         r = await c.post(path, json=body)
-        if path == "/api/aws/connections/test":  # [4] the Test result: the config step fails
+        if path == "/api/cloud/test":  # [4] the Test result: the config step fails
             assert r.status_code == 200 and r.json()["steps"][0]["step"] == "config", r.text
             assert r.json()["error"]["code"] == "validation_error", r.text
             continue
@@ -711,7 +712,7 @@ async def test_ssrf_blocked_endpoints_reject_before_outbound(
         assert r.json()["error"]["code"] == "validation_error", r.text
     cid = await conn_id(c)
     r = await c.patch(
-        f"/api/aws/connections/{cid}", json={"proxy_mode": "custom", "proxy_url": meta + ":80"}
+        f"/api/cloud/connections/{cid}", json={"proxy_mode": "custom", "proxy_url": meta + ":80"}
     )
     assert r.status_code == 422 and r.json()["error"]["code"] == "validation_error", r.text
     assert len(mock.requests()) == before, "a blocked endpoint must not reach the network"
@@ -765,7 +766,7 @@ async def test_session_token_settings(
     await put_conn(c, mock, access_key_id=ASIA_ID, secret_access_key=ASIA_SECRET,
                    session_token=ASIA_TOKEN)  # fmt: skip
     cid = await conn_id(c)
-    r = await c.get(f"/api/aws/connections/{cid}")
+    r = await c.get(f"/api/cloud/connections/{cid}")
     s = r.json()
     assert s["session_token"] is None and s["session_token_set"] is True
     assert s["session_token_unreadable"] is False and s["access_key_id"] == ASIA_ID
@@ -774,17 +775,17 @@ async def test_session_token_settings(
     rows = (await c.get("/api/audit", params={"action": "aws_connection.create"})).json()
     assert ASIA_TOKEN not in str(rows) and "session_token_set" in str(rows)
     # omitted keeps; too long / invalid characters -> 422; "" clears
-    r = await c.patch(f"/api/aws/connections/{cid}", json={"name": "Default"})
+    r = await c.patch(f"/api/cloud/connections/{cid}", json={"name": "Default"})
     assert r.json()["session_token_set"] is True
     for bad in ("A" * 4097, "abc\r\nX-Evil: 1"):
-        r = await c.patch(f"/api/aws/connections/{cid}", json={"session_token": bad})
+        r = await c.patch(f"/api/cloud/connections/{cid}", json={"session_token": bad})
         assert r.status_code == 422, bad
-    r = await c.patch(f"/api/aws/connections/{cid}", json={"session_token": ""})
+    r = await c.patch(f"/api/cloud/connections/{cid}", json={"session_token": ""})
     s = r.json()
     assert s["session_token_set"] is False and "temporary_credentials" not in s["warnings"]
     # a token stored under another secret.key is reported unreadable (re-enter)
-    await c.patch(f"/api/aws/connections/{cid}", json={"session_token": ASIA_TOKEN})
-    from netmon.api.aws_connections import connection_out
+    await c.patch(f"/api/cloud/connections/{cid}", json={"session_token": ASIA_TOKEN})
+    from netmon.api.cloud_connections import connection_out
     from netmon.aws import connections as conns
 
     monkeypatch.setattr(rt, "secret_key", "another-secret-key-0000000000000000")
@@ -828,18 +829,18 @@ async def test_session_token_sent_and_expired(
     assert "x-amz-security-token" in sig["signed_headers"] and "warning" not in sig
     # a test of token A does not unlock token B (the token is part of the connection hash)
     await feats(c, audit=True)
-    await c.patch(f"/api/aws/connections/{cid}", json={"session_token": ASIA_TOKEN[:-2] + "QQ"})
+    await c.patch(f"/api/cloud/connections/{cid}", json={"session_token": ASIA_TOKEN[:-2] + "QQ"})
     r = await c.put(
         "/api/assistant/settings", json={**settings, "enabled": True, "test_id": res["test_id"]}
     )
     assert r.status_code == 422 and r.json()["error"]["code"] == "assistant_test_required"
-    await c.patch(f"/api/aws/connections/{cid}", json={"session_token": ASIA_TOKEN})
+    await c.patch(f"/api/cloud/connections/{cid}", json={"session_token": ASIA_TOKEN})
     r = await c.put(
         "/api/assistant/settings", json={**settings, "enabled": True, "test_id": res["test_id"]}
     )
     assert r.status_code == 200 and r.json()["state"] == "ready", r.text
     # while ON, a new token needs a new test (of the connection)
-    r = await c.patch(f"/api/aws/connections/{cid}", json={"session_token": ASIA_TOKEN + "QQ=="})
+    r = await c.patch(f"/api/cloud/connections/{cid}", json={"session_token": ASIA_TOKEN + "QQ=="})
     assert r.status_code == 422 and r.json()["error"]["code"] == "test_required"
     assert r.json()["error"]["details"] == [{"connection_id": cid, "used_by": ["assistant"]}]
     # the token expires -> aws_token_expired (distinct message), health state error

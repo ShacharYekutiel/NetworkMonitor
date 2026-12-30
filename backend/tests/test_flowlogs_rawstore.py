@@ -29,7 +29,7 @@ from tests.conftest import TEST_DATABASE_URL, _plain, db_url_for, requires_db
 
 pytestmark = requires_db
 INSERT = (
-    "INSERT INTO aws_flow_records (start_ts, end_ts, source_id, exporter_id, src_ip, dst_ip, "
+    "INSERT INTO cloud_traffic_records (start_ts, end_ts, source_id, exporter_id, src_ip, dst_ip, "
     "action, direction, counted) VALUES ($1, $1, 1, 1, '10.0.0.1', '10.0.0.2', 1, 2, true)"
 )
 
@@ -82,14 +82,15 @@ async def _shape(url: str) -> tuple[list[Any], list[Any]]:
             tuple(r)
             for r in await c.fetch(
                 "SELECT column_name, data_type, is_nullable, column_default FROM "
-                "information_schema.columns WHERE table_name = 'aws_flow_records' "
+                "information_schema.columns WHERE table_name = 'cloud_traffic_records' "
                 "ORDER BY ordinal_position"
             )
         ]
         idx = [
             (r["indexname"], r["indexdef"].split(" USING ")[1].replace("btree ", ""))
             for r in await c.fetch(
-                "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'aws_flow_records' "
+                "SELECT indexname, indexdef FROM pg_indexes WHERE tablename = "
+                "'cloud_traffic_records' "
                 "ORDER BY indexname"
             )
         ]
@@ -97,7 +98,7 @@ async def _shape(url: str) -> tuple[list[Any], list[Any]]:
             r["conname"]
             for r in await c.fetch(
                 "SELECT conname FROM pg_constraint WHERE conrelid = "
-                "'aws_flow_records'::regclass AND contype = 'c'"
+                "'cloud_traffic_records'::regclass AND contype = 'c'"
             )
         )
     finally:
@@ -151,13 +152,13 @@ async def test_bootstrap_converts_empty_table_like_the_migration(mode: str, rt: 
         c = await asyncpg.connect(url)
         try:
             await c.execute(INSERT, now)
-            assert await c.fetchval("SELECT count(*) FROM aws_flow_records") == 1
+            assert await c.fetchval("SELECT count(*) FROM cloud_traffic_records") == 1
         finally:
             await c.close()
         # usage
         c = await asyncpg.connect(url)
         try:
-            await c.execute("ANALYZE aws_flow_records")
+            await c.execute("ANALYZE cloud_traffic_records")
         finally:
             await c.close()
         u = await rawstore.usage(frt)
@@ -186,7 +187,7 @@ async def test_non_empty_plain_table_stays_and_deletes_in_batches(mode: str, rt:
         assert out["flow_records"] == 1
         c = await asyncpg.connect(url)
         try:
-            assert await c.fetchval("SELECT count(*) FROM aws_flow_records") == 1
+            assert await c.fetchval("SELECT count(*) FROM cloud_traffic_records") == 1
             assert (
                 await c.fetchval(
                     "SELECT relkind::text FROM pg_class WHERE relname = $1", rawstore.TABLE
@@ -209,9 +210,9 @@ async def test_partitions_ahead_and_drop_by_retention(rt: Runtime) -> None:
         # feature ON: today and the next two days
         await rawstore.run_retention(frt, {}, feature_on=True, now=now)
         assert await rawstore._existing_partitions(frt) == {  # noqa: SLF001
-            "aws_flow_records_p20261210",
-            "aws_flow_records_p20261211",
-            "aws_flow_records_p20261212",
+            "cloud_traffic_records_p20261210",
+            "cloud_traffic_records_p20261211",
+            "cloud_traffic_records_p20261212",
         }
         # an old day with a row, then the retention drops the partitions entirely older
         old = now - timedelta(days=5)
@@ -228,12 +229,12 @@ async def test_partitions_ahead_and_drop_by_retention(rt: Runtime) -> None:
         out = await rawstore.run_retention(frt, {}, feature_on=False, now=now)
         assert out["flow_record_partitions"] == 2
         names = await rawstore._existing_partitions(frt)  # noqa: SLF001
-        assert "aws_flow_records_p20261205" not in names
-        assert "aws_flow_records_p20261206" not in names
-        assert {"aws_flow_records_p20261207", "aws_flow_records_p20261210"} <= names
+        assert "cloud_traffic_records_p20261205" not in names
+        assert "cloud_traffic_records_p20261206" not in names
+        assert {"cloud_traffic_records_p20261207", "cloud_traffic_records_p20261210"} <= names
         c = await asyncpg.connect(url)
         try:
-            assert await c.fetchval("SELECT count(*) FROM aws_flow_records") == 1
+            assert await c.fetchval("SELECT count(*) FROM cloud_traffic_records") == 1
             # a row without its partition fails (the ingest path ensures partitions first)
             with pytest.raises(asyncpg.PostgresError):
                 await c.execute(INSERT, now + timedelta(days=30))
@@ -248,9 +249,9 @@ async def test_timescale_policies_reapplied_and_drop_chunks(rt: Runtime) -> None
         url, engine, frt = env["url"], env["engine"], env["rt"]
         frt.flow_records = await rawstore.bootstrap(engine, True, {})
         cfg = {
-            "aws_flowlogs_raw_retention_hours": 24,
-            "aws_flowlogs_raw_compress_after_hours": 2,
-            "aws_flowlogs_raw_chunk_minutes": 30,
+            "cloud_traffic_raw_retention_hours": 24,
+            "cloud_traffic_raw_compress_after_hours": 2,
+            "cloud_traffic_raw_chunk_minutes": 30,
         }
         await rawstore.settings_changed(frt, cfg)
         c = await asyncpg.connect(url)
@@ -282,6 +283,6 @@ async def test_timescale_policies_reapplied_and_drop_chunks(rt: Runtime) -> None
         await rawstore.run_retention(frt, cfg, feature_on=True, now=frt.clock.now())
         c = await asyncpg.connect(url)
         try:
-            assert await c.fetchval("SELECT count(*) FROM aws_flow_records") == 1
+            assert await c.fetchval("SELECT count(*) FROM cloud_traffic_records") == 1
         finally:
             await c.close()

@@ -1,4 +1,4 @@
-"""[1.10.0] part 2: VPC Flow Logs (architecture § 15.2, feature `aws_flow_logs`).
+"""[1.10.0] part 2: VPC Flow Logs (architecture § 15.2, feature `cloud_traffic`).
 
 Read-only toward AWS: S3 (ListObjectsV2, GetObject), CloudWatch Logs (FilterLogEvents) and EC2
 (DescribeFlowLogs) through the shared AWS connections; records are stored in the phase-3 flow

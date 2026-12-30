@@ -36,6 +36,12 @@ class Flush:
     records: int = 0
     bytes: int = 0
     packets: int = 0
+    # [1.11 stage I] H11: the raw records of this (exporter, minute) while `flow_records_enabled`
+    # is ON (else always empty): (ts, in_if, out_if, src, dst, proto, sport, dport, bytes,
+    # packets), bytes / packets sampling-corrected as the summaries. Not in `row_count`.
+    raw_rows: list[tuple[float, int, int, str, str, int, int, int, int, int]] = field(
+        default_factory=list
+    )
 
     @property
     def row_count(self) -> int:
@@ -54,6 +60,7 @@ class _Bucket:
         "records",
         "bytes",
         "packets",
+        "raw",
     )
 
     def __init__(self) -> None:
@@ -67,6 +74,7 @@ class _Bucket:
         self.records = 0
         self.bytes = 0
         self.packets = 0
+        self.raw: list[tuple[Any, ...]] = []
 
 
 def _rank(item: tuple[Any, list[int]]) -> tuple[int, int, Any]:
@@ -249,6 +257,26 @@ class MinuteAggregator:
                 del self.keys[m]
         return out
 
+    def add_raw(
+        self,
+        exporter: str,
+        minute: int,
+        ts: float,
+        records: Iterable[FlowRecord],
+        override: int | None = None,
+    ) -> None:
+        """[1.11 stage I] H11: keep the raw rows of records already `add`ed to this bucket
+        (the worker calls it only while `flow_records_enabled` is ON, within the daily cap)."""
+        b = self.buckets.get((exporter, minute))
+        if b is None:
+            return
+        for r in records:
+            m = override or r.rate or 1  # the worker's `effective_rate`
+            b.raw.append(
+                (ts, r.in_if, r.out_if, ip_text(r.src), ip_text(r.dst), r.proto, r.sport,
+                 r.dport, r.nbytes * m, r.packets * m)
+            )  # fmt: skip
+
     def discard(self) -> int:
         """Drop everything not flushed (feature turned OFF). Returns the records dropped."""
         n = sum(b.records for b in self.buckets.values())
@@ -258,6 +286,7 @@ class MinuteAggregator:
 
     def _flush_one(self, exporter: str, minute: int, b: _Bucket) -> Flush:
         f = Flush(exporter, minute, records=b.records, bytes=b.bytes, packets=b.packets)
+        f.raw_rows = b.raw
         f.if_rows = [(k[0], k[1], v[0], v[1], v[2]) for k, v in sorted(b.ifs.items())]
         top, o = _top(b.apps, self.top_apps, b.app_other)
         f.app_rows = [(k[0], k[1], v[0], v[1], v[2]) for k, v in top]

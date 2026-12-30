@@ -173,6 +173,7 @@ class FlowCollector:
         self._tasks = [
             asyncio.create_task(self._writer(), name="netmon-flows-writer"),
         ]
+        self._gate(self.worker)
         self.worker.start()
         self._tasks.append(asyncio.create_task(self._maintenance(), name="netmon-flows-maint"))
         self.on = True
@@ -233,12 +234,30 @@ class FlowCollector:
         return {r.kind: r.state for r in self.receivers}
 
     # ================================================================ configuration
+    def _gate(self, w: FlowWorker) -> None:
+        """[1.11 stage I] H11: the raw-record switch and daily cap of the running worker."""
+        g = w.raw_gate
+        g.max_per_day = max(1, int(self.cfg.get("flow_records_max_per_day") or 10_000_000))
+        g.enabled = bool(self.cfg.get("flow_records_enabled", False))
+
+    def raw_records(self) -> dict[str, Any]:
+        """[1.11 stage I] The raw records' state for the device search's status."""
+        w = self.worker
+        g = w.raw_gate if w is not None else None
+        return {
+            "enabled": bool(self.cfg.get("flow_records_enabled", False)),
+            "max_per_day": int(self.cfg.get("flow_records_max_per_day") or 10_000_000),
+            "stored_today": g.count if g is not None else 0,
+            "capped": g.capped if g is not None else 0,
+        }
+
     def configure(self, cfg: dict[str, Any]) -> None:
         """Settings changed (budget, top-N, app overrides): applied to the running worker."""
         self.cfg = dict(cfg)
         w = self.worker
         if w is None:
             return
+        self._gate(w)
         w.budget.set_rate(clamp_budget(cfg["flow_max_records_per_s"]))
         w.agg.configure(
             top_apps=int(cfg["flow_top_apps"]),

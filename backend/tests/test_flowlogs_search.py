@@ -8,7 +8,7 @@
   summaries plus `filter`; any other filter → the records (`source: "records"`) with sums that
   match hand-computed values (counted rows only; the series from every row); legacy parameters
   with `filter` → 422;
-- the guard: a statement past `aws_flowlogs_search_timeout_ms` → `503 search_timeout` and the
+- the guard: a statement past `cloud_traffic_search_timeout_ms` → `503 search_timeout` and the
   next query on the pool has the default timeout; a write in the read-only transaction is
   refused; no free slot → `503 search_busy`;
 - names through the inventory lookup (exact / case-insensitive / ambiguous / unknown / timeout);
@@ -54,7 +54,7 @@ RECORD_KEYS = {
 
 async def _data(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> dict[str, Any]:
     """The four records + NODATA / SKIPDATA of `test_flowlogs_raw_ingest` (store ON)."""
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     k, b = _object(rt)
     put(fl_env["mock"], k, b)
     await _addresses(rt)
@@ -91,9 +91,10 @@ def _rng(d: dict[str, Any]) -> dict[str, str]:
 
 # ================================================================ /filter
 async def test_filter_check(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     r = await admin.get(
-        "/api/flows/cloud/filter", params={"filter": "instance = web-1 AND prt = 1"}
+        "/api/flows/search/filter",
+        params={"source": "cloud", "filter": "instance = web-1 AND prt = 1"},
     )
     assert r.status_code == 422
     assert r.json() == {
@@ -117,7 +118,9 @@ async def test_filter_check(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) 
         }
     }
     # a name without the inventory: unknown, with the hint
-    r = await admin.get("/api/flows/cloud/filter", params={"filter": "instance = web-1"})
+    r = await admin.get(
+        "/api/flows/search/filter", params={"source": "cloud", "filter": "instance = web-1"}
+    )
     d = r.json()["error"]["details"][0]
     assert (r.status_code, d["code"], d["hint"], d["start"], d["end"]) == (
         422,
@@ -127,21 +130,25 @@ async def test_filter_check(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) 
         16,
     )
     # an id with no data: a warning, not an error; missing filter = empty
-    r = await admin.get("/api/flows/cloud/filter", params={"filter": f"eni = {A}"})
+    r = await admin.get(
+        "/api/flows/search/filter", params={"source": "cloud", "filter": f"eni = {A}"}
+    )
     assert r.status_code == 200 and r.json()["warnings"][0]["code"] == "no_data"
-    r = await admin.get("/api/flows/cloud/filter")
+    r = await admin.get("/api/flows/search/filter?source=cloud")
     assert r.status_code == 200 and r.json()["empty"] is True and r.json()["coarse"] == {}
     # the limit is a setting
-    await admin.put("/api/settings", json={"aws_flowlogs_filter_max_chars": 100})
-    r = await admin.get("/api/flows/cloud/filter", params={"filter": "x" * 101})
+    await admin.put("/api/settings", json={"cloud_traffic_filter_max_chars": 100})
+    r = await admin.get("/api/flows/search/filter", params={"source": "cloud", "filter": "x" * 101})
     d = r.json()["error"]["details"][0]
     assert (d["code"], d["setting"], d["start"]) == (
         "too_long",
-        "aws_flowlogs_filter_max_chars",
+        "cloud_traffic_filter_max_chars",
         100,
     )
-    await feats(admin, aws_flow_logs=False)
-    r = await admin.get("/api/flows/cloud/filter", params={"filter": "port = 1"})
+    await feats(admin, cloud_traffic=False)
+    r = await admin.get(
+        "/api/flows/search/filter", params={"source": "cloud", "filter": "port = 1"}
+    )
     assert r.status_code == 409
 
 
@@ -150,13 +157,18 @@ async def test_records_paging_cursor_and_shape(
     rt: Runtime, admin: httpx.AsyncClient, viewer: httpx.AsyncClient, fl_env: Any
 ) -> None:
     d = await _data(rt, admin, fl_env)
-    r = await viewer.get("/api/flows/cloud/records", params={"filter": "port = 443"})
+    r = await viewer.get(
+        "/api/flows/search/records", params={"source": "cloud", "filter": "port = 443"}
+    )
     assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["query", "since"]
     r = await viewer.get(
-        "/api/flows/cloud/records", params={**_rng(d), "filter": "port = 443", "limit": 1001}
+        "/api/flows/search/records",
+        params={"source": "cloud", **_rng(d), "filter": "port = 443", "limit": 1001},
     )
     assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == ["query", "limit"]
-    r = await viewer.get("/api/flows/cloud/records", params={**_rng(d), "filter": "port = 443"})
+    r = await viewer.get(
+        "/api/flows/search/records", params={"source": "cloud", **_rng(d), "filter": "port = 443"}
+    )
     assert r.status_code == 200, r.text
     page = r.json()
     assert [(i["eni_id"], i["direction"], i["counted"]) for i in page["items"]] == [
@@ -187,7 +199,7 @@ async def test_records_paging_cursor_and_shape(
     seen, cursor = [], None
     while True:
         q = {**_rng(d), "limit": 1, "order": "asc"} | ({"cursor": cursor} if cursor else {})
-        p = (await viewer.get("/api/flows/cloud/records", params=q)).json()
+        p = (await viewer.get("/api/flows/search/records", params={**q, "source": "cloud"})).json()
         seen += [i["id"] for i in p["items"]]
         cursor = p["next_cursor"]
         if not p["has_more"]:
@@ -195,31 +207,54 @@ async def test_records_paging_cursor_and_shape(
             break
     assert len(seen) == 4 == len(set(seen)) and seen == sorted(seen, key=int)
     # a cursor of another query (filter, order, range) is refused
-    first = (await viewer.get("/api/flows/cloud/records", params={**_rng(d), "limit": 1})).json()
+    first = (
+        await viewer.get(
+            "/api/flows/search/records", params={"source": "cloud", **_rng(d), "limit": 1}
+        )
+    ).json()
     for other in ({"filter": "port = 22"}, {"order": "asc"}, {"action": "reject"}):
         r = await viewer.get(
-            "/api/flows/cloud/records",
-            params={**_rng(d), "limit": 1, "cursor": first["next_cursor"], **other},
+            "/api/flows/search/records",
+            params={
+                "source": "cloud",
+                **_rng(d),
+                "limit": 1,
+                "cursor": first["next_cursor"],
+                **other,
+            },
         )
         assert r.status_code == 422 and r.json()["error"]["details"][0]["loc"] == [
             "query",
             "cursor",
         ]
-    r = await viewer.get("/api/flows/cloud/records", params={**_rng(d), "cursor": "!!"})
+    r = await viewer.get(
+        "/api/flows/search/records", params={"source": "cloud", **_rng(d), "cursor": "!!"}
+    )
     assert r.status_code == 422
     # action, symmetric, mirror
     rej = (
-        await viewer.get("/api/flows/cloud/records", params={**_rng(d), "action": "reject"})
+        await viewer.get(
+            "/api/flows/search/records", params={"source": "cloud", **_rng(d), "action": "reject"}
+        )
     ).json()
     assert sorted(i["dst_port"] for i in rej["items"]) == [22, 5432]
     one = {**_rng(d), "filter": "src_ip = 10.0.2.20"}
-    assert (await viewer.get("/api/flows/cloud/records", params=one)).json()["items"] == []
-    sym = (await viewer.get("/api/flows/cloud/records", params={**one, "symmetric": "true"})).json()
+    assert (
+        await viewer.get("/api/flows/search/records", params={**one, "source": "cloud"})
+    ).json()["items"] == []
+    sym = (
+        await viewer.get(
+            "/api/flows/search/records", params={"source": "cloud", **one, "symmetric": "true"}
+        )
+    ).json()
     assert len(sym["items"]) == 4  # the mirror: dst_ip = 10.0.2.20 (every record here)
     # retention clipping: the answer starts at now − retention
     old = (rt.clock.now() - timedelta(hours=100)).isoformat()
     p = (
-        await viewer.get("/api/flows/cloud/records", params={"since": old, "until": d["until"]})
+        await viewer.get(
+            "/api/flows/search/records",
+            params={"source": "cloud", "since": old, "until": d["until"]},
+        )
     ).json()
     assert p["clipped"] is True and len(p["items"]) == 4
     want = rt.clock.now() - timedelta(hours=72)
@@ -316,12 +351,12 @@ async def test_records_basis_sums(rt: Runtime, admin: httpx.AsyncClient, fl_env:
 async def test_guard_timeout_readonly_busy(rt: Runtime, admin: httpx.AsyncClient) -> None:
     async with rt.sessionmaker() as s:
         cfg = await fls.load(s)
-    fast = {**cfg, "aws_flowlogs_search_timeout_ms": 100}
+    fast = {**cfg, "cloud_traffic_search_timeout_ms": 100}
     with pytest.raises(ApiError) as e:
         async with search.guard(rt, fast) as s:
             await s.execute(text("SELECT pg_sleep(1)"))
     assert e.value.status == 503 and e.value.code == "search_timeout"
-    assert e.value.details == [{"timeout_ms": 100, "setting": "aws_flowlogs_search_timeout_ms"}]
+    assert e.value.details == [{"timeout_ms": 100, "setting": "cloud_traffic_search_timeout_ms"}]
     # SET LOCAL ended with the transaction: the pool's next query has the server default, the
     # next guarded one its own
     async with rt.sessionmaker() as s:
@@ -334,7 +369,7 @@ async def test_guard_timeout_readonly_busy(rt: Runtime, admin: httpx.AsyncClient
             await s.execute(text("CREATE TEMP TABLE x (a int)"))
     assert rawstore.pg_code(w.value) == "25006"  # read_only_sql_transaction
     # no free slot within the timeout → search_busy
-    one = {**cfg, "aws_flowlogs_search_concurrency": 1, "aws_flowlogs_search_timeout_ms": 200}
+    one = {**cfg, "cloud_traffic_search_concurrency": 1, "cloud_traffic_search_timeout_ms": 200}
     held = asyncio.Event()
     done = asyncio.Event()
 
@@ -350,7 +385,7 @@ async def test_guard_timeout_readonly_busy(rt: Runtime, admin: httpx.AsyncClient
             async with search.guard(rt, one):
                 pass
         assert (b.value.status, b.value.code) == (503, "search_busy")
-        assert b.value.details == [{"setting": "aws_flowlogs_search_concurrency"}]
+        assert b.value.details == [{"setting": "cloud_traffic_search_concurrency"}]
     finally:
         done.set()
         await task
@@ -362,15 +397,15 @@ async def test_timeout_answer_of_the_records_api(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     d = await _data(rt, admin, fl_env)
-    await admin.put("/api/settings", json={"aws_flowlogs_search_timeout_ms": 100})
+    await admin.put("/api/settings", json={"cloud_traffic_search_timeout_ms": 100})
     # a slow plan stands in for a broad filter over a long range on a busy store
     monkeypatch.setitem(search.ORDER, "desc", "pg_sleep(0.2) IS NULL, r.start_ts DESC, r.id DESC")
-    r = await admin.get("/api/flows/cloud/records", params=_rng(d))
+    r = await admin.get("/api/flows/search/records", params={**_rng(d), "source": "cloud"})
     assert r.status_code == 503
     assert r.json()["error"] == {
         "code": "search_timeout",
-        "message": "Narrow the time range or the filter, or raise aws_flowlogs_search_timeout_ms.",
-        "details": [{"timeout_ms": 100, "setting": "aws_flowlogs_search_timeout_ms"}],
+        "message": "Narrow the time range or the filter, or raise cloud_traffic_search_timeout_ms.",
+        "details": [{"timeout_ms": 100, "setting": "cloud_traffic_search_timeout_ms"}],
     }
 
 
@@ -403,7 +438,8 @@ async def test_names_resolution_and_suggest(
     try:
         info = (
             await admin.get(
-                "/api/flows/cloud/filter", params={"filter": "instance = WEB-1 AND port = 443"}
+                "/api/flows/search/filter",
+                params={"source": "cloud", "filter": "instance = WEB-1 AND port = 443"},
             )
         ).json()
         assert info["resolved"] == [
@@ -411,22 +447,29 @@ async def test_names_resolution_and_suggest(
              "label": "web-1"}
         ]  # fmt: skip
         assert info["conjuncts"][0]["labels"] == ["web-1"]
-        r = await admin.get("/api/flows/cloud/filter", params={"filter": "instance = dup"})
+        r = await admin.get(
+            "/api/flows/search/filter", params={"source": "cloud", "filter": "instance = dup"}
+        )
         e = r.json()["error"]["details"][0]
         assert e["code"] == "ambiguous_name" and len(e["candidates"]) == 2
         assert {c["id"] for c in e["candidates"]} == {"i-0123456789abcdef2", "i-0123456789abcdef3"}
-        r = await admin.get("/api/flows/cloud/filter", params={"filter": "instance = nope"})
+        r = await admin.get(
+            "/api/flows/search/filter", params={"source": "cloud", "filter": "instance = nope"}
+        )
         e = r.json()["error"]["details"][0]
         assert (e["code"], e["hint"]) == ("unknown_name", None)
         # a coarse name resolves to its id: the summaries
         co = (
-            await admin.get("/api/flows/cloud/filter", params={"filter": "subnet = web-a"})
+            await admin.get(
+                "/api/flows/search/filter", params={"source": "cloud", "filter": "subnet = web-a"}
+            )
         ).json()
         assert co["coarse"] == {"subnet_id": SUB}
         # the records of the instance (its ENI A from the inventory and the interface rows)
         recs = (
             await admin.get(
-                "/api/flows/cloud/records", params={**_rng(d), "filter": "instance = web-1"}
+                "/api/flows/search/records",
+                params={"source": "cloud", **_rng(d), "filter": "instance = web-1"},
             )
         ).json()
         assert {i["eni_id"] for i in recs["items"]} == {A, B}  # both captured with instance-id
@@ -439,7 +482,9 @@ async def test_names_resolution_and_suggest(
             "web-1",
         )
         # autocomplete: `web` → web-1, web-2 and Subnet web-a
-        sg = (await admin.get("/api/flows/cloud/suggest", params={"q": "web"})).json()
+        sg = (
+            await admin.get("/api/flows/search/suggest", params={"source": "cloud", "q": "web"})
+        ).json()
         assert [(i["field"], i["label"]) for i in sg["items"]] == [
             ("instance", "web-1"),
             ("instance", "web-2"),
@@ -456,10 +501,12 @@ async def test_names_resolution_and_suggest(
 
         monkeypatch.setattr(slow, "by_name", by_name)
         rt.cloud_lookup = slow
-        await admin.put("/api/settings", json={"aws_flowlogs_lookup_timeout_ms": 50})
-        r = await admin.get("/api/flows/cloud/filter", params={"filter": "instance = web-1"})
+        await admin.put("/api/settings", json={"cloud_traffic_lookup_timeout_ms": 50})
+        r = await admin.get(
+            "/api/flows/search/filter", params={"source": "cloud", "filter": "instance = web-1"}
+        )
         e = r.json()["error"]["details"][0]
-        assert (e["code"], e["setting"]) == ("lookup_timeout", "aws_flowlogs_lookup_timeout_ms")
+        assert (e["code"], e["setting"]) == ("lookup_timeout", "cloud_traffic_lookup_timeout_ms")
     finally:
         rt.cloud_lookup = None
 
@@ -469,7 +516,7 @@ async def test_suggest_fixed_records_and_sources(
 ) -> None:
     d = await _data(rt, admin, fl_env)
     del d
-    g = lambda **p: admin.get("/api/flows/cloud/suggest", params=p)  # noqa: E731
+    g = lambda **p: admin.get("/api/flows/search/suggest", params={**p, "source": "cloud"})  # noqa: E731
     r = (await g(field="protocol", q="u")).json()
     assert [(i["value"], i["label"]) for i in r["items"]] == [("17", "udp (17)")]
     r = (await g(field="port", q="44")).json()
@@ -492,7 +539,8 @@ async def _bulk(rt: Runtime, n: int, source_id: int, start: datetime) -> None:
         await rawstore.ensure_partitions(rt, [start.date(), (start + timedelta(hours=1)).date()])
     await execute(
         rt,
-        "INSERT INTO aws_flow_records (start_ts, end_ts, source_id, exporter_id, src_ip, dst_ip, "
+        "INSERT INTO cloud_traffic_records (start_ts, end_ts, source_id, exporter_id, src_ip, "
+        "dst_ip, "
         "src_port, dst_port, protocol, packets, bytes, action, direction, counted) "
         "SELECT CAST(:t AS timestamptz) + make_interval(secs => g), "
         "CAST(:t AS timestamptz) + make_interval(secs => g), :sid, 1, "
@@ -509,13 +557,16 @@ async def test_csv_direct_and_background(
 ) -> None:
     from tests.test_ops_api import wait_state
 
-    await feats(admin, aws_flow_logs=True, audit=True)
+    await feats(admin, cloud_traffic=True, audit=True)
     sid = await insert_source(rt, raw_store=True, name="=HYPERLINK(1)")
     start = rt.clock.now().replace(microsecond=0) - timedelta(minutes=40)
     await _bulk(rt, 1500, sid, start)
     rng = {"since": start.isoformat(), "until": (start + timedelta(hours=1)).isoformat()}
-    await admin.put("/api/settings", json={"aws_flowlogs_export_direct_max_rows": 1000})
-    r = await admin.get("/api/flows/cloud/records.csv", params={**rng, "filter": "dst_port = 443"})
+    await admin.put("/api/settings", json={"cloud_traffic_export_direct_max_rows": 1000})
+    r = await admin.get(
+        "/api/flows/search/records.csv",
+        params={"source": "cloud", **rng, "filter": "dst_port = 443"},
+    )
     assert r.status_code == 200 and r.headers["content-type"] == "text/csv; charset=utf-8"
     assert r.headers["x-netmon-truncated"] == "true"
     name = f"flow-records-{start.astimezone(UTC):%Y%m%dT%H%M}Z-" + (
@@ -528,7 +579,8 @@ async def test_csv_direct_and_background(
     assert rows_[1][2] == "'=HYPERLINK(1)"  # the formula guard
     assert [int(x[21]) for x in rows_[1:4]] == [1, 2, 3]  # oldest first
     small = await admin.get(
-        "/api/flows/cloud/records.csv", params={**rng, "filter": "src_port = 1001-1010"}
+        "/api/flows/search/records.csv",
+        params={"source": "cloud", **rng, "filter": "src_port = 1001-1010"},
     )
     assert "x-netmon-truncated" not in small.headers
     assert len(small.content.decode("utf-8-sig").splitlines()) == 11
@@ -565,9 +617,13 @@ async def test_csv_direct_and_background(
     assert op["state"] == "succeeded", op
     assert op["counters"]["rows"] == 1500 and op["counters"]["truncated"] == 0
     f = await admin.get(f"/api/operations/{op['id']}/file")
-    assert f.content[: len(r_direct := (await admin.get(
-        "/api/flows/cloud/records.csv", params={**rng, "filter": "dst_port = 443"})).content)] \
-        == r_direct  # fmt: skip
+    r_direct = (
+        await admin.get(
+            "/api/flows/search/records.csv",
+            params={"source": "cloud", **rng, "filter": "dst_port = 443"},
+        )
+    ).content
+    assert f.content[: len(r_direct)] == r_direct
     assert len(f.content.decode("utf-8-sig").splitlines()) == 1501
     assert f.headers["content-disposition"] == f'attachment; filename="{name}"'
     audit = await rows(
@@ -612,7 +668,7 @@ async def test_records_basis_conversation_keys_are_unique_per_exporter(
 ) -> None:
     """Two VPC exporters with the same if_index and 5-tuple: two rows, two keys (records basis;
     the summaries' twin is in test_flowlogs_query.py)."""
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     sid = await insert_source(rt, raw_store=True)
     start = rt.clock.now().replace(microsecond=0) - timedelta(minutes=20)
     if rawstore.state_of(rt).mode == "partitioned":
@@ -621,9 +677,10 @@ async def test_records_basis_conversation_keys_are_unique_per_exporter(
         ck = f"aws:{ACCT}:eu-west-1:{vpc}"
         await execute(
             rt,
-            "INSERT INTO flow_exporters (address, kind, ext_key, cloud_key, action, account_id, "
+            "INSERT INTO flow_exporters (address, provider, kind, ext_key, cloud_key, action, "
+            "account_id, "
             "region, vpc_id, state, protocols, sampling_seen, first_seen, last_seen) VALUES "
-            "(NULL, 'aws_vpc', :e, :ck, 'accept', :a, 'eu-west-1', :v, 'accepted', "
+            "(NULL, 'aws', 'cloud_network', :e, :ck, 'accept', :a, 'eu-west-1', :v, 'accepted', "
             "ARRAY['vpc_flow_log'], 1, now(), now())",
             e=f"{ck}:accept",
             ck=ck,
@@ -632,7 +689,8 @@ async def test_records_basis_conversation_keys_are_unique_per_exporter(
         )
         await execute(
             rt,
-            "INSERT INTO aws_flow_records (start_ts, end_ts, source_id, exporter_id, if_index, "
+            "INSERT INTO cloud_traffic_records (start_ts, end_ts, source_id, exporter_id, "
+            "if_index, "
             "src_ip, dst_ip, src_port, dst_port, protocol, packets, bytes, action, direction, "
             "counted) SELECT :t, :t, :sid, id, 1, '10.0.1.10', '10.0.2.20', 51000, 443, 6, 10, "
             "1000, 1, 2, true FROM flow_exporters WHERE cloud_key = :ck",

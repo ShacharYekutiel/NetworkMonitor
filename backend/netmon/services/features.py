@@ -76,18 +76,18 @@ FEATURES: tuple[str, ...] = (
     "alert_severity",
     # [1.10.0] part 2 (network line): VPC Flow Logs (netmon.aws.flowlogs); no FEATURE_REQUIRES.
     # Before the infra block: every network feature precedes the infra ones (test_infra_features)
-    "aws_flow_logs",
+    "cloud_traffic",
     "dashboards",  # [dash-D1] dashboard builder (netmon.dashboards)
     "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
     # [1.10] AWS inventory and the cloud map (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md)
-    "aws_inventory",
+    "cloud_inventory",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1). Network tests count
 # `FEATURES` without these, so neither line's additions break the other's count.
 INFRA_FEATURES: tuple[str, ...] = (
     "dashboards",
     "user_teams",
-    "aws_inventory",  # [1.10]
+    "cloud_inventory",  # [1.10]
 )
 # [1.11 stage D] (docs/design-1.11.md §3 rule 4, §7 row D) the five infrastructure area toggles
 # and the management-cmdlets toggle are removed: no setting, no API gate, no runtime switch. An

@@ -22,7 +22,7 @@ _EDGE_OK = {"available", "active", "attached", "associated", "in-use"}
 
 @dataclass(frozen=True)
 class Res:
-    """What the graph needs of one `aws_resources` row."""
+    """What the graph needs of one `cloud_resources` row."""
 
     id: int | None
     account_id: str
@@ -34,6 +34,24 @@ class Res:
     name: str | None
     state: str | None
     data: dict[str, Any] = field(default_factory=dict)
+
+
+# [1.11 stage I] the provider-neutral node kind (api.md CloudGraph `kind`) of each node type
+KIND_OF: dict[str, str] = {
+    "account": "account",
+    "vpc": "network",
+    "subnet": "subnet",
+    "eni": "interface",
+    "instance": "instance",
+    "igw": "gateway",
+    "egress_only_igw": "gateway",
+    "nat_gateway": "gateway",
+    "tgw": "gateway",
+    "tgw_attachment": "gateway",
+    "peering": "gateway",
+    "internet": "internet",
+    "external": "external",
+}
 
 
 def _node(
@@ -49,6 +67,7 @@ def _node(
     return {
         "id": nid,
         "type": type_,
+        "kind": KIND_OF.get(type_, "external"),  # [1.11 stage I]
         "label": label,
         "state": state,
         "resource_id": res.id if res else None,

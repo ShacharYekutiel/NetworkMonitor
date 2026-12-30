@@ -8,6 +8,12 @@ flow collector already keeps: the per-minute conversation summaries `flow_conv_1
 0, kept `flow_raw_retention_hours`). No new table (decision (a) of the owner item, recorded in
 § 15.2.34).
 
+[1.11 stage I] One engine, two sources (docs/design-1.11.md §10, H11): this module is the
+`source=device` half of `/api/flows/search/*`. While `flow_records_enabled` is ON (default OFF)
+the records list and its CSV read the NetFlow raw records `flow_records` inside
+`flow_records_retention_hours` (`source: "records"`, nothing unsearchable); OFF, the
+conversation summaries exactly as in 1.10.
+
 - Basis rule: no / an empty filter → the existing handlers, byte for byte (the API module never
   calls this module then); `exporter = X` naming exactly one exporter (coarse) → the existing
   handlers with that `exporter_id` plus `filter`; any other filter → the conversation summaries
@@ -311,7 +317,7 @@ async def resolve(session: Any, parsed: fl.Parsed, cfg: dict[str, Any]) -> fr.Re
     """Fill `Cmp.resolved` of the device names (exporter, interfaces). Raises FilterInvalid."""
     out = fr.Resolved(parsed, lookup_state="inventory", grammar=G)
     errors: list[fl.FilterError] = []
-    max_exp = fls.num(cfg, "aws_flowlogs_filter_max_expansion")
+    max_exp = fls.num(cfg, "cloud_traffic_filter_max_expansion")
     max_cands = fls.num(cfg, fr.CANDIDATES_KEY)
     for c in fl.comparisons(parsed.ast):
         if c.field not in G.named:
@@ -340,11 +346,11 @@ async def resolve(session: Any, parsed: fl.Parsed, cfg: dict[str, Any]) -> fr.Re
                     fl.FilterError(
                         "too_many_matches",
                         f"'{v.raw}' matches more than {max_exp} interfaces / ids "
-                        "(aws_flowlogs_filter_max_expansion)",
+                        "(cloud_traffic_filter_max_expansion)",
                         v.start,
                         v.end,
                         field=c.field,
-                        setting="aws_flowlogs_filter_max_expansion",
+                        setting="cloud_traffic_filter_max_expansion",
                     )
                 )
             if exp.empty():
@@ -396,12 +402,29 @@ class Window:
     records_since: datetime  # max(since, now − flow_raw_retention_hours)
     clipped: bool
     retention_h: int
+    raw: bool = False  # [1.11 stage I] the NetFlow raw records (`flow_records`)
 
 
-def window(rt: Any, cfg: dict[str, Any], since: datetime, until: datetime) -> Window:
-    ret = storage.retention_values(cfg)[0]
+def window(
+    rt: Any, cfg: dict[str, Any], since: datetime, until: datetime, *, records: bool = False
+) -> Window:
+    """`records`: the records list / CSV (the raw records while `flow_records_enabled` is ON);
+    every other view (top talkers, applications, series) keeps the summaries."""
+    raw = records and storage.records_enabled(cfg)
+    ret = storage.records_retention_h(cfg) if raw else storage.retention_values(cfg)[0]
     boundary = rt.clock.now() - timedelta(hours=ret)
-    return Window(since, until, max(since, boundary), since < boundary, ret)
+    return Window(since, until, max(since, boundary), since < boundary, ret, raw)
+
+
+# [1.11 stage I] the raw records with the summaries' columns (one flow each, never "other")
+RAW_REL = (
+    "(SELECT time, exporter_id, in_if, out_if, src_ip, dst_ip, protocol, src_port, dst_port, "
+    "bytes, packets, 1 AS flows, false AS other FROM flow_records)"
+)
+
+
+def relation(w: Window) -> str:
+    return RAW_REL if w.raw else "flow_conv_1m"
 
 
 def where(res: fr.Resolved, w: Window, ids: list[int]) -> tuple[str, dict[str, Any]]:
@@ -419,6 +442,14 @@ def where(res: fr.Resolved, w: Window, ids: list[int]) -> tuple[str, dict[str, A
 
 async def meta(rt: Any, cfg: dict[str, Any], w: Window, ids: list[int]) -> dict[str, Any]:
     """The answer's window fields and the bytes of the "other" rows (not searchable)."""
+    if w.raw:  # [1.11 stage I] every raw record is searchable
+        return {
+            "records_since": iso(w.records_since),
+            "clipped": w.clipped,
+            "retention_h": w.retention_h,
+            "top_conversations": int(cfg.get("flow_top_conversations") or 500),
+            "unsearched_bytes": 0,
+        }
     async with aws_search.guard(rt, cfg) as s:
         other = (
             await s.execute(
@@ -657,7 +688,8 @@ async def series(
 # ================================================================ records (conversation rows)
 def _hash(res: fr.Resolved, w: Window, ids: list[int], order: str) -> str:
     blob = json.dumps(
-        [fl.normalized(res.ast), w.since.isoformat(), w.until.isoformat(), sorted(ids), order],
+        [fl.normalized(res.ast), w.since.isoformat(), w.until.isoformat(), sorted(ids), order]
+        + (["records"] if w.raw else []),  # [1.11 stage I] a summaries cursor never pages raw
         separators=(",", ":"),
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
@@ -733,7 +765,7 @@ async def page(
                 text(
                     "SELECT c.time, c.exporter_id, c.in_if, c.out_if, c.src_ip, c.dst_ip, "  # noqa: S608
                     "c.protocol, c.src_port, c.dst_port, sum(c.bytes) AS bytes, "
-                    "sum(c.packets) AS packets, sum(c.flows) AS flows FROM flow_conv_1m c "
+                    f"sum(c.packets) AS packets, sum(c.flows) AS flows FROM {relation(w)} c "
                     f"WHERE {cond} GROUP BY {', '.join(KEY_COLS)} ORDER BY {ORDER[order]} "
                     "LIMIT :lim"
                 ),
@@ -810,12 +842,14 @@ async def records(
     services: ServiceMap,
 ) -> dict[str, Any]:
     cfg = await fls.load(session)
-    mx = fls.num(cfg, "aws_flowlogs_search_page_max")
+    mx = fls.num(cfg, "cloud_traffic_search_page_max")
     if not 1 <= limit <= mx:
-        raise validation_error(["query", "limit"], f"must be 1-{mx} (aws_flowlogs_search_page_max)")
+        raise validation_error(
+            ["query", "limit"], f"must be 1-{mx} (cloud_traffic_search_page_max)"
+        )
     s, u = aws_search.parse_range(since, until)
     res = await check(session, filter_, cfg)
-    w = window(rt, cfg, s, u)
+    w = window(rt, cfg, s, u, records=True)
     h = _hash(res, w, ids, order)
     after = decode_cursor(cursor, order, h) if cursor else None
     rows, more = await page(rt, cfg, res, w, ids, order=order, limit=limit, after=after)
@@ -825,7 +859,7 @@ async def records(
         "since": iso(s),
         "until": iso(u),
         **(await meta(rt, cfg, w, ids)),
-        "source": "conversations",
+        "source": "records" if w.raw else "conversations",
         "order": order,
         "items": items,
         "next_cursor": nxt,
@@ -839,12 +873,25 @@ async def records_status(rt: Any, session: Any) -> dict[str, Any]:
     per-minute top-N and the rollup mode (the limits panel)."""
     cfg = await fls.load(session)
     ret = storage.retention_values(cfg)[0]
-    return {
+    out: dict[str, Any] = {
         "retention_h": ret,
         "boundary": iso(rt.clock.now() - timedelta(hours=ret)),
         "top_conversations": int(cfg.get("flow_top_conversations") or 500),
         "rollup": getattr(rt, "flows_rollup", None),
     }
+    # [1.11 stage I] H11: the NetFlow raw records (OFF: `enabled` false, nothing stored)
+    rh = storage.records_retention_h(cfg)
+    flows = getattr(rt, "flows", None)
+    live = flows.raw_records() if flows is not None else {}
+    out["raw_records"] = {
+        "enabled": storage.records_enabled(cfg),
+        "retention_h": rh,
+        "boundary": iso(rt.clock.now() - timedelta(hours=rh)),
+        "max_per_day": int(cfg.get("flow_records_max_per_day") or 10_000_000),
+        "stored_today": int(live.get("stored_today") or 0),
+        "capped": int(live.get("capped") or 0),
+    }
+    return out
 
 
 # ================================================================ CSV
@@ -925,7 +972,7 @@ def export_audit(
 ) -> dict[str, Any]:
     """The `flow_conversations.export` audit details: the request and the row count only."""
     return {
-        "filter": [None, filter_ or ""],  # bounded by aws_flowlogs_filter_max_chars (parsed)
+        "filter": [None, filter_ or ""],  # bounded by cloud_traffic_filter_max_chars (parsed)
         "since": [None, iso(since)],
         "until": [None, iso(until)],
         "exporter_id": [None, exporter_id],
@@ -1052,7 +1099,7 @@ async def _window_query(
     rt: Any, cfg: dict[str, Any], sql: str, params: dict[str, Any]
 ) -> list[Any] | None:
     """A suggestion scan of the recent window (None: timed out / busy)."""
-    since = rt.clock.now() - timedelta(minutes=fls.num(cfg, "aws_flowlogs_suggest_window_min"))
+    since = rt.clock.now() - timedelta(minutes=fls.num(cfg, "cloud_traffic_suggest_window_min"))
     try:
         async with aws_search.guard(rt, cfg, suggest=True) as s:
             return list((await s.execute(text(sql), {**params, "since": since})).all())

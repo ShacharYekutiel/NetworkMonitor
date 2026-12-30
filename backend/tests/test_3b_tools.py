@@ -227,7 +227,7 @@ async def test_every_tool_runs_and_cites(rt: Any, admin: httpx.AsyncClient, asst
         "config_versions": {"device_id": core},
         "config_search": {"text": "ntp server"},
         "list_notification_channels": {},
-        "list_aws_connections": {},  # [1.10.0]
+        "list_cloud_connections": {},  # [1.10.0]
     }
     results: dict[str, tools.ToolRun] = {}
     for name, args in cases.items():
@@ -311,7 +311,7 @@ async def test_secret_markers_never_leave(rt: Any, admin: httpx.AsyncClient, ass
         "config_diff": [{"device_id": core, "from_version_id": vids[0], "to_version_id": vids[1]}],
         "config_search": [{"text": "password"}, {"text": "cipher"}, {"text": MARK}],
         "list_notification_channels": [{}],
-        "list_aws_connections": [{}],  # [1.10.0]
+        "list_cloud_connections": [{}],  # [1.10.0]
         # [idea-S6]
         "list_cloud_resources": [{}], "list_cloud_changes": [{}], "list_infra_objects": [{}],
         "get_infra_status": [{"device_id": core}],
@@ -325,8 +325,8 @@ async def test_secret_markers_never_leave(rt: Any, admin: httpx.AsyncClient, ass
     for name, arg_list in broad.items():
         for args in arg_list:
             # [idea-S6] the infra / AWS inventory tools run under their own features too
-            feats = {**ALL_ON, "aws_inventory": True, "infra_virtualization": True,
-                     "infra_servers": True, "aws_flow_logs": True}  # fmt: skip
+            feats = {**ALL_ON, "cloud_inventory": True, "infra_virtualization": True,
+                     "infra_servers": True, "cloud_traffic": True}  # fmt: skip
             g = gate("rule_draft" if name == "list_notification_channels" else "ask", **feats)
             res = await call(rt, name, args, g=g)
             blob = json.dumps(res.envelope)

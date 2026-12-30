@@ -190,7 +190,9 @@ async def test_no_downtime_move_from_layout_a_to_b(
     await rt.assistant.client.converse(REQ)
     n = await create_network(c, mock)  # step 3
     trust_model(mock)
-    res = (await c.post("/api/aws/connections/test", json={"connection_id": n["id"]})).json()
+    res = (
+        await c.post("/api/cloud/test", json={"target": "connection", "connection_id": n["id"]})
+    ).json()
     assert res["ok"] and f"account {NET_ACCT}" in res["steps"][2]["detail"]
     await rt.assistant.client.converse(REQ)  # unchanged
     # step 4: a failed test changes nothing
@@ -207,8 +209,8 @@ async def test_no_downtime_move_from_layout_a_to_b(
     await rt.assistant.client.converse(REQ)
     assert rt.assistant.aws_status()["access_mode"] == "assume_role"
     # step 6: set as default; delete the old one once nothing uses it
-    r = await c.post(f"/api/aws/connections/{n['id']}/default")
+    r = await c.post(f"/api/cloud/connections/{n['id']}/default")
     assert r.status_code == 200 and r.json()[0]["name"] == "Network account"
-    assert (await c.delete(f"/api/aws/connections/{d['id']}")).status_code == 204
+    assert (await c.delete(f"/api/cloud/connections/{d['id']}")).status_code == 204
     await rt.assistant.client.converse(REQ)
     assert rt.assistant.state() == "ready"

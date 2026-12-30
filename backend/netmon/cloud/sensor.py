@@ -1,10 +1,13 @@
-"""[1.10 M8] The `aws_tgw_attachment` sensor (architecture § 15.2.7): the state of one transit
-gateway attachment from the last inventory refresh. No AWS call: it reads the stored row.
+"""[1.10 M8, 1.11 stage I] The cloud resource-state sensor `cloud_resource_state` (architecture
+§ 15.2.7; 1.10's `aws_tgw_attachment`, migration 0055): the state of one cloud resource from the
+last inventory refresh. No cloud call: it reads the stored row.
 
-Status: down unless `available` (channel `available` 1 / 0, down below 1); down when the
-attachment is not in the inventory or was deleted. While `aws_inventory` is OFF the sensor reports
-a warning that says so (never an error, never an AWS call); a refresh whose attachment call failed
-makes the state a warning "may be out of date".
+Config: `provider` (`aws`), `resource_type` (one of `UP_STATES[provider]`), `account_id`,
+`resource_id`, `location` (optional: any location of the account). Status: down unless the
+state is the type's "up" state (channel `available` 1 / 0, down below 1); down when the resource
+is not in the inventory or was deleted. While `cloud_inventory` is OFF the sensor reports a
+warning that says so (never an error, never a cloud call); a refresh whose call for this type
+failed makes the state a warning "may be out of date".
 
 The check plugins get no database handle (`CheckContext`): the collector binds its runtime here
 while it runs, i.e. while the feature is ON (`bind` / `unbind`, coordinator option A,
@@ -19,9 +22,19 @@ from sqlalchemy import text
 
 from netmon.poller.types import CheckContext, CheckResult
 
-TYPE = "aws_tgw_attachment"
-FEATURE = "aws_inventory"
-ACTION = "ec2:DescribeTransitGatewayAttachments"
+TYPE = "cloud_resource_state"
+FEATURE = "cloud_inventory"
+# provider → resource type → (the "up" state, the inventory call whose failure makes it stale)
+UP_STATES: dict[str, dict[str, tuple[str, str]]] = {
+    "aws": {
+        "tgw_attachment": ("available", "ec2:DescribeTransitGatewayAttachments"),
+        "tgw": ("available", "ec2:DescribeTransitGateways"),
+        "nat_gateway": ("available", "ec2:DescribeNatGateways"),
+        "instance": ("running", "ec2:DescribeInstances"),
+    }
+}
+NAMES = {"tgw_attachment": "attachment", "tgw": "transit gateway", "nat_gateway": "NAT gateway",
+         "instance": "instance"}  # fmt: skip
 _rt: Any = None
 
 
@@ -41,38 +54,49 @@ async def run(ctx: CheckContext) -> CheckResult:
     rt = _rt
     if rt is None or not rt.features.enabled(FEATURE):
         return CheckResult(
-            True, "The AWS inventory is OFF: no state to show", status_override="warning"
+            True, "The cloud inventory is OFF: no state to show", status_override="warning"
         )
+    provider = str(ctx.config.get("provider") or "aws")
+    rtype = str(ctx.config.get("resource_type") or "tgw_attachment")
+    spec = UP_STATES.get(provider, {}).get(rtype)
+    if spec is None:
+        return CheckResult(False, f"{provider} {rtype}: not a resource with a known state")
+    up_state, action = spec
     account = str(ctx.config.get("account_id") or "")
-    att = str(ctx.config.get("attachment_id") or "")
-    region = ctx.config.get("region") or None
+    rid = str(ctx.config.get("resource_id") or "")
+    location = ctx.config.get("location") or None
     q = (
-        "SELECT region, name, state, deleted_at FROM aws_resources WHERE type = 'tgw_attachment' "
-        "AND account_id = :a AND resource_id = :r"
-        + (" AND region = :g" if region else "")
+        "SELECT location, name, state, deleted_at FROM cloud_resources WHERE provider = :p "
+        "AND type = :t AND account_id = :a AND resource_id = :r"
+        + (" AND location = :g" if location else "")
         + " ORDER BY deleted_at NULLS FIRST, last_seen DESC LIMIT 1"
     )
-    params = {"a": account, "r": att, **({"g": region} if region else {})}
+    params = {"p": provider, "t": rtype, "a": account, "r": rid,
+              **({"g": location} if location else {})}  # fmt: skip
     async with rt.sessionmaker() as s:
         row = (await s.execute(text(q), params)).mappings().first()
         st = (
             await s.execute(
-                text("SELECT status FROM aws_accounts WHERE account_id = :a"), {"a": account}
+                text("SELECT status FROM cloud_accounts WHERE provider = :p AND account_id = :a"),
+                {"p": provider, "a": account},
             )
         ).scalar()
     if row is None:
-        return CheckResult(False, f"{att} is not in the AWS inventory of account {account}")
+        return CheckResult(False, f"{rid} is not in the cloud inventory of account {account}")
     if row["deleted_at"] is not None:
-        return CheckResult(False, f"{att} was deleted", values={"available": 0.0})
+        return CheckResult(False, f"{rid} was deleted", values={"available": 0.0})
     state = str(row["state"] or "unknown")
-    up = state == "available"
-    label = f"{row['name']} ({att})" if row["name"] else att
+    up = state == up_state
+    label = f"{row['name']} ({rid})" if row["name"] else rid
     status = st if isinstance(st, dict) else (json.loads(st) if st else {})
-    reg = ((status or {}).get("regions") or {}).get(row["region"]) or {}
-    stale = ACTION in (reg.get("errors") or {}) or "tgw_attachment" in (reg.get("truncated") or [])
+    reg = ((status or {}).get("regions") or {}).get(row["location"]) or {}
+    stale = action in (reg.get("errors") or {}) or rtype in (reg.get("truncated") or [])
     msg = f"{label}: {state}"
     if stale:
-        msg += " (may be out of date: the last inventory refresh could not read attachments)"
+        msg += (
+            f" (may be out of date: the last inventory refresh could not read "
+            f"{NAMES.get(rtype, rtype)}s)"
+        )
     if not up:  # down with the state in the message (a threshold line would hide it)
         return CheckResult(False, msg, values={"available": 0.0})
     return CheckResult(

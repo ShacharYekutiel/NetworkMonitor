@@ -25,8 +25,11 @@ CLEANUP_AFTER_DAYS = 30
 # paths a bearer token may never reach (a token cannot mint tokens or change users/passwords)
 # [3b] the assistant and the AI features are session-only (questions cost money and belong
 # to a person; api.md "[3b] Phase 3b contract")
+# [1.11 stage I] the AWS configuration moved from `/api/aws/*` to the cloud layer: its paths stay
+# session-only (`/api/aws/` itself no longer exists; kept so an old client's token still gets 403)
 BARRED_PREFIXES = ("/api/auth/", "/api/users", "/api/tokens", "/api/assistant", "/api/incidents",
-                   "/api/aws/")  # fmt: skip
+                   "/api/aws/", "/api/cloud/connections", "/api/cloud/external-id",
+                   "/api/cloud/traffic/", "/api/cloud/test")  # fmt: skip
 BARRED_PATHS = ("/api/users", "/api/tokens", "/api/device-templates/user")
 
 

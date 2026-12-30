@@ -24,9 +24,20 @@ DEFAULTS: dict[str, Any] = {
     # Flows page's device scope). OFF by default: new features are opt-in, and with it OFF the
     # device scope's screens and APIs stay exactly as in 1.9 (architecture § 15.2.34).
     "flows_device_search_enabled": False,
+    # [1.11 stage I] H11: NetFlow / IPFIX / sFlow raw records (table `flow_records`), one row per
+    # decoded record, for the device source of the one search engine. OFF by default (new
+    # features are opt-in; OFF = ingest and every view exactly as 1.10). Bounded twice, both
+    # settings: the retention (`flow_records_retention_hours`, default 24 h = the conversation
+    # summaries' default, so a search covers the same day) and a daily cap
+    # (`flow_records_max_per_day`, default 10 000 000 ≈ 115 records/s all day: a few GB a day on
+    # disk; over the cap the record is still summarised, only its raw row is dropped and counted).
+    "flow_records_enabled": False,
+    "flow_records_retention_hours": 24,
+    "flow_records_max_per_day": 10_000_000,
 }
 KEYS = tuple(DEFAULTS)
 RETENTION_KEYS = (
+    "flow_records_retention_hours",  # [1.11 stage I]
     "flow_raw_retention_hours",
     "flow_minute_retention_hours",
     "flow_rollup_retention_days",
@@ -37,6 +48,8 @@ RUNTIME_KEYS = (
     "flow_top_hosts",
     "flow_top_apps",
     "flow_app_overrides",
+    "flow_records_enabled",  # [1.11 stage I]
+    "flow_records_max_per_day",
 )
 
 
@@ -66,6 +79,9 @@ class FlowSettingsMixin(BaseModel):
     flow_rollup_retention_days: int | None = Field(default=None, ge=7, le=400)
     flow_app_overrides: list[AppOverride] | None = Field(default=None, max_length=200)
     flows_device_search_enabled: bool | None = None
+    flow_records_enabled: bool | None = None  # [1.11 stage I] H11
+    flow_records_retention_hours: int | None = Field(default=None, ge=1, le=720)
+    flow_records_max_per_day: int | None = Field(default=None, ge=10_000, le=1_000_000_000)
 
 
 def values_of(stored: dict[str, Any]) -> dict[str, Any]:

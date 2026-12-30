@@ -1,8 +1,8 @@
 """[1.10.0 search] Searches over the record store (architecture § 15.2.26 / § 15.2.27).
 
 - `guard`: every records query, suggestion and export page runs in its own READ ONLY transaction
-  with `statement_timeout` set locally (`aws_flowlogs_search_timeout_ms`, or the suggest timeout)
-  under a process-wide semaphore of `aws_flowlogs_search_concurrency`; a cancelled statement →
+  with `statement_timeout` set locally (`cloud_traffic_search_timeout_ms`, or the suggest timeout)
+  under a process-wide semaphore of `cloud_traffic_search_concurrency`; a cancelled statement →
   `503 search_timeout`, no slot within the timeout → `503 search_busy`.
 - SQL: fixed fragments from this module and `filtersql` only (columns, operators, `ORDER BY`
   from enums); every value is a bind parameter.
@@ -86,11 +86,11 @@ EXPORT_PAGE = 2000
 
 
 # ================================================================ errors / filter checks
-ERRORS_KEY = "aws_flowlogs_filter_errors_max"  # [1.10.0] was FilterInvalid's own cut (20)
+ERRORS_KEY = "cloud_traffic_filter_errors_max"  # [1.10.0] was FilterInvalid's own cut (20)
 
 
 def filter_invalid(e: fl.FilterInvalid, cfg: dict[str, Any] | None = None) -> ApiError:
-    """422 `filter_invalid`: at most `aws_flowlogs_filter_errors_max` errors in `details`; when
+    """422 `filter_invalid`: at most `cloud_traffic_filter_errors_max` errors in `details`; when
     there were more, the error object says how many (`details_total`, additive)."""
     first = e.errors[0].message.split(" (did you mean")[0] if e.errors else "Invalid filter"
     mx = fls.num(cfg or {}, ERRORS_KEY)
@@ -155,13 +155,13 @@ def timeout_error(ms: int, setting: str) -> ApiError:
 @contextlib.asynccontextmanager
 async def guard(rt: Any, cfg: dict[str, Any], *, suggest: bool = False) -> AsyncIterator[Any]:
     """A read-only session with a local statement timeout, under the concurrency limit."""
-    setting = "aws_flowlogs_suggest_timeout_ms" if suggest else "aws_flowlogs_search_timeout_ms"
+    setting = "cloud_traffic_suggest_timeout_ms" if suggest else "cloud_traffic_search_timeout_ms"
     ms = fls.num(cfg, setting)
     deadline = DEADLINE.get()
     if deadline is not None:
         left = int((deadline - time.monotonic()) * 1000)
         ms = min(ms, max(MIN_TIMEOUT_MS, left))
-    sem = _slots(rt, fls.num(cfg, "aws_flowlogs_search_concurrency"))
+    sem = _slots(rt, fls.num(cfg, "cloud_traffic_search_concurrency"))
     try:
         await asyncio.wait_for(sem.acquire(), ms / 1000)
     except TimeoutError:
@@ -169,8 +169,8 @@ async def guard(rt: Any, cfg: dict[str, Any], *, suggest: bool = False) -> Async
             503,
             "search_busy",
             "Too many flow searches are running; try again, or raise "
-            "aws_flowlogs_search_concurrency.",
-            [{"setting": "aws_flowlogs_search_concurrency"}],
+            "cloud_traffic_search_concurrency.",
+            [{"setting": "cloud_traffic_search_concurrency"}],
         ) from None
     try:
         async with rt.sessionmaker() as s:
@@ -272,7 +272,7 @@ class Decorator:
             for r in await s.execute(
                 text(
                     "SELECT cloud_key, if_index, eni_id, subnet_id, instance_id, vpc_id, "
-                    "account_id, region FROM aws_flow_interfaces WHERE cloud_key = ANY(:k)"
+                    "account_id, region FROM cloud_traffic_interfaces WHERE cloud_key = ANY(:k)"
                 ),
                 {"k": cks},
             ):
@@ -438,7 +438,7 @@ async def page(
         rows = (
             await s.execute(
                 text(
-                    f"SELECT {RECORD_COLS} FROM aws_flow_records r WHERE {cond} "  # noqa: S608
+                    f"SELECT {RECORD_COLS} FROM cloud_traffic_records r WHERE {cond} "  # noqa: S608
                     f"ORDER BY {ORDER[order]} LIMIT :lim"
                 ),
                 params,
@@ -461,9 +461,11 @@ async def records(
     cursor: str | None,
 ) -> dict[str, Any]:
     cfg = await fls.load(session)
-    mx = fls.num(cfg, "aws_flowlogs_search_page_max")
+    mx = fls.num(cfg, "cloud_traffic_search_page_max")
     if not 1 <= limit <= mx:
-        raise validation_error(["query", "limit"], f"must be 1-{mx} (aws_flowlogs_search_page_max)")
+        raise validation_error(
+            ["query", "limit"], f"must be 1-{mx} (cloud_traffic_search_page_max)"
+        )
     s, u = parse_range(since, until)
     res = await check(rt, session, filter_, cfg)
     w = window(rt, cfg, s, u)
@@ -536,7 +538,7 @@ async def talkers(
     sides = {"src": ["src"], "dst": ["dst"], "both": ["src", "dst"]}[side]
     rel = " UNION ALL ".join(
         f"SELECT COALESCE(r.pkt_{x}_ip, r.{x}_ip) AS ip, r.bytes, r.packets FROM "  # noqa: S608
-        f"aws_flow_records r WHERE {cond}"
+        f"cloud_traffic_records r WHERE {cond}"
         for x in sides
     )
     lim = " ORDER BY b DESC, p DESC, ip LIMIT :lim" if group == "ip" else ""
@@ -585,7 +587,7 @@ async def applications(
         stream = await s.stream(
             text(
                 "SELECT r.protocol, r.src_port, r.dst_port, sum(r.bytes) AS b, "
-                f"sum(r.packets) AS p, count(*) AS f FROM aws_flow_records r WHERE {cond} "  # noqa: S608
+                f"sum(r.packets) AS p, count(*) AS f FROM cloud_traffic_records r WHERE {cond} "  # noqa: S608
                 "GROUP BY 1, 2, 3"
             ),
             params,
@@ -637,7 +639,10 @@ async def conversations(
         total = int(
             (
                 await s.execute(
-                    text(f"SELECT coalesce(sum(r.bytes), 0) FROM aws_flow_records r WHERE {cond}"),  # noqa: S608
+                    text(
+                        "SELECT coalesce(sum(r.bytes), 0) FROM cloud_traffic_records r WHERE "
+                        f"{cond}"
+                    ),  # noqa: S608
                     params,
                 )
             ).scalar()
@@ -650,7 +655,7 @@ async def conversations(
                     "AS in_if, CASE WHEN r.direction = 1 THEN r.if_index ELSE 0 END AS out_if, "
                     "host(r.src_ip) AS src, host(r.dst_ip) AS dst, r.protocol, r.src_port, "
                     "r.dst_port, sum(r.bytes) AS b, sum(r.packets) AS p, count(*) AS f FROM "
-                    f"aws_flow_records r WHERE {cond} GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 "  # noqa: S608
+                    f"cloud_traffic_records r WHERE {cond} GROUP BY 1, 2, 3, 4, 5, 6, 7, 8 "  # noqa: S608
                     "ORDER BY b DESC, p DESC, src, dst LIMIT :lim"
                 ),
                 {**params, "lim": limit},
@@ -723,7 +728,7 @@ async def series(
             (
                 await s.execute(
                     text(
-                        "SELECT EXISTS (SELECT 1 FROM aws_flow_records r WHERE "  # noqa: S608
+                        "SELECT EXISTS (SELECT 1 FROM cloud_traffic_records r WHERE "  # noqa: S608
                         f"{cond} AND r.end_ts - r.start_ts > interval '90 seconds')"
                     ),
                     params,
@@ -736,7 +741,7 @@ async def series(
                 text(
                     "SELECT date_bin(make_interval(secs => :bs), r.start_ts, TIMESTAMPTZ "
                     "'2000-01-01') AS b, CASE WHEN r.direction = 1 THEN 'out' ELSE 'in' END AS d, "
-                    f"sum(r.bytes) AS v FROM aws_flow_records r WHERE {cond} "  # noqa: S608
+                    f"sum(r.bytes) AS v FROM cloud_traffic_records r WHERE {cond} "  # noqa: S608
                     "GROUP BY 1, 2"
                 ),
                 {**params, "bs": bs},
@@ -789,7 +794,7 @@ async def breakdown(
             await s.execute(
                 text(
                     f"SELECT {keys}, sum(r.bytes) AS b, sum(r.packets) AS p, count(*) AS f "  # noqa: S608
-                    f"FROM aws_flow_records r WHERE {cond} GROUP BY 1, 2, 3, 4"
+                    f"FROM cloud_traffic_records r WHERE {cond} GROUP BY 1, 2, 3, 4"
                 ),
                 params,
             )
@@ -798,7 +803,7 @@ async def breakdown(
     ifs: dict[tuple[str, int], tuple[str | None, str | None]] = {}
     if by in ("subnet", "eni"):
         for r in await session.execute(
-            text("SELECT cloud_key, eni_id, if_index, subnet_id FROM aws_flow_interfaces")
+            text("SELECT cloud_key, eni_id, if_index, subnet_id FROM cloud_traffic_interfaces")
         ):
             ifs[(str(r.cloud_key), int(r.if_index))] = (r.eni_id, r.subnet_id)
     srcnames = {r["id"]: r["name"] for r in await srcs.list_rows(session)}
@@ -940,7 +945,7 @@ def export_audit(
 ) -> dict[str, Any]:
     """The `flow_records.export` audit details: the request and the row count, never content."""
     return {
-        "filter": [None, filter_ or ""],  # bounded by aws_flowlogs_filter_max_chars (parsed)
+        "filter": [None, filter_ or ""],  # bounded by cloud_traffic_filter_max_chars (parsed)
         "since": [None, iso(since)],
         "until": [None, iso(until)],
         "action": [None, action or "all"],
@@ -1030,7 +1035,7 @@ async def suggest(
                 "account": "account_id",
             }[field]
             table = (
-                "aws_flow_interfaces"
+                "cloud_traffic_interfaces"
                 if field in ("instance", "eni", "subnet")
                 else "flow_exporters"
             )
@@ -1063,15 +1068,15 @@ async def suggest(
     if field in fl.IP_FIELDS:
         for r in await session.execute(
             text(
-                "SELECT host(ip) AS ip, eni_id FROM aws_flow_addresses WHERE host(ip) LIKE :p "
-                "ESCAPE '\\' ORDER BY last_seen DESC LIMIT :n"
+                "SELECT host(ip) AS ip, interface_id AS eni_id FROM cloud_addresses WHERE origin "
+                "<> 'inventory' AND host(ip) LIKE :p ESCAPE '\\' ORDER BY last_seen DESC LIMIT :n"
             ),
             {"p": _like(q), "n": limit},
         ):
             items.append(_item(field, r.ip, r.ip, "ip", None, r.eni_id, "value"))
         cols = {"src_ip": ["src_ip"], "dst_ip": ["dst_ip"], "ip": ["src_ip", "dst_ip"]}[field]
         sql = " UNION ALL ".join(
-            f"SELECT r.{c} AS ip, r.bytes FROM aws_flow_records r WHERE "  # noqa: S608
+            f"SELECT r.{c} AS ip, r.bytes FROM cloud_traffic_records r WHERE "  # noqa: S608
             f"r.start_ts >= :since AND r.log_status = 0 AND host(r.{c}) LIKE :p ESCAPE '\\'"
             for c in cols
         )
@@ -1095,7 +1100,7 @@ async def suggest(
             "port": ["src_port", "dst_port"],
         }[field]
         sql = " UNION ALL ".join(
-            f"SELECT r.{c} AS port, r.protocol, r.bytes FROM aws_flow_records r WHERE "  # noqa: S608
+            f"SELECT r.{c} AS port, r.protocol, r.bytes FROM cloud_traffic_records r WHERE "  # noqa: S608
             f"r.start_ts >= :since AND r.log_status = 0 AND CAST(r.{c} AS text) LIKE :p"
             for c in cols
         )
@@ -1124,7 +1129,7 @@ async def _window_query(
     rt: Any, cfg: dict[str, Any], sql: str, params: dict[str, Any]
 ) -> list[Any] | None:
     """A suggestion scan of the recent window (None: timed out / busy: what we have so far)."""
-    since = rt.clock.now() - timedelta(minutes=fls.num(cfg, "aws_flowlogs_suggest_window_min"))
+    since = rt.clock.now() - timedelta(minutes=fls.num(cfg, "cloud_traffic_suggest_window_min"))
     try:
         async with guard(rt, cfg, suggest=True) as s:
             return list((await s.execute(text(sql), {**params, "since": since})).all())

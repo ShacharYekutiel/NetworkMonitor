@@ -1,5 +1,5 @@
 """[1.10.0] Read-only assistant tool over the shared AWS connections (api.md § [3b] Tools,
-architecture § 15.1.19): `list_aws_connections`.
+architecture § 15.1.19): `list_cloud_connections`.
 
 Admins only (the connections are admin configuration, `/api/aws/*` is admin-only): another role
 gets `feature_disabled`. An explicit projection: name, default, auth mode, region, proxy mode,
@@ -53,7 +53,7 @@ def _cert(v: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-async def list_aws_connections(ctx: ToolCtx, a: NoArgs) -> ToolOutput:
+async def list_cloud_connections(ctx: ToolCtx, a: NoArgs) -> ToolOutput:
     from netmon.aws import connections as conns
 
     if ctx.role != "admin":
@@ -62,7 +62,7 @@ async def list_aws_connections(ctx: ToolCtx, a: NoArgs) -> ToolOutput:
         text(
             "SELECT id, name, is_default, auth_mode, region, proxy_mode, proxy_url, "
             "endpoint_overrides, settings, aad_scope, last_test, created_at, updated_at "
-            "FROM aws_connections ORDER BY is_default DESC, lower(name), id LIMIT :n"
+            "FROM cloud_connections ORDER BY is_default DESC, lower(name), id LIMIT :n"
         ),
         {"n": MAX_ROWS + 1},
     )
@@ -118,12 +118,12 @@ async def list_aws_connections(ctx: ToolCtx, a: NoArgs) -> ToolOutput:
 
 register(
     ToolDef(
-        "list_aws_connections",
+        "list_cloud_connections",
         "The shared AWS connections (admins only): name, default, auth mode, region, proxy mode, "
         "endpoint override hosts, consumers, last Test result and AWS account, certificate "
         "expiry, credential-chain state. Read-only; never secrets.",
         NoArgs,
-        list_aws_connections,
+        list_cloud_connections,
         gate=feature_gate("assistant"),
         untrusted=("name",),
     )

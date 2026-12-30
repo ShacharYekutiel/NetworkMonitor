@@ -70,19 +70,20 @@ async def test_no_secret_anywhere(
     a = await create_ak(c, mock, "Keys", session_token=TOKEN)
     n = await create_network(c, mock)
     leaf_key = _key_body(pki_file(mock, "leaf-rsa.key"))
-    await call("POST", f"/api/aws/connections/{n['id']}/cert/csr", json={"common_name": "x"})
-    await call("POST", "/api/aws/connections/test", json={"connection_id": a["id"]})
+    await call("POST", f"/api/cloud/connections/{n['id']}/cert/csr", json={"common_name": "x"})
+    await call("POST", "/api/cloud/test", json={"target": "connection", "connection_id": a["id"]})
     mock.mode("unable_to_assume", "sessions", times=1)
-    await call("POST", "/api/aws/connections/test", json={"connection_id": n["id"]})
+    await call("POST", "/api/cloud/test", json={"target": "connection", "connection_id": n["id"]})
     trust_model(mock)
     await call(
-        "POST", "/api/aws/connections/test",
-        json={"connection_id": n["id"], "access": hop_access()},
+        "POST", "/api/cloud/test",
+        json={"target": "connection", "connection_id": n["id"], "access": hop_access()},
     )  # fmt: skip
-    await call("PATCH", f"/api/aws/connections/{a['id']}", json={"secret_access_key": SECRET_NEW})
+    await call("PATCH", f"/api/cloud/connections/{a['id']}", json={"secret_access_key": SECRET_NEW})
     await call(
-        "POST", f"/api/aws/connections/{n['id']}/policies",
-        json={"role_arn": BEDROCK_ROLE, "external_id": EXT_ID},
+        "POST", "/api/cloud/policy",
+        json={"for": "connection", "connection_id": n["id"], "role_arn": BEDROCK_ROLE,
+              "external_id": EXT_ID},
     )  # fmt: skip
     # the assistant onto the RA connection with a hop (its endpoint overrides removed first:
     # another key would sign for them, `credentials_required_for_endpoint_change`)
@@ -93,8 +94,8 @@ async def test_no_secret_anywhere(
         json={**body, "connection_id": n["id"], "access": hop_access()},
     )  # fmt: skip
     assert r.status_code == 200, r.text
-    a_url, n_url = f"/api/aws/connections/{a['id']}", f"/api/aws/connections/{n['id']}"
-    for url in ("/api/aws/connections", a_url, n_url, "/api/assistant/settings", "/api/settings"):
+    a_url, n_url = f"/api/cloud/connections/{a['id']}", f"/api/cloud/connections/{n['id']}"
+    for url in ("/api/cloud/connections", a_url, n_url, "/api/assistant/settings", "/api/settings"):
         await call("GET", url)
     audit_json = (await c.get("/api/audit", params={"page_size": 500})).json()["items"]
     audit_csv = (await c.get("/api/audit/export.csv")).text

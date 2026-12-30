@@ -191,7 +191,7 @@ def _row(m: Any) -> dict[str, Any]:
 
 _SELECT = (
     "SELECT id, name, is_default, auth_mode, region, proxy_mode, proxy_url, endpoint_overrides, "
-    "settings, aad_scope, last_test, created_at, updated_at FROM aws_connections"
+    "settings, aad_scope, last_test, created_at, updated_at FROM cloud_connections"
 )
 
 
@@ -239,7 +239,7 @@ async def insert(session: Any, row: dict[str, Any]) -> dict[str, Any]:
     p["is_default"] = not has_default
     res = await session.execute(
         text(
-            "INSERT INTO aws_connections (name, is_default, auth_mode, region, proxy_mode, "
+            "INSERT INTO cloud_connections (name, is_default, auth_mode, region, proxy_mode, "
             "proxy_url, endpoint_overrides, settings, aad_scope, last_test) VALUES (:name, "
             ":is_default, :auth_mode, :region, :proxy_mode, :proxy_url, "
             "CAST(:endpoint_overrides AS jsonb), CAST(:settings AS jsonb), :aad_scope, "
@@ -258,7 +258,7 @@ async def update(session: Any, row: dict[str, Any]) -> None:
     p["id"] = row["id"]
     await session.execute(
         text(
-            "UPDATE aws_connections SET name = :name, auth_mode = :auth_mode, region = :region, "
+            "UPDATE cloud_connections SET name = :name, auth_mode = :auth_mode, region = :region, "
             "proxy_mode = :proxy_mode, proxy_url = :proxy_url, endpoint_overrides = "
             "CAST(:endpoint_overrides AS jsonb), settings = CAST(:settings AS jsonb), last_test = "
             "CAST(:last_test AS jsonb), updated_at = now() WHERE id = :id"
@@ -269,25 +269,25 @@ async def update(session: Any, row: dict[str, Any]) -> None:
 
 async def set_last_test(session: Any, conn_id: int, last_test: dict[str, Any]) -> None:
     await session.execute(
-        text("UPDATE aws_connections SET last_test = CAST(:t AS jsonb) WHERE id = :id"),
+        text("UPDATE cloud_connections SET last_test = CAST(:t AS jsonb) WHERE id = :id"),
         {"t": json.dumps(last_test), "id": conn_id},
     )
 
 
 async def delete(session: Any, conn_id: int) -> None:
-    await session.execute(text("DELETE FROM aws_connections WHERE id = :id"), {"id": conn_id})
+    await session.execute(text("DELETE FROM cloud_connections WHERE id = :id"), {"id": conn_id})
 
 
 async def set_default(session: Any, conn_id: int) -> None:
-    await session.execute(text("UPDATE aws_connections SET is_default = false WHERE is_default"))
+    await session.execute(text("UPDATE cloud_connections SET is_default = false WHERE is_default"))
     await session.execute(
-        text("UPDATE aws_connections SET is_default = true WHERE id = :id"), {"id": conn_id}
+        text("UPDATE cloud_connections SET is_default = true WHERE id = :id"), {"id": conn_id}
     )
 
 
 async def name_taken(session: Any, name: str, exclude_id: int | None = None) -> bool:
     res = await session.execute(
-        text("SELECT 1 FROM aws_connections WHERE lower(name) = lower(:n) AND id <> :x"),
+        text("SELECT 1 FROM cloud_connections WHERE lower(name) = lower(:n) AND id <> :x"),
         {"n": name, "x": exclude_id or 0},
     )
     return res.first() is not None
@@ -827,7 +827,7 @@ async def used_by(session: Any, row: dict[str, Any], *, assistant_on: bool) -> l
                 "access_mode": src["access"]["mode"],
             }
         )
-    # [1.10] inventory accounts that name the connection (aws_accounts.connection_id is
+    # [1.10] inventory accounts that name the connection (cloud_accounts.connection_id is
     # ON DELETE RESTRICT: listed here, a delete answers 409 instead of a database error)
     from netmon.cloud.accounts import using_connection
 
@@ -842,7 +842,8 @@ async def flowlog_sources_of(
     default with `connection_id: null`)."""
     res = await session.execute(
         text(
-            "SELECT id, name, access, enabled FROM aws_flowlog_sources WHERE (connection_id = :id "
+            "SELECT id, name, access, enabled FROM cloud_traffic_sources WHERE (connection_id = "
+            ":id "
             "OR (connection_id IS NULL AND :is_default))"
             + (" AND enabled" if enabled_only else "")
             + " ORDER BY name, id"

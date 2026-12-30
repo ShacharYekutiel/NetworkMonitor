@@ -108,7 +108,7 @@ async def run_once(rt: Runtime) -> dict[str, int]:
     from netmon.flows import storage as flow_storage
 
     out.update(await flow_storage.run_retention(rt, flow_settings.values_of(cfg)))
-    # [1.10.0 search] the flow-log record store: partitions ahead while `aws_flow_logs` is ON,
+    # [1.10.0 search] the flow-log record store: partitions ahead while `cloud_traffic` is ON,
     # old records removed whatever the features (records never outlive their retention)
     try:
         from netmon.aws.flowlogs import rawstore

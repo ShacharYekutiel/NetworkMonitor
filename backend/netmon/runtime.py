@@ -317,12 +317,12 @@ class Runtime:
         from netmon.aws.flowlogs import rawstore
 
         await rawstore.run_bootstrap(self)
-        # [1.10.0] part 2: VPC Flow Logs collector (runs while `aws_flow_logs` is ON)
+        # [1.10.0] part 2: VPC Flow Logs collector (runs while `cloud_traffic` is ON)
         from netmon.aws.flowlogs.service import FlowLogCollector
 
         self.flowlogs = FlowLogCollector(self)
         self.features.register(self.flowlogs)
-        # [1.10] AWS inventory collector (runs while `aws_inventory` is ON)
+        # [1.10] AWS inventory collector (runs while `cloud_inventory` is ON)
         from netmon.cloud.inventory import InventoryCollector
 
         self.cloud = InventoryCollector(self)

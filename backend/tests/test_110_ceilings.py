@@ -31,7 +31,7 @@ from tests.flowlogs_helpers import feats
 from tests.test_3b_tools import ALL_ON, call
 from tests.test_assistant_flow_tools import g
 
-CLOUD = {**ALL_ON, "aws_flow_logs": True}
+CLOUD = {**ALL_ON, "cloud_traffic": True}
 
 # key -> (old constant = default, minimum, maximum)
 OLD: dict[str, tuple[int, int, int]] = {
@@ -41,9 +41,9 @@ OLD: dict[str, tuple[int, int, int]] = {
     "assistant_flow_filter_errors_max": (10, 1, 100),
     "assistant_flow_candidates_max": (10, 1, 100),
     "assistant_flow_resolved_items_max": (20, 1, 1000),
-    "aws_flowlogs_filter_errors_max": (20, 1, 1000),
-    "aws_flowlogs_filter_candidates_max": (10, 1, 1000),
-    "aws_flowlogs_lookup_max": (100, 1, 10_000),
+    "cloud_traffic_filter_errors_max": (20, 1, 1000),
+    "cloud_traffic_filter_candidates_max": (10, 1, 1000),
+    "cloud_traffic_lookup_max": (100, 1, 10_000),
     "poll_write_failure_event_every_s": (3600, 60, 86_400),
     "update_check_notes_max_chars": (4000, 500, 100_000),
     "update_check_timeout_s": (20, 5, 300),
@@ -79,8 +79,8 @@ def test_defaults_are_the_old_constants_with_ranges_and_reasons() -> None:
     # the module registries agree with the schema
     for key, (lo, hi) in {**flowlimits.LIMITS, **certs.LIMITS, **tp.LIMITS, **uc.LIMITS}.items():
         assert OLD[key][1:] == (lo, hi), key
-    for key in ("aws_flowlogs_filter_errors_max", "aws_flowlogs_filter_candidates_max",
-                "aws_flowlogs_lookup_max"):  # fmt: skip
+    for key in ("cloud_traffic_filter_errors_max", "cloud_traffic_filter_candidates_max",
+                "cloud_traffic_lookup_max"):  # fmt: skip
         assert fls.LIMITS[key][:3] == OLD[key], key
     assert guard.LIMITS["poll_write_failure_event_every_s"] == (60, 86_400)
 
@@ -251,15 +251,17 @@ def test_export_audit_keeps_the_whole_filter() -> None:
 async def test_filter_errors_max_cuts_and_says_so(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     bad = "port = x AND port = y AND port = z"
-    r = await admin.get("/api/flows/cloud/filter", params={"filter": bad})
+    r = await admin.get("/api/flows/search/filter", params={"source": "cloud", "filter": bad})
     assert r.status_code == 422
     err = r.json()["error"]
     assert len(err["details"]) == 3 and "details_total" not in err  # not cut: shape unchanged
-    r = await admin.put("/api/settings", json={"aws_flowlogs_filter_errors_max": 2})
+    r = await admin.put("/api/settings", json={"cloud_traffic_filter_errors_max": 2})
     assert r.status_code == 200, r.text
-    err = (await admin.get("/api/flows/cloud/filter", params={"filter": bad})).json()["error"]
+    err = (
+        await admin.get("/api/flows/search/filter", params={"source": "cloud", "filter": bad})
+    ).json()["error"]
     assert len(err["details"]) == 2 and err["details_total"] == 3
 
 
@@ -269,15 +271,19 @@ async def test_filter_candidates_max_cuts_and_says_so(
 ) -> None:
     from tests.test_flowlogs_search import _inventory
 
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     rt.cloud_lookup = _inventory()
     try:
         q = {"filter": "instance = dup"}
-        (e,) = (await admin.get("/api/flows/cloud/filter", params=q)).json()["error"]["details"]
+        (e,) = (
+            await admin.get("/api/flows/search/filter", params={**q, "source": "cloud"})
+        ).json()["error"]["details"]
         assert len(e["candidates"]) == 2 and "candidates_total" not in e
-        r = await admin.put("/api/settings", json={"aws_flowlogs_filter_candidates_max": 1})
+        r = await admin.put("/api/settings", json={"cloud_traffic_filter_candidates_max": 1})
         assert r.status_code == 200, r.text
-        (e,) = (await admin.get("/api/flows/cloud/filter", params=q)).json()["error"]["details"]
+        (e,) = (
+            await admin.get("/api/flows/search/filter", params={**q, "source": "cloud"})
+        ).json()["error"]["details"]
         assert len(e["candidates"]) == 1 and e["candidates_total"] == 2
     finally:
         rt.cloud_lookup = None
@@ -287,19 +293,21 @@ async def test_filter_candidates_max_cuts_and_says_so(
 async def test_suggest_limit_is_the_lookup_setting(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
-    r = await admin.get("/api/flows/cloud/suggest", params={"limit": 100})
+    await feats(admin, cloud_traffic=True)
+    r = await admin.get("/api/flows/search/suggest", params={"source": "cloud", "limit": 100})
     assert r.status_code == 200, r.text
-    r = await admin.get("/api/flows/cloud/suggest", params={"limit": 101})
-    assert r.status_code == 422 and "aws_flowlogs_lookup_max" in r.text
-    r = await admin.put("/api/settings", json={"aws_flowlogs_lookup_max": 5})
+    r = await admin.get("/api/flows/search/suggest", params={"source": "cloud", "limit": 101})
+    assert r.status_code == 422 and "cloud_traffic_lookup_max" in r.text
+    r = await admin.put("/api/settings", json={"cloud_traffic_lookup_max": 5})
     assert r.status_code == 200, r.text
-    assert (await admin.get("/api/flows/cloud/suggest", params={"limit": 5})).status_code == 200
-    r = await admin.get("/api/flows/cloud/suggest", params={"limit": 6})
+    assert (
+        await admin.get("/api/flows/search/suggest", params={"source": "cloud", "limit": 5})
+    ).status_code == 200
+    r = await admin.get("/api/flows/search/suggest", params={"source": "cloud", "limit": 6})
     assert r.status_code == 422
     err = r.json()["error"]
     assert err["details"][0]["loc"] == ["query", "limit"]
-    assert "aws_flowlogs_lookup_max" in err["message"]
+    assert "cloud_traffic_lookup_max" in err["message"]
 
 
 # ================================================================ the assistant flow tools
@@ -314,7 +322,7 @@ async def _set(rt: Runtime, **values: int) -> None:
 async def test_tool_rows_max_cuts_the_limit_and_marks_truncated(
     rt: Runtime, admin: httpx.AsyncClient, fl_env: Any
 ) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     res = await call(rt, "flow_search", {"scope": "cloud", "limit": 5}, g=g(**CLOUD))
     assert res.ok, res.envelope
     assert "limit" not in res.envelope["data"] and res.truncated is False
@@ -336,7 +344,7 @@ async def test_tool_filter_errors_and_candidates_max(
 ) -> None:
     from tests.test_flowlogs_search import _inventory
 
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     bad = {"scope": "cloud", "filter": "port = x AND port = y AND port = z"}
     res = await call(rt, "flow_filter_check", bad, g=g(**CLOUD))
     d = res.envelope["data"]
@@ -346,7 +354,7 @@ async def test_tool_filter_errors_and_candidates_max(
     d = res.envelope["data"]
     assert len(d["errors"]) == 2 and d["errors_total"] == 3 and res.truncated is True
     # the search's own cut below the tool's: the tool still gives the real total
-    await _set(rt, aws_flowlogs_filter_errors_max=1)
+    await _set(rt, cloud_traffic_filter_errors_max=1)
     res = await call(rt, "flow_filter_check", bad, g=g(**CLOUD))
     d = res.envelope["data"]
     assert len(d["errors"]) == 1 and d["errors_total"] == 3 and res.truncated is True
@@ -362,7 +370,7 @@ async def test_tool_filter_errors_and_candidates_max(
         assert len(e["candidates"]) == 1 and e["candidates_total"] == 2
         assert res.truncated is True
         # the search's own cut (the tool back at its default): the total still comes through
-        await _set(rt, assistant_flow_candidates_max=10, aws_flowlogs_filter_candidates_max=1)
+        await _set(rt, assistant_flow_candidates_max=10, cloud_traffic_filter_candidates_max=1)
         res = await call(rt, "flow_filter_check", dup, g=g(**CLOUD))
         (e,) = res.envelope["data"]["errors"]
         assert len(e["candidates"]) == 1 and e["candidates_total"] == 2
@@ -373,7 +381,7 @@ async def test_tool_filter_errors_and_candidates_max(
 
 @requires_db
 async def test_tool_resolved_items_max(rt: Runtime, admin: httpx.AsyncClient, fl_env: Any) -> None:
-    await feats(admin, aws_flow_logs=True)
+    await feats(admin, cloud_traffic=True)
     args = {"scope": "cloud", "filter": "port IN (1, 2, 3)"}
     res = await call(rt, "flow_filter_check", args, g=g(**CLOUD))
     (t,) = res.envelope["data"]["terms"]

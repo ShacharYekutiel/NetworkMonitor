@@ -52,13 +52,13 @@ async def test_catalog_by_kind(admin: httpx.AsyncClient) -> None:
     types = {t["type"]: t for t in cat["types"]}
     assert cat["kind"] == "switch" and cat["instance_sets"] == []  # every area OFF
     assert types["snmp_interface"]["discovery"] == "snmp_interfaces"
-    assert "snmp_disk" not in types and "aws_tgw_attachment" not in types
+    assert "snmp_disk" not in types and "cloud_resource_state" not in types
     assert all(t["fits"] for t in cat["types"])
     assert not any(t in types for t in ("win_query", "vsphere", "exporter"))  # binding-only
     every = await _catalog(admin, d["id"], all="true")
     disk = next(t for t in every["types"] if t["type"] == "snmp_disk")
     assert disk["fits"] is False and disk["discovery"] == "snmp_storage"
-    assert "aws_tgw_attachment" not in {t["type"] for t in every["types"]}  # feature OFF
+    assert "cloud_resource_state" not in {t["type"] for t in every["types"]}  # feature OFF
     await make_sensor(admin, d["id"], "trap")
     trap = next(t for t in (await _catalog(admin, d["id"]))["types"] if t["type"] == "trap")
     assert trap["exists"] is True  # an event sensor: one per device

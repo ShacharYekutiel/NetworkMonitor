@@ -3,7 +3,7 @@
 `get_infra_status`.
 
 Each is offered only while the assistant and its own feature are ON (the AWS inventory:
-`aws_inventory`; VMs / ESXi hosts: `infra_virtualization`; a device's infrastructure status: any
+`cloud_inventory`; VMs / ESXi hosts: `infra_virtualization`; a device's infrastructure status: any
 infra area). They read the stored inventory and the collector's stored state only: nothing is asked
 of AWS or of a monitored system. Explicit projections: never a secret, a credential, a tag other
 than the stored ones, or an AWS error message (codes only). Names written by others (AWS Name tags,
@@ -93,7 +93,7 @@ async def _vpc_ids(ctx: ToolCtx, vpc: str | None) -> list[str] | None:
     rows = (
         await ctx.session.execute(
             text(
-                "SELECT resource_id FROM aws_resources WHERE type = 'vpc' AND "
+                "SELECT resource_id FROM cloud_resources WHERE type = 'vpc' AND "
                 "(resource_id = :v OR lower(name) = lower(:v))"
             ),
             {"v": vpc.strip()},
@@ -127,9 +127,9 @@ async def list_cloud_resources(ctx: ToolCtx, a: CloudResourcesArgs) -> ToolOutpu
     params: dict[str, Any] = {"n": a.limit + 1}
     vpcs = await _vpc_ids(ctx, a.vpc)
     if vpcs is not None:
-        where.append("(r.vpc_id = ANY(:vpcs) OR (r.type = 'vpc' AND r.resource_id = ANY(:vpcs)))")
+        where.append("(r.network = ANY(:vpcs) OR (r.type = 'vpc' AND r.resource_id = ANY(:vpcs)))")
         params["vpcs"] = vpcs
-    for col, val in (("type", a.type), ("account_id", a.account_id), ("region", a.region)):
+    for col, val in (("type", a.type), ("account_id", a.account_id), ("location", a.region)):
         if val is not None:
             where.append(f"r.{col} = :{col}")
             params[col] = val
@@ -145,11 +145,11 @@ async def list_cloud_resources(ctx: ToolCtx, a: CloudResourcesArgs) -> ToolOutpu
     rows = (
         await ctx.session.execute(
             text(
-                "SELECT r.id, r.type, r.resource_id, r.name, r.vpc_id, v.name AS vpc_name, "
-                "r.account_id, r.region, r.state, r.first_seen, r.last_seen, r.deleted_at "
-                "FROM aws_resources r LEFT JOIN aws_resources v ON v.type = 'vpc' "
-                "AND v.account_id = r.account_id AND v.region = r.region "
-                "AND v.resource_id = r.vpc_id "
+                "SELECT r.id, r.type, r.resource_id, r.name, r.network AS vpc_id, v.name AS "
+                "vpc_name, r.account_id, r.location AS region, r.state, r.first_seen, r.last_seen, "
+                "r.deleted_at FROM cloud_resources r LEFT JOIN cloud_resources v ON v.type = 'vpc' "
+                "AND v.account_id = r.account_id AND v.location = r.location "
+                "AND v.resource_id = r.network "
                 f"WHERE {' AND '.join(where)} "
                 "ORDER BY r.first_seen DESC, r.id DESC LIMIT :n"
             ),
@@ -197,7 +197,7 @@ async def list_cloud_changes(ctx: ToolCtx, a: CloudChangesArgs) -> ToolOutput:
     params: dict[str, Any] = {"s": s, "u": u, "n": a.limit + 1}
     vpcs = await _vpc_ids(ctx, a.vpc)
     if vpcs is not None:
-        where.append("(c.vpc_id = ANY(:vpcs) OR (c.type = 'vpc' AND c.resource_id = ANY(:vpcs)))")
+        where.append("(c.network = ANY(:vpcs) OR (c.type = 'vpc' AND c.resource_id = ANY(:vpcs)))")
         params["vpcs"] = vpcs
     for col, val in (("type", a.type), ("kind", a.kind), ("resource_id", a.resource_id)):
         if val is not None:
@@ -206,8 +206,8 @@ async def list_cloud_changes(ctx: ToolCtx, a: CloudChangesArgs) -> ToolOutput:
     rows = (
         await ctx.session.execute(
             text(
-                "SELECT c.time, c.kind, c.type, c.resource_id, c.name, c.vpc_id, c.account_id, "
-                "c.region, c.change FROM aws_resource_changes c "
+                "SELECT c.time, c.kind, c.type, c.resource_id, c.name, c.network AS vpc_id, "
+                "c.account_id, c.location AS region, c.change FROM cloud_resource_changes c "
                 f"WHERE {' AND '.join(where)} ORDER BY c.time DESC, c.id DESC LIMIT :n"
             ),
             params,
@@ -507,7 +507,7 @@ register(
         "seen since then (e.g. instances added to a VPC this week). Newest first.",
         CloudResourcesArgs,
         list_cloud_resources,
-        gate=_gate_all("assistant", "aws_inventory"),
+        gate=_gate_all("assistant", "cloud_inventory"),
         untrusted=("name", "vpc_name"),
     )
 )
@@ -519,7 +519,7 @@ register(
         "changed fields' names. Read-only.",
         CloudChangesArgs,
         list_cloud_changes,
-        gate=_gate_all("assistant", "aws_inventory"),
+        gate=_gate_all("assistant", "cloud_inventory"),
         untrusted=("name",),
     )
 )

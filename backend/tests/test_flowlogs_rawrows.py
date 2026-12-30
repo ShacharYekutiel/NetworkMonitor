@@ -200,7 +200,7 @@ def test_tcp_flag_names() -> None:
 
 
 # ---------------------------------------------------------------- estimate
-CFG = {"aws_flowlogs_raw_retention_hours": 72, "aws_flowlogs_raw_compress_after_hours": 6}
+CFG = {"cloud_traffic_raw_retention_hours": 72, "cloud_traffic_raw_compress_after_hours": 6}
 
 
 def test_estimate_vector_s3() -> None:
@@ -234,7 +234,7 @@ def test_estimate_budget_and_row_bytes() -> None:
         records_per_day=5_000,
         basis="cwl_window",
         fields=None,
-        cfg={**CFG, "aws_flowlogs_raw_max_records_day": 1_000},
+        cfg={**CFG, "cloud_traffic_raw_max_records_day": 1_000},
         mode="hypertable",
         lower_bound=True,
     )
@@ -249,7 +249,7 @@ def test_health_reasons_of_raw_stats() -> None:
     now = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
     st = {"raw": {"day": "2026-12-10", "dropped_today": 3, "last_error_at": "2026-12-10T11:30:00Z"}}
     assert rawstore.health_reasons(st, now) == [
-        "limit:aws_flowlogs_raw_max_records_day",
+        "limit:cloud_traffic_raw_max_records_day",
         "raw_store_error",
     ]
     st = {"raw": {"day": "2026-12-09", "dropped_today": 3, "last_error_at": "2026-12-10T10:30:00Z"}}

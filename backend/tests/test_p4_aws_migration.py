@@ -501,7 +501,7 @@ async def test_old_code_reads_after_new_code_wrote(
     from tests.p4_aws import STATIC_KEYS
 
     r = await c.patch(
-        f"/api/aws/connections/{cid}",
+        f"/api/cloud/connections/{cid}",
         json={"access_key_id": other, "secret_access_key": STATIC_KEYS[other], "proxy_mode": "env"},
     )
     assert r.status_code == 200, r.text
@@ -511,12 +511,12 @@ async def test_old_code_reads_after_new_code_wrote(
     assert row and legacy
     assert legacy["access_key_id"] == other and legacy["proxy_mode"] == "env"
     assert legacy["secret_access_key_enc"] == row["settings"]["secret_access_key_enc"]  # verbatim
-    await c.patch(f"/api/aws/connections/{cid}", json={"proxy_mode": "direct"})
+    await c.patch(f"/api/cloud/connections/{cid}", json={"proxy_mode": "direct"})
     cfg = await legacy_client_call(rt, mock)
     assert cfg["access_key_id"] == other
     # switch the connection to Roles Anywhere: certificate upload and CSR are mirrored too
     r = await c.patch(
-        f"/api/aws/connections/{cid}",
+        f"/api/cloud/connections/{cid}",
         json={
             "auth_mode": "roles_anywhere",
             "ra_trust_anchor_arn": "arn:aws:rolesanywhere:us-east-1:111122223333:"
@@ -527,14 +527,14 @@ async def test_old_code_reads_after_new_code_wrote(
         },
     )
     assert r.status_code == 200, r.text
-    r = await c.post(f"/api/aws/connections/{cid}/cert/csr", json={"common_name": "netmon-x"})
+    r = await c.post(f"/api/cloud/connections/{cid}/cert/csr", json={"common_name": "netmon-x"})
     assert r.status_code == 200
     async with rt.sessionmaker() as s:
         legacy = await conns.load_assistant_row(s)
     assert legacy and legacy["ra_csr_pem"] == r.json()["pem"] and legacy["ra_csr_key_enc"]
     assert acfg.decrypt_opt(rt.secret_key, legacy["ra_csr_key_enc"], acfg.AAD_RA_CSR_KEY)
     r = await c.post(
-        f"/api/aws/connections/{cid}/cert",
+        f"/api/cloud/connections/{cid}/cert",
         files={
             "file": ("c.pem", pki_file(mock, "leaf-rsa.pem")),
             "key": ("c.key", pki_file(mock, "leaf-rsa.key")),
@@ -546,7 +546,9 @@ async def test_old_code_reads_after_new_code_wrote(
     assert cfg["ra_region"] == "us-east-1"
     # a certificate copied INTO the migrated connection is re-encrypted with the 1.4.x AAD
     n = await create_network(c, mock)
-    r = await c.post(f"/api/aws/connections/{cid}/cert/copy", json={"from_connection_id": n["id"]})
+    r = await c.post(
+        f"/api/cloud/connections/{cid}/cert/copy", json={"from_connection_id": n["id"]}
+    )
     assert r.status_code == 200
     await legacy_client_call(rt, mock)
     async with rt.sessionmaker() as s:
@@ -563,21 +565,21 @@ async def test_old_code_reads_after_new_code_wrote(
     }
     r = await c.put("/api/assistant/settings", json=good)
     assert r.status_code == 200, r.text
-    await c.patch(f"/api/aws/connections/{cid}", json={"proxy_mode": "env"})
+    await c.patch(f"/api/cloud/connections/{cid}", json={"proxy_mode": "env"})
     async with rt.sessionmaker() as s:
         now = await conns.load_assistant_row(s)
     assert now and frozen
     assert {k: now.get(k) for k in conns.LEGACY_KEYS} == {
         k: frozen.get(k) for k in conns.LEGACY_KEYS
     }
-    await c.patch(f"/api/aws/connections/{cid}", json={"proxy_mode": "direct"})
+    await c.patch(f"/api/cloud/connections/{cid}", json={"proxy_mode": "direct"})
     # [1.10.0] cid holds a pending CSR key the assistant's endpoints were not saved with
     # (endpoint re-entry, `netmon.aws.reentry`): deleted before moving back
     r = await c.put(
         "/api/assistant/settings", json={"connection_id": cid, "access": {"mode": "direct"}}
     )
     assert r.status_code == 422 and [d["loc"][-1] for d in r.json()["error"]["details"]] == ["csr"]
-    assert (await c.delete(f"/api/aws/connections/{cid}/cert/csr")).status_code == 204
+    assert (await c.delete(f"/api/cloud/connections/{cid}/cert/csr")).status_code == 204
     # back to "Default" / direct: mirroring resumes on the next save
     r = await c.put(
         "/api/assistant/settings", json={"connection_id": cid, "access": {"mode": "direct"}}

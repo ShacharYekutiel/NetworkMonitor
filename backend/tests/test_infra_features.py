@@ -9,7 +9,7 @@ from netmon.services.features import FEATURES, INFRA_FEATURES, SETTING_KEYS, set
 EXPECTED = (
     "dashboards",
     "user_teams",
-    "aws_inventory",  # [1.10] AWS inventory
+    "cloud_inventory",  # [1.10] AWS inventory
 )
 RETIRED = (
     "infra_servers",

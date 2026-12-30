@@ -1,14 +1,14 @@
 """[ש6 flows] Read-only assistant tools over the flow search (api.md § [3b] Tools, architecture
 § 14.4 / § 15.2.35): `flow_search`, `flow_requests_replies`, `flow_filter_check`.
 
-- Gates: the assistant ON and a scope ON — the AWS scope (`cloud`) with `aws_flow_logs`, the
+- Gates: the assistant ON and a scope ON — the AWS scope (`cloud`) with `cloud_traffic`, the
   on-prem scope (`device`) with `flows` and the setting `flows_device_search_enabled` (read at
   question time into `GateInfo.settings`, and again at call time). `flow_requests_replies` is the
   AWS scope only (the on-prem conversation summaries keep no direction pairing: said plainly).
 - The answers are the Flows page's own (the same functions as `/api/flows/*?filter=`,
   `/api/flows/cloud/rr`, `/api/flows/{cloud,device}/filter`): the filter language, the basis
-  rule, the search limits (`aws_flowlogs_*`) and the search guard (READ ONLY, local
-  `aws_flowlogs_search_timeout_ms`, the shared `aws_flowlogs_search_concurrency` semaphore).
+  rule, the search limits (`cloud_traffic_*`) and the search guard (READ ONLY, local
+  `cloud_traffic_search_timeout_ms`, the shared `cloud_traffic_search_concurrency` semaphore).
   Summary answers (no / a coarse filter) run inside the same guard here.
 - Bounded summaries, never raw records: ≤ `assistant_flow_rows_max` items, ≤
   `assistant_flow_windows_max` windows per list, then the 16 KiB result cap ([1.10.0] the
@@ -46,9 +46,9 @@ DEVICE_SETTING = "flows_device_search_enabled"
 # schema bound is the setting's code maximum; a larger `limit` than the setting is cut to it
 ROWS_KEY = "assistant_flow_rows_max"
 LIMIT_ARG_MAX = flowlimits.LIMITS[ROWS_KEY][1]
-# the argument's own bound is the code maximum of `aws_flowlogs_filter_max_chars`; the parser
+# the argument's own bound is the code maximum of `cloud_traffic_filter_max_chars`; the parser
 # applies the setting itself (default 2000)
-FILTER_ARG_MAX = _FLS_LIMITS["aws_flowlogs_filter_max_chars"][2]
+FILTER_ARG_MAX = _FLS_LIMITS["cloud_traffic_filter_max_chars"][2]
 # the search guard's statement timeout ends this long before the tool's own timeout, so the
 # database ends a long query (`search_timeout` naming the setting, slot released) first
 GUARD_MARGIN_S = 1.0
@@ -63,7 +63,7 @@ NO_RR_DEVICE = (
 
 # ---------------------------------------------------------------- gates
 def cloud_on(g: GateInfo) -> bool:
-    return g.on("aws_flow_logs")
+    return g.on("cloud_traffic")
 
 
 def device_on(g: GateInfo) -> bool:
@@ -77,13 +77,13 @@ def _gate_search(g: GateInfo) -> str | None:
         return None
     if g.on("flows"):
         return f"setting_off:{DEVICE_SETTING}"
-    return "feature_off:aws_flow_logs"
+    return "feature_off:cloud_traffic"
 
 
 def _gate_rr(g: GateInfo) -> str | None:
     if not g.on("assistant"):
         return "feature_off:assistant"
-    return None if cloud_on(g) else "feature_off:aws_flow_logs"
+    return None if cloud_on(g) else "feature_off:cloud_traffic"
 
 
 def _scope_choices(g: GateInfo) -> dict[str, list[str]]:
@@ -97,7 +97,7 @@ async def _require_scope(ctx: ToolCtx, scope: str) -> None:
     """The scope's own switch, at call time as well (a tool may be offered for the other one)."""
     if scope == "cloud":
         if not cloud_on(ctx.gate):
-            raise ToolError("feature_disabled", "the AWS flow-log search is off (aws_flow_logs)")
+            raise ToolError("feature_disabled", "the AWS flow-log search is off (cloud_traffic)")
         return
     from netmon.flows import search as dsearch
 
@@ -112,7 +112,7 @@ async def _require_scope(ctx: ToolCtx, scope: str) -> None:
 # ---------------------------------------------------------------- the time budget
 def budgeted(handler: Any) -> Any:
     """Run `handler` with the search guard's deadline at the tool's deadline minus
-    `GUARD_MARGIN_S` (each guard: statement timeout = min(aws_flowlogs_search_timeout_ms, the time
+    `GUARD_MARGIN_S` (each guard: statement timeout = min(cloud_traffic_search_timeout_ms, the time
     left)). The page path never sets it."""
 
     @functools.wraps(handler)
@@ -287,7 +287,7 @@ def _ts(v: Any) -> datetime | None:
 async def _first_record(session: Any) -> datetime | None:
     """[1.10 NET-250] The start of the earliest record actually stored (any source, status rows
     included: a NODATA window is covered time too). One probe of the time index
-    (`ix_aws_flow_records_time`); None when there is none, or when the read fails (the caller
+    (`ix_cloud_traffic_records_time`); None when there is none, or when the read fails (the caller
     then keeps the sources' `records_from`)."""
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
@@ -791,7 +791,7 @@ async def flow_filter_check(ctx: ToolCtx, a: FlowFilterArgs) -> ToolOutput:
             raise _tool_error(exc) from None
         errors = []
         details = [e for e in (exc.details or []) if isinstance(e, dict)]
-        # the filter search may have cut its own list (`aws_flowlogs_filter_errors_max`): its
+        # the filter search may have cut its own list (`cloud_traffic_filter_errors_max`): its
         # `details_total` is the real count
         errors_total = max(len(details), _num(getattr(exc, "extra", {}).get("details_total")))
         cut = errors_total > emx

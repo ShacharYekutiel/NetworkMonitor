@@ -134,7 +134,7 @@ class CertCopyIn(_Strict):
 
 
 class DefaultIn(_Strict):
-    """`POST /api/aws/connections/{id}/default`: the `test_id` of a successful Test of that
+    """`POST /api/cloud/connections/{id}/default`: the `test_id` of a successful Test of that
     connection, needed while an ON consumer uses the default implicitly. [1.10.0]
     `secret_access_key` / `session_token`: confirmation only (never stored), needed when the
     assistant uses the default and has endpoint overrides (`credentials_required_for_endpoint_
@@ -158,7 +158,8 @@ class DefaultIn(_Strict):
 
 
 class PoliciesIn(_Strict):
-    """[1.10.0] `POST /api/aws/connections/{id}/policies`: the hop the expected policies are
+    """[1.10.0] `POST /api/cloud/policy` (`for` = `connection`; 1.10 `POST
+    /api/aws/connections/{id}/policies`): the hop the expected policies are
     rendered for (both optional). In the body, so the ExternalId never reaches a URL."""
 
     role_arn: str | None = Field(default=None, max_length=600)

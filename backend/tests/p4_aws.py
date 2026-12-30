@@ -85,7 +85,7 @@ def overrides(mock: Any, region: str = "us-east-1") -> list[dict[str, str]]:
 
 
 async def create(c: httpx.AsyncClient, body: dict[str, Any]) -> dict[str, Any]:
-    r = await c.post("/api/aws/connections", json=body)
+    r = await c.post("/api/cloud/connections", json=body)
     assert r.status_code == 201, r.text
     return r.json()  # type: ignore[no-any-return]
 
@@ -133,14 +133,14 @@ async def create_ra(
     )
     if cert:
         r = await c.post(
-            f"/api/aws/connections/{out['id']}/cert",
+            f"/api/cloud/connections/{out['id']}/cert",
             files={
                 "file": ("c.pem", pki_file(mock, f"{cert}.pem")),
                 "key": ("c.key", pki_file(mock, f"{cert}.key")),
             },
         )
         assert r.status_code == 200, r.text
-        out = (await c.get(f"/api/aws/connections/{out['id']}")).json()
+        out = (await c.get(f"/api/cloud/connections/{out['id']}")).json()
     return out
 
 
