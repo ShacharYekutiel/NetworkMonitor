@@ -9662,9 +9662,17 @@ Input: `username` (required, ≤ 16), `password` (write-only, ≤ 20; omitted / 
 password is never in an answer, an audit row or a log.
 
 Linux host key: the same `ssh_host_keys` row the config backup pins (first use pins; a changed key is refused
-before login, the row turns `changed` and one system event "SSH host key of <device> changed" is written; accepting
-the new key is the config backup's existing action). A collection with no pin context never connects
-(`host_key_unknown`).
+before login, the row turns `changed` and one system event "SSH host key of <device> changed" is written). A
+collection with no pin context never connects (`host_key_unknown`). Reading, accepting and resetting the key work
+while config backup **or** the Linux collector is ON (`409 feature_disabled` with both OFF, as before):
+
+- `GET /api/devices/{id}/ssh-host-key` (viewer, new) → `{"host_key": HostKey | null}` (the config backup's
+  `HostKey` shape: algorithm, fingerprint, state, pinned_at, presented_*, changed_at, accepted_by; never a secret).
+- `POST /api/devices/{id}/config/host-key/accept` and `DELETE /api/devices/{id}/config/host-key` (admin,
+  existing) — unchanged bodies; the gate is widened from `config_backup` to `config_backup` or `linux_ssh`.
+
+The device page shows the card while the Linux collector is ON and config backup is OFF (with config backup ON the
+Config tab has it).
 
 ### Connection test: kind `ipmi`
 

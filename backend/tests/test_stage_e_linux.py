@@ -359,3 +359,23 @@ async def test_credential_host_key_pin_and_change(rt: Any, admin: Any) -> None:
         ).scalar_one()
     assert row.state == "changed" and row.public_key == k1["public_key"]
     assert row.presented_public_key == k2["public_key"] and n == 1
+    # the shared host key is read, accepted and reset while only the Linux collector is ON
+    # (config backup OFF); with both OFF the endpoints answer 409 as before
+    url = f"/api/devices/{d['id']}"
+    assert (await admin.get(f"{url}/ssh-host-key")).status_code == 409
+    rt.features.values.update({"server_collectors": True, "linux_ssh": True})
+    try:
+        hk = (await admin.get(f"{url}/ssh-host-key")).json()["host_key"]
+        assert hk["state"] == "changed" and hk["presented_fingerprint"] == k2["fingerprint"]
+        r = await admin.post(
+            f"{url}/config/host-key/accept", json={"fingerprint": hk["presented_fingerprint"]}
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["state"] == "pinned" and r.json()["fingerprint"] == k2["fingerprint"]
+        async with rt.sessionmaker() as s:
+            pinned = await cr.ssh_host_key(s, d["id"])
+        assert pinned is not None and pinned["public_key"] == k2["public_key"]
+        assert (await admin.delete(f"{url}/config/host-key")).status_code == 204
+        assert (await admin.get(f"{url}/ssh-host-key")).json() == {"host_key": None}
+    finally:
+        rt.features.values.update({"server_collectors": False, "linux_ssh": False})
