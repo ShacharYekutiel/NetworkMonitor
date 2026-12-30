@@ -3,6 +3,8 @@
 // setting a profile back to its own login (`account_id: null`), no picker and no `account_id` key while
 // no account exists (the form as before), and Settings › Shared accounts (hidden while infra is OFF and
 // none exist; the password never shown; a change reaches the profiles that use it); he / en.
+// [1.11 stage G] the shared logins are rows of Settings › Connection profiles (kind "Shared login"),
+// no separate card.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -17,7 +19,8 @@ import { stubViewport } from '../../../test/dash';
 import type { CredentialAccount } from '../../../api/credentialAccounts';
 import type { ConnectionProfile } from '../../../api/types';
 import { withAccount, withoutLoginErrors } from './accountLogin';
-import { AccountForm, accountFormErrors, CredentialAccountsCard } from './CredentialAccountsCard';
+import { AccountForm, accountFormErrors } from './CredentialAccountsCard';
+import { ConnectionProfilesTab, credentialRows } from '../../profiles/ConnectionProfilesTab';
 
 const ACC: CredentialAccount = {
   id: 4,
@@ -243,53 +246,47 @@ describe('[idea-S9] the profile form', () => {
   });
 });
 
-describe('[idea-S9] Settings › Shared accounts', () => {
-  it('hidden while every infra area is OFF and no account exists', async () => {
+describe('[1.11 stage G] Settings › Connection profiles: the shared logins in the one list', () => {
+  it('pure: profiles, then shared logins, then the sign-in directory; kind filter and search', () => {
+    const p = { id: 1, kind: 'winrm', name: 'Windows servers' } as unknown as ConnectionProfile;
+    const signin = {
+      servers: ['dc1.example.test'],
+      domain: 'example.test',
+      name: 'Sign-in directory',
+    };
+    const all = credentialRows([p], [ACC], signin, 'all', '');
+    expect(all.map((r) => r.key)).toEqual(['p1', 'a4', 'signin']);
+    expect(credentialRows([p], [ACC], signin, 'account', '').map((r) => r.key)).toEqual(['a4']);
+    expect(credentialRows([p], [ACC], signin, 'ldap', '').map((r) => r.key)).toEqual(['signin']);
+    expect(credentialRows([p], [ACC], null, 'all', 'NETMON').map((r) => r.key)).toEqual(['a4']);
+  });
+
+  it('not in use and no shared login: no row, no "Shared login" filter (the table as before)', async () => {
     const calls = mockFetch(routes({ features: {}, accounts: [] }));
-    const v = wrap(<CredentialAccountsCard />);
+    wrap(<ConnectionProfilesTab />);
     await waitFor(() => expect(calls.some((c) => c.url === '/api/credential-accounts')).toBe(true));
-    await waitFor(() =>
-      expect(calls.some((c) => c.url.startsWith('/api/settings/public'))).toBe(true),
-    );
+    await screen.findByTestId('profiles-kind-filter');
     expect(screen.queryByTestId('credential-accounts')).toBeNull();
-    expect(v.container.textContent).toBe('');
+    expect(
+      within(screen.getByTestId('profiles-kind-filter')).queryByRole('radio', {
+        name: 'Shared login',
+      }),
+    ).toBeNull();
   });
 
-  // [1.11 stage D] no area switch: in use (any area), every protocol that can use an account is named
-  it('in use: the intro names every protocol that can use an account', async () => {
-    mockFetch(routes({ features: { infra_virtualization: true } }));
-    wrap(<CredentialAccountsCard />);
-    await screen.findByTestId('account-row-4');
-    const text = screen.getByTestId('account-intro').textContent ?? '';
-    expect(text).toContain(
-      'that WinRM, LDAP, PowerShell (Exchange) and SQL Server profiles can use',
-    );
-  });
-
-  it('OFF with an account: listed, the intro names no protocol', async () => {
+  it('not in use with a shared login: listed (never hidden), no add / edit', async () => {
     mockFetch(routes({ features: {} }));
-    wrap(<CredentialAccountsCard />);
-    await screen.findByTestId('account-row-4');
-    expect(screen.getByTestId('account-intro').textContent).toContain(
-      'that connection profiles can use',
-    );
-    expect(screen.getByTestId('account-intro').textContent).not.toMatch(
-      /WinRM|LDAP|SQL Server|PowerShell/,
-    );
-  });
-
-  it('OFF with an account: listed (never hidden), no add / edit', async () => {
-    mockFetch(routes({ features: {} }));
-    wrap(<CredentialAccountsCard />);
+    wrap(<ConnectionProfilesTab />);
     expect(await screen.findByTestId('account-row-4')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add account' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit svc-netmon' })).toBeNull();
   });
 
-  it('lists the profiles that use it; delete refused while in use; the password never shown', async () => {
-    mockFetch(routes({}));
-    wrap(<CredentialAccountsCard />);
+  it('in use: a row with kind "Shared login", used by its profiles; delete refused while in use; no password', async () => {
+    mockFetch(routes({ features: { infra_virtualization: true } }));
+    wrap(<ConnectionProfilesTab />);
     const row = await screen.findByTestId('account-row-4');
+    expect(row.textContent).toContain('Shared login');
+    expect(row.textContent).toContain('svc-netmon@example.test');
     expect(within(row).getByTestId('account-used-by').textContent).toContain('Windows servers');
     expect(within(row).getByTestId('account-used-by').textContent).toContain('Directory');
     expect(
@@ -297,6 +294,24 @@ describe('[idea-S9] Settings › Shared accounts', () => {
         .disabled,
     ).toBe(true);
     expect(document.body.innerHTML).not.toContain('password_set');
+    // the filter offers the shared logins; "Add profile" offers a new one
+    fireEvent.click(
+      within(screen.getByTestId('profiles-kind-filter')).getByRole('radio', {
+        name: 'Shared login',
+      }),
+    );
+    expect(screen.getByTestId('account-row-4')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add profile/ }));
+    expect(await screen.findByTestId('account-form')).toBeInTheDocument();
+  });
+
+  it('the new-profile dialog links to a new shared login', async () => {
+    mockFetch(routes({ features: { infra_virtualization: true } }));
+    wrap(<ConnectionProfilesTab />);
+    await screen.findByTestId('account-row-4');
+    fireEvent.click(screen.getByRole('button', { name: /Add profile/ }));
+    fireEvent.click(await screen.findByTestId('profile-add-account'));
+    expect(await screen.findByTestId('account-form')).toBeInTheDocument();
   });
 
   it('edit: an empty password keeps it (not sent); a new one reaches every profile', async () => {
@@ -307,7 +322,7 @@ describe('[idea-S9] Settings › Shared accounts', () => {
           : undefined,
       ),
     );
-    wrap(<CredentialAccountsCard />);
+    wrap(<ConnectionProfilesTab />);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit svc-netmon' }));
     expect(await screen.findByTestId('account-follows')).toHaveTextContent('2 profiles');
     expect((screen.getByTestId('account-password') as HTMLInputElement).value).toBe('');
@@ -329,7 +344,7 @@ describe('[idea-S9] Settings › Shared accounts', () => {
           : undefined,
       ),
     );
-    wrap(<CredentialAccountsCard />);
+    wrap(<ConnectionProfilesTab />);
     const edit = await screen.findByRole('button', { name: 'Edit svc-netmon' });
     // Script speed, outside act(): the click and the first keystrokes land before React runs any
     // work it scheduled for later (a reset from loaded data would land after them).
@@ -416,14 +431,11 @@ describe('[idea-S9] Settings › Shared accounts', () => {
     expect(document.body.innerHTML).not.toContain('leak');
   });
 
-  it('he: the card and the picker in Hebrew', async () => {
+  it('he: the row in Hebrew', async () => {
     await i18n.changeLanguage('he');
     mockFetch(routes({ lang: 'he' }));
-    wrap(<CredentialAccountsCard />);
-    expect(await screen.findByText('חשבונות משותפים')).toBeInTheDocument();
-    await screen.findByTestId('account-row-4');
-    expect(screen.getByTestId('account-intro').textContent).toContain(
-      'שפרופילי WinRM, LDAP, PowerShell (Exchange) ו-SQL Server יכולים',
-    );
+    wrap(<ConnectionProfilesTab />);
+    const row = await screen.findByTestId('account-row-4');
+    expect(row.textContent).toContain('התחברות משותפת');
   });
 });

@@ -48,12 +48,15 @@ export function ProfileForm({
   onClose,
   profile,
   defaultKind = 'snmp',
+  onPickAccount,
 }: {
   open: boolean;
   onClose: () => void;
   /** absent = create */
   profile?: ConnectionProfile;
   defaultKind?: ProfileKind;
+  /** [1.11 stage G] offered as the kind "Shared login": opens the shared-login form instead */
+  onPickAccount?: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -192,6 +195,16 @@ export function ProfileForm({
                 }))}
                 testId="profile-kind"
               />
+            )}
+            {!profile && onPickAccount && (
+              <button
+                type="button"
+                className="mt-1.5 text-start text-[13px] text-accent-ink hover:underline"
+                onClick={onPickAccount}
+                data-testid="profile-add-account"
+              >
+                {t('profiles.unified.addAccount')}
+              </button>
             )}
           </FieldGroup>
           <Field

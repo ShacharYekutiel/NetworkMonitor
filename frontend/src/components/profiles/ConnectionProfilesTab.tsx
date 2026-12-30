@@ -1,5 +1,11 @@
 // [profiles] Settings → Connection profiles (admin; always present, no feature toggle).
+// [1.11 stage G] Credentials in one list (dup 4): the shared logins are rows of this table (kind
+// "Shared login") with the same filter, search, used-by and row actions, and "Add profile" offers
+// them as a kind; the separate Shared accounts card is gone. LDAP connections in one list (dup 5):
+// while the LDAP kind is offered, the sign-in directory (Settings › Active Directory) is a read-only
+// row of the same table. A network-only installation with no shared login sees today's table.
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { isApiError } from '../../api/client';
@@ -21,9 +27,64 @@ import {
   isInfraProfile,
   useProfileKinds,
 } from '../infra/credentials/profiles';
-import { CredentialAccountsCard } from '../infra/credentials/CredentialAccountsCard';
+import { AccountForm, AccountUsedBy } from '../infra/credentials/CredentialAccountsCard';
+import { useCredentialAccounts } from '../infra/credentials/accountLogin';
+import { accountsApi, qka, type CredentialAccount } from '../../api/credentialAccounts';
+import { endpoints, qk } from '../../api/endpoints';
+import type { LdapSettings } from '../../api/types';
+import { useInfraFeature } from '../../hooks/infraFeatures';
 
-type KindFilter = 'all' | ProfileKind;
+type KindFilter = 'all' | ProfileKind | 'account';
+
+/** [1.11 stage G] one row of the one list: a profile, a shared login or the sign-in directory. */
+export type CredentialRow =
+  | { type: 'profile'; key: string; kind: string; name: string; profile: ConnectionProfile }
+  | { type: 'account'; key: string; kind: 'account'; name: string; account: CredentialAccount }
+  | { type: 'signin'; key: string; kind: 'ldap'; name: string; servers: string[]; domain: string };
+
+/** The rows of the one list, profiles first (as listed by the server), then the shared logins,
+ * then the sign-in directory; filtered by kind and name. */
+export function credentialRows(
+  profiles: ConnectionProfile[],
+  accounts: CredentialAccount[],
+  signin: { servers: string[]; domain: string; name: string } | null,
+  kind: KindFilter,
+  q: string,
+): CredentialRow[] {
+  const rows: CredentialRow[] = [
+    ...profiles.map((p) => ({
+      type: 'profile' as const,
+      key: `p${p.id}`,
+      kind: p.kind,
+      name: p.name,
+      profile: p,
+    })),
+    ...accounts.map((a) => ({
+      type: 'account' as const,
+      key: `a${a.id}`,
+      kind: 'account' as const,
+      name: a.name,
+      account: a,
+    })),
+    ...(signin
+      ? [
+          {
+            type: 'signin' as const,
+            key: 'signin',
+            kind: 'ldap' as const,
+            name: signin.name,
+            servers: signin.servers,
+            domain: signin.domain,
+          },
+        ]
+      : []),
+  ];
+  const needle = q.trim().toLowerCase();
+  return rows.filter(
+    (r) =>
+      (kind === 'all' || r.kind === kind) && (!needle || r.name.toLowerCase().includes(needle)),
+  );
+}
 
 /** Profiles matching the filters (the list is small; filtered client-side). */
 export function filterProfiles(
@@ -122,10 +183,47 @@ export function ConnectionProfilesTab() {
   const [usage, setUsage] = useState<{ p: ConnectionProfile; blocked: boolean } | null>(null);
   const [deleting, setDeleting] = useState<ConnectionProfile | null>(null);
   const list = useQuery({ queryKey: qkp.list(), queryFn: () => profilesApi.list() });
-  const items = useMemo(
-    () => filterProfiles(list.data?.items ?? [], kind, q),
-    [list.data, kind, q],
+  // [1.11 stage G] the shared logins in the same list (offered while WinRM / LDAP / SQL Server /
+  // PowerShell profiles are; listed whenever one exists)
+  const serversOn = useInfraFeature('infra_servers').on;
+  const appsOn = useInfraFeature('infra_applications').on;
+  const accountsOn = serversOn || appsOn;
+  const accountsQ = useCredentialAccounts(true);
+  const accounts = useMemo(() => accountsQ.data?.items ?? [], [accountsQ.data]);
+  const showAccounts = accountsOn || accounts.length > 0;
+  // [1.11 stage G] the sign-in directory, while the LDAP kind is offered and it is configured
+  const ldapOffered = kinds.includes('ldap');
+  const settings = useQuery({
+    queryKey: qk.settings,
+    queryFn: endpoints.settings,
+    enabled: ldapOffered,
+  });
+  const ldap = (settings.data as { ldap?: LdapSettings } | undefined)?.ldap;
+  const signinOn = ldapOffered && !!ldap && (ldap.servers.length > 0 || !!ldap.domain);
+  const signinName = t('profiles.unified.signin');
+  const signin = useMemo(
+    () =>
+      signinOn && ldap ? { servers: ldap.servers, domain: ldap.domain, name: signinName } : null,
+    [signinOn, ldap, signinName],
   );
+  const rows = useMemo(
+    () => credentialRows(list.data?.items ?? [], showAccounts ? accounts : [], signin, kind, q),
+    [list.data, accounts, showAccounts, signin, kind, q],
+  );
+  const [accountEditing, setAccountEditing] = useState<CredentialAccount | 'new' | null>(null);
+  const [accountDeleting, setAccountDeleting] = useState<CredentialAccount | null>(null);
+  const delAccount = useMutation({
+    mutationFn: (a: CredentialAccount) => accountsApi.remove(a.id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qka.all });
+      toast.push('success', t('profiles.deleted'));
+      setAccountDeleting(null);
+    },
+    onError: (e) => {
+      if (isApiError(e) && e.code === 'account_in_use')
+        void qc.invalidateQueries({ queryKey: qka.all });
+    },
+  });
 
   const del = useMutation({
     mutationFn: (p: ConnectionProfile) => profilesApi.remove(p.id),
@@ -149,48 +247,81 @@ export function ConnectionProfilesTab() {
     else setDeleting(p);
   };
 
-  const all = list.data?.items ?? [];
-  const cols: DataColumn<ConnectionProfile>[] = [
+  const all = [
+    ...(list.data?.items ?? []),
+    ...(showAccounts ? accounts : []),
+    ...(signin ? [1] : []),
+  ];
+  const cols: DataColumn<CredentialRow>[] = [
     {
       id: 'name',
       label: t('profiles.name'),
       minWidth: 200,
       wrap: true,
-      cell: (p) => (
-        <>
-          <div className="font-medium">
-            <bdi>{p.name}</bdi>
-          </div>
-          {p.description && (
-            <div className="mt-0.5 max-w-[28rem] text-xs text-ink-muted" dir="auto">
-              {p.description}
+      cell: (r) => {
+        const description =
+          r.type === 'profile'
+            ? r.profile.description
+            : r.type === 'account'
+              ? r.account.description
+              : t('profiles.unified.signinHint');
+        const unreadable =
+          r.type === 'profile'
+            ? r.profile.credentials.credentials_unreadable
+            : r.type === 'account' && r.account.credentials_unreadable;
+        return (
+          <>
+            <div className="font-medium">
+              <bdi>{r.name}</bdi>
             </div>
-          )}
-          {p.credentials.credentials_unreadable && (
-            <div className="mt-0.5 text-xs text-status-down">{t('profiles.unreadable')}</div>
-          )}
-        </>
-      ),
+            {r.type === 'account' && r.account.username && (
+              <div className="mt-0.5 text-xs text-ink-muted" dir="ltr">
+                {r.account.username}
+              </div>
+            )}
+            {r.type === 'signin' && (
+              <div className="mt-0.5 text-xs text-ink-muted" dir="ltr">
+                {r.servers.length ? r.servers.join(', ') : r.domain}
+              </div>
+            )}
+            {description && (
+              <div className="mt-0.5 max-w-[28rem] text-xs text-ink-muted" dir="auto">
+                {description}
+              </div>
+            )}
+            {unreadable && (
+              <div className="mt-0.5 text-xs text-status-down">{t('profiles.unreadable')}</div>
+            )}
+          </>
+        );
+      },
     },
     {
       id: 'kind',
       label: t('profiles.kindLabel'),
       width: 120, // [infra-F0] fits "HTTPS API" / "API ב-HTTPS" (was 90: the http_api kind was cut)
-      cell: (p) => t(`profiles.kind.${p.kind}`),
+      cell: (r) => t(`profiles.kind.${r.kind}`),
     },
     {
       id: 'usedBy',
       label: t('profiles.usedBy'),
       minWidth: 220,
       wrap: true,
-      cell: (p) => <UsedBy p={p} onOpen={() => setUsage({ p, blocked: false })} />,
+      cell: (r) =>
+        r.type === 'profile' ? (
+          <UsedBy p={r.profile} onOpen={() => setUsage({ p: r.profile, blocked: false })} />
+        ) : r.type === 'account' ? (
+          <AccountUsedBy uses={r.account.used_by} />
+        ) : (
+          <span>{t('profiles.unified.signinUse')}</span>
+        ),
     },
     {
       id: 'devices',
       label: t('profiles.devicesAffected'),
       numeric: true,
       width: 150,
-      cell: (p) => p.usage.devices_effective,
+      cell: (r) => (r.type === 'profile' ? r.profile.usage.devices_effective : '—'),
     },
     {
       id: 'actions',
@@ -198,14 +329,56 @@ export function ConnectionProfilesTab() {
       pin: 'end',
       fixed: true,
       width: 130,
-      cell: (p) => (
-        <RowActions
-          p={p}
-          onTest={() => setTesting(p)}
-          onEdit={() => setEditing(p)}
-          onDelete={() => askDelete(p)}
-        />
-      ),
+      cell: (r) =>
+        r.type === 'profile' ? (
+          <RowActions
+            p={r.profile}
+            onTest={() => setTesting(r.profile)}
+            onEdit={() => setEditing(r.profile)}
+            onDelete={() => askDelete(r.profile)}
+          />
+        ) : r.type === 'account' ? (
+          <div className="flex items-center justify-end gap-1">
+            {accountsOn && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className={ICON_BUTTON.sm}
+                aria-label={t('profiles.unified.accountEdit', { name: r.name })}
+                title={t('common.edit')}
+                onClick={() => setAccountEditing(r.account)}
+              >
+                <EditIcon size={14} />
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              className={ICON_BUTTON.sm}
+              aria-label={t('profiles.unified.accountDelete', { name: r.name })}
+              title={
+                r.account.used_by.length ? t('profiles.unified.accountInUse') : t('common.delete')
+              }
+              disabled={r.account.used_by.length > 0}
+              onClick={() => {
+                delAccount.reset();
+                setAccountDeleting(r.account);
+              }}
+            >
+              <TrashIcon size={14} />
+            </Button>
+          </div>
+        ) : (
+          <div className="flex items-center justify-end gap-1">
+            <Link
+              to="/settings?tab=ldap"
+              className="text-[13px] text-accent-ink hover:underline"
+              data-testid="signin-open"
+            >
+              {t('profiles.unified.signinOpen')}
+            </Link>
+          </div>
+        ),
     },
   ];
   const layout = useDataTable('connection-profiles', cols);
@@ -217,13 +390,19 @@ export function ConnectionProfilesTab() {
         actions={
           <>
             <ColumnsMenu layout={layout} labelOf={(id) => labelOf(cols, id)} />
-            <Button variant="primary" size="sm" onClick={() => setEditing('new')}>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => (kind === 'account' ? setAccountEditing('new') : setEditing('new'))}
+            >
               <PlusIcon size={14} /> {t('profiles.add')}
             </Button>
           </>
         }
       >
-        <p className="m-0 mb-4 text-[13.5px] text-ink-muted">{t('profiles.intro')}</p>
+        <p className="m-0 mb-4 text-[13.5px] text-ink-muted">
+          {kinds.length > 2 || showAccounts ? t('profiles.unified.intro') : t('profiles.intro')}
+        </p>
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <ModeRadios
             label={t('profiles.kindLabel')}
@@ -235,6 +414,9 @@ export function ConnectionProfilesTab() {
                 value: k as KindFilter,
                 label: t(`profiles.kind.${k}`),
               })),
+              ...(showAccounts
+                ? [{ value: 'account' as KindFilter, label: t('profiles.kind.account') }]
+                : []),
             ]}
             testId="profiles-kind-filter"
           />
@@ -254,19 +436,24 @@ export function ConnectionProfilesTab() {
             {t('profiles.none')} {t('profiles.noneHint')}
           </Empty>
         )}
-        {list.isSuccess && all.length > 0 && !items.length && (
-          <Empty>{t('profiles.noMatch')}</Empty>
-        )}
-        {items.length > 0 && (
+        {list.isSuccess && all.length > 0 && !rows.length && <Empty>{t('profiles.noMatch')}</Empty>}
+        {rows.length > 0 && (
           <>
             {/* 1.5.1 convention: the shared table, one card per profile when it does not fit */}
             <div className="-mx-[22px]">
               <DataTable
                 layout={layout}
                 columns={layout.columns}
-                rows={items}
-                rowKey={(p) => p.id}
-                rowProps={(p) => ({ 'data-testid': `profile-row-${p.id}` })}
+                rows={rows}
+                rowKey={(r) => r.key}
+                rowProps={(r) => ({
+                  'data-testid':
+                    r.type === 'profile'
+                      ? `profile-row-${r.profile.id}`
+                      : r.type === 'account'
+                        ? `account-row-${r.account.id}`
+                        : 'signin-row',
+                })}
                 testId="profiles-table"
                 cardsWhenNarrow
               />
@@ -278,7 +465,29 @@ export function ConnectionProfilesTab() {
           open={editing !== null}
           onClose={() => setEditing(null)}
           profile={editing && editing !== 'new' ? editing : undefined}
-          defaultKind={kind === 'all' ? 'snmp' : kind}
+          defaultKind={kind === 'all' || kind === 'account' ? 'snmp' : kind}
+          onPickAccount={
+            accountsOn
+              ? () => {
+                  setEditing(null);
+                  setAccountEditing('new');
+                }
+              : undefined
+          }
+        />
+        <AccountForm
+          open={accountEditing !== null}
+          account={accountEditing && accountEditing !== 'new' ? accountEditing : null}
+          onClose={() => setAccountEditing(null)}
+        />
+        <ConfirmDialog
+          open={accountDeleting !== null}
+          title={accountDeleting ? t('profiles.deleteTitle', { name: accountDeleting.name }) : ''}
+          message={t('profiles.deleteConfirm')}
+          onConfirm={() => accountDeleting && delAccount.mutate(accountDeleting)}
+          onClose={() => setAccountDeleting(null)}
+          busy={delAccount.isPending}
+          error={delAccount.error}
         />
         {testing && isInfraProfile(testing) && (
           <InfraProfileTestDialog profile={testing} onClose={() => setTesting(null)} />
@@ -307,8 +516,6 @@ export function ConnectionProfilesTab() {
           error={del.error}
         />
       </Card>
-      {/* [idea-S9] one login for several protocols (hidden while infra is OFF and none exist) */}
-      <CredentialAccountsCard />
     </>
   );
 }

@@ -579,7 +579,7 @@ describe('[infra-S6] S6-F1 profile kinds and node sections', () => {
     const v = wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
     await new Promise((r) => setTimeout(r, 20));
-    expect(within(kinds).queryByRole('radio', { name: 'LDAP (Exchange)' })).toBeNull();
+    expect(within(kinds).queryByRole('radio', { name: 'LDAP' })).toBeNull();
     expect(within(kinds).queryByRole('radio', { name: 'Exchange PowerShell' })).toBeNull();
     v.unmount();
     vi.unstubAllGlobals();
@@ -604,7 +604,7 @@ describe('[infra-S6] S6-F1 profile kinds and node sections', () => {
     );
     wrap(<ProfileForm open onClose={() => undefined} />);
     const kinds = await screen.findByTestId('profile-kind');
-    fireEvent.click(await within(kinds).findByRole('radio', { name: 'LDAP (Exchange)' }));
+    fireEvent.click(await within(kinds).findByRole('radio', { name: 'LDAP' }));
     fireEvent.change(screen.getByRole('textbox', { name: /^Name/ }), { target: { value: 'AD' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Use the AD login settings' }));
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;

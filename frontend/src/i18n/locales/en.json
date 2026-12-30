@@ -5679,8 +5679,9 @@
       "storage_api": "Storage API",
       "winrm": "WinRM",
       "db": "SQL Server",
-      "ldap": "LDAP (Exchange)",
-      "psrp": "Exchange PowerShell"
+      "ldap": "LDAP",
+      "psrp": "Exchange PowerShell",
+      "account": "Shared login"
     },
     "kindLabel": "Kind",
     "allKinds": "All",
@@ -5764,6 +5765,18 @@
       "private_key": "Private key",
       "passphrase": "Private key passphrase",
       "enable_password": "Enable password"
+    },
+    "unified": {
+      "intro": "Every saved credential in one list: SNMP and SSH sets, the infrastructure connections, the LDAP directories and the shared logins they may sign in with. A group or device can use a profile instead of its own credentials; a change applies everywhere it is used, at the next check.",
+      "signin": "Sign-in directory",
+      "signinUse": "Sign-in to NetworkMonitor (Settings › Active Directory)",
+      "signinOpen": "Open the Active Directory settings",
+      "signinHint": "Edited in Settings › Active Directory: it guards sign-in.",
+      "accountUsedBy": "{{count}} profiles",
+      "accountEdit": "Edit {{name}}",
+      "accountDelete": "Delete {{name}}",
+      "accountInUse": "In use by a profile: change those profiles first",
+      "addAccount": "Or add a shared login (one user name and password for WinRM, LDAP, SQL Server and PowerShell profiles)…"
     }
   },
   "ruleScope": {
