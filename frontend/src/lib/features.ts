@@ -40,12 +40,12 @@ export function ingestOn(f: Features): boolean {
 }
 
 /**
- * [1.10.0] The Flows page (and its menu entry) is shown when `flows` OR `aws_flow_logs` is ON
+ * [1.10.0] The Flows page (and its menu entry) is shown when `flows` OR `cloud_traffic` is ON
  * (architecture § 15.2.15, owner decision): device and cloud data stay separate behind a source
  * switch that offers only the sources whose feature is ON.
  */
 export function flowsPageOn(f: Partial<Features>): boolean {
-  return !!f.flows || !!f.aws_flow_logs;
+  return !!f.flows || !!f.cloud_traffic;
 }
 
 /** The feature named by a `409 feature_disabled` error, else null. */
@@ -96,7 +96,7 @@ export function featureHints(name: FeatureName, f: Features, s?: Settings): Feat
       out.push({ key: 'features.hint.flowExporters', tone: 'info' });
       break;
     // [1.10.0] sources, limits and policies live in Settings → AWS
-    case 'aws_flow_logs':
+    case 'cloud_traffic':
       out.push({ key: 'features.hint.awsFlowLogsConfigured', tone: 'info' });
       break;
     case 'new_device_alerts':
@@ -163,10 +163,10 @@ export function featureHints(name: FeatureName, f: Features, s?: Settings): Feat
 export const FEATURE_GROUPS: { key: string; names: FeatureName[] }[] = [
   { key: 'monitoring', names: ['flapping', 'timeline', 'reports', 'noc', 'alert_severity'] },
   { key: 'logs', names: ['traps', 'syslog', 'event_alerts', 'siem_forwarding', 'audit'] },
-  // [1.10.0] aws_flow_logs right after flows (architecture § 15.2.15)
+  // [1.10.0] cloud_traffic right after flows (architecture § 15.2.15)
   {
     key: 'network',
-    names: ['lag', 'config_backup', 'flows', 'aws_flow_logs', 'new_device_alerts'],
+    names: ['lag', 'config_backup', 'flows', 'cloud_traffic', 'new_device_alerts'],
   },
   { key: 'access', names: ['ldap', 'sso_kerberos', 'sso_oidc'] },
   { key: 'notifications', names: ['chat_ack'] },
@@ -277,7 +277,7 @@ export const SETTINGS_TABS = [
   'noc',
   'chatAck',
   'audit',
-  'aws', // [4] shared AWS connections (always visible; no feature)
+  'cloud', // [4] shared AWS connections; [1.11 stage I] the Cloud tab, one part per provider
   'assistant', // [3b]
   'operations', // [ops] always present (no feature toggle)
 ] as const;
@@ -292,6 +292,7 @@ export const MOVED_SETTINGS = { notificationsGrouping: '/notifications?tab=group
 export type MovedSettingsTab = keyof typeof MOVED_SETTINGS;
 export const LEGACY_SETTINGS_TABS: Record<string, string> = {
   alerts: MOVED_SETTINGS.notificationsGrouping,
+  aws: '/settings?tab=cloud', // [1.11 stage I] the AWS tab is the Cloud tab's AWS part
 };
 
 /**

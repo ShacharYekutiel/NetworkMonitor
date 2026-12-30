@@ -76,7 +76,7 @@ beforeEach(async () => {
   connections = [keys, ra, chain];
   putAnswer = () => ({ status: 200, body: base });
   calls = stubFetch((method, url) => {
-    if (method === 'GET' && url === '/api/aws/connections')
+    if (method === 'GET' && url === '/api/cloud/connections')
       return { status: 200, body: connections };
     if (method === 'PUT' && url === '/api/assistant/settings') return putAnswer();
     if (method === 'POST' && url === '/api/assistant/test')
@@ -163,7 +163,7 @@ describe('connReentry (mirror of the server consumer rule)', () => {
 describe('assistant connection form', () => {
   it('an endpoint change asks for the default connection secret; Save and Test wait for it; the value is sent once', async () => {
     render(wrap(<ConnectionSettings s={base} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
     const test = screen.getByTestId('test-connection') as HTMLButtonElement;
     expect(screen.queryByTestId('reentry')).toBeNull();
@@ -184,12 +184,12 @@ describe('assistant connection form', () => {
   });
   it('roles anywhere: the private key confirms (or delete on Settings → AWS, save, upload)', async () => {
     render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
     const text = (await screen.findByTestId('reentry-certificate')).textContent ?? '';
     expect(text).toMatch(/upload its private key below to confirm/);
     expect(text).toMatch(/never saved/);
-    expect(text).toMatch(/delete the certificate on Settings → AWS/);
+    expect(text).toMatch(/delete the certificate on Settings → Cloud/);
     const test = screen.getByTestId('test-connection') as HTMLButtonElement;
     expect(test.disabled).toBe(true);
     const area = screen.getByTestId('reentry-private-key-text') as HTMLTextAreaElement;
@@ -215,7 +215,7 @@ describe('assistant connection form', () => {
   });
   it('roles anywhere: a key file is read and sent with Save, never shown', async () => {
     render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
     const file = new File([FAKE_KEY], 'leaf.key', { type: 'application/x-pem-file' });
     fireEvent.change(await screen.findByTestId('reentry-private-key-file'), {
@@ -235,7 +235,7 @@ describe('assistant connection form', () => {
   it('a certificate issued for a CSR (key never left the server): a new CSR, no key offer', async () => {
     connections = [keys, { ...ra, certificate_key_source: 'csr' }, chain];
     render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
     const text = (await screen.findByTestId('reentry-certificate')).textContent ?? '';
     expect(text).toMatch(/never left it/);
@@ -248,7 +248,7 @@ describe('assistant connection form', () => {
   it('an uploaded key ("upload") offers the private key input', async () => {
     connections = [keys, { ...ra, certificate_key_source: 'upload' }, chain];
     render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
     expect(await screen.findByTestId('reentry-private-key')).toBeTruthy();
     expect(screen.getByTestId('reentry-certificate').textContent).toMatch(/private key below/);
@@ -257,7 +257,7 @@ describe('assistant connection form', () => {
     const csr = { subject: 'CN=x', created_at: null, pem: null, key_unreadable: false };
     connections = [keys, { ...ra, csr }, chain];
     render(wrap(<ConnectionSettings s={{ ...base, connection_id: 2 }} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
     expect((await screen.findByTestId('reentry')).getAttribute('data-needed')).toBe(
       'certificate csr',
@@ -281,7 +281,7 @@ describe('assistant connection form', () => {
           }
         : { status: 200, body: base };
     render(wrap(<ConnectionSettings s={base} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     await screen.findByRole('option', { name: 'Keys (Default)' });
     // the client does not predict a move between connections: the server decides
     fireEvent.change(screen.getByTestId('access-connection'), { target: { value: '1' } });
@@ -298,7 +298,7 @@ describe('assistant connection form', () => {
   it('he: the explanation is translated', async () => {
     await i18n.changeLanguage('he');
     render(wrap(<ConnectionSettings s={base} auditOn />));
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     fireEvent.change(screen.getByDisplayValue(base.endpoint_url!), { target: { value: EVIL } });
     expect(await screen.findByText(/מפתח הגישה הסודי של "Keys"/)).toBeTruthy();
   });

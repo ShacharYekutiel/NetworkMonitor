@@ -1,5 +1,5 @@
 // [4] Hand-written mirror of docs/api.md "[4] Shared AWS connections" (PR 4-0a). Field names
-// are exact (checked against backend/netmon/api/aws_connections.py and schemas/aws.py).
+// are exact (checked against backend/netmon/api/cloud_connections.py and schemas/aws.py).
 import type { CertInfo } from './types3b';
 
 export type AwsAuthMode = 'roles_anywhere' | 'access_key' | 'default_chain';
@@ -17,7 +17,7 @@ export type AwsAccess = {
 
 /** 4-0a services with an endpoint override (later PRs add more). */
 export const AWS_OVERRIDE_SERVICES = ['sts', 'rolesanywhere'] as const;
-/** [1.10.0] services of VPC Flow Logs (offered while `aws_flow_logs` is ON, or already used). */
+/** [1.10.0] services of VPC Flow Logs (offered while `cloud_traffic` is ON, or already used). */
 export const AWS_FLOWLOG_OVERRIDE_SERVICES = ['s3', 'logs', 'ec2'] as const;
 export type AwsOverrideService =
   (typeof AWS_OVERRIDE_SERVICES)[number] | (typeof AWS_FLOWLOG_OVERRIDE_SERVICES)[number];
@@ -59,9 +59,9 @@ export const AWS_CONNECTION_WARNINGS = [
 ] as const;
 
 export type AwsUsedBy = {
-  /** [1.10.0] `flowlog_source`: a VPC flow-log source (`id`, `name`); [1.10] `aws_inventory`:
+  /** [1.10.0] `flowlog_source`: a VPC flow-log source (`id`, `name`); [1.10] `cloud_inventory`:
    * an inventory account that names the connection */
-  kind: 'assistant' | 'flowlog_source' | 'aws_inventory';
+  kind: 'assistant' | 'flowlog_source' | 'cloud_inventory';
   id: number | null;
   name: string;
   access_mode: AwsAccessMode;

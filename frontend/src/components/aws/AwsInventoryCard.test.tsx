@@ -5,7 +5,7 @@ import type { Settings } from '../../api/types';
 import type { CloudAccount, CloudInventoryStatus } from '../../api/typesAwsInventory';
 import { adminUser, authRoutes, Wrap } from '../../test/v13';
 import { mkConn, mockAwsFetch, type Route } from '../../test/aws';
-import { AwsTab } from './AwsTab';
+import { CloudTab as AwsTab } from '../cloud/CloudTab';
 import { AwsInventoryCard, inventoryBusy } from './AwsInventoryCard';
 import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
@@ -16,15 +16,15 @@ afterEach(() => {
 
 const settings = (extra: Record<string, unknown> = {}) =>
   ({
-    feature_aws_inventory_enabled: true,
-    aws_inventory_interval_min: 15,
-    aws_change_retention_days: 180,
-    aws_deleted_keep_days: 30,
-    aws_inventory_max_pages: 200,
-    aws_inventory_concurrency: 4,
-    aws_inventory_max_row_kb: 256,
-    aws_inventory_max_page_mb: 64,
-    aws_inventory_tag_keys: ['Name'],
+    feature_cloud_inventory_enabled: true,
+    cloud_inventory_interval_min: 15,
+    cloud_change_retention_days: 180,
+    cloud_deleted_keep_days: 30,
+    cloud_inventory_max_pages: 200,
+    cloud_inventory_concurrency: 4,
+    cloud_inventory_max_row_kb: 256,
+    cloud_inventory_max_page_mb: 64,
+    cloud_inventory_tag_keys: ['Name'],
     ...extra,
   }) as unknown as Settings;
 
@@ -84,7 +84,7 @@ function routes(extra: Route = () => undefined, status = idle): Route {
   return (m, url, body) => {
     const r = extra(m, url, body) ?? authRoutes(m, url);
     if (r) return r;
-    if (m === 'GET' && url === '/api/aws/connections') return { status: 200, body: conns };
+    if (m === 'GET' && url === '/api/cloud/connections') return { status: 200, body: conns };
     if (m === 'GET' && url === '/api/cloud/accounts')
       return {
         status: 200,
@@ -111,31 +111,38 @@ async function adminRow(accountId: string): Promise<HTMLElement> {
 }
 
 describe('[1.10] Settings → AWS → AWS inventory', () => {
+  // [1.11 stage I] the connections moved to /api/cloud/connections: nothing else under /api/cloud
   it('OFF: no inventory card and nothing under /api/cloud is requested', async () => {
     const calls = mockAwsFetch(routes());
     render(
       <Wrap>
-        <AwsTab settings={settings({ feature_aws_inventory_enabled: false })} />
+        <AwsTab settings={settings({ feature_cloud_inventory_enabled: false })} />
       </Wrap>,
     );
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     expect(screen.queryByTestId('inv-card')).toBeNull();
     expect(screen.queryByText('AWS inventory')).toBeNull();
-    expect(calls.some((c) => c.url.startsWith('/api/cloud'))).toBe(false);
+    expect(
+      calls.some(
+        (c) => c.url.startsWith('/api/cloud') && !c.url.startsWith('/api/cloud/connections'),
+      ),
+    ).toBe(false);
   });
 
   it('OFF with the setting absent (older server): nothing either', async () => {
     const calls = mockAwsFetch(routes());
     const s = settings();
-    delete (s as unknown as Record<string, unknown>).feature_aws_inventory_enabled;
+    delete (s as unknown as Record<string, unknown>).feature_cloud_inventory_enabled;
     render(
       <Wrap>
         <AwsTab settings={s} />
       </Wrap>,
     );
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     expect(screen.queryByTestId('inv-card')).toBeNull();
-    expect(calls.some((c) => c.url.includes('/cloud'))).toBe(false);
+    expect(
+      calls.some((c) => c.url.includes('/cloud') && !c.url.startsWith('/api/cloud/connections')),
+    ).toBe(false);
   });
 
   it('ON: the accounts table with regions, enabled, last refresh and status', async () => {
@@ -371,7 +378,7 @@ describe('[1.10] Settings → AWS → AWS inventory', () => {
     expect(limits.textContent).toContain('Range 5–1,440 · default 15');
     expect(limits.textContent).toContain('0 = no limit');
     expect((within(limits).getByTestId('inv-tag-keys') as HTMLTextAreaElement).value).toBe('Name');
-    fireEvent.change(within(limits).getByTestId('inv-limit-aws_inventory_interval_min'), {
+    fireEvent.change(within(limits).getByTestId('inv-limit-cloud_inventory_interval_min'), {
       target: { value: '30' },
     });
     fireEvent.change(within(limits).getByTestId('inv-tag-keys'), {
@@ -380,8 +387,8 @@ describe('[1.10] Settings → AWS → AWS inventory', () => {
     fireEvent.submit(limits);
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
-      aws_inventory_interval_min: 30,
-      aws_inventory_tag_keys: ['Name', 'env', 'aws:cloudformation:stack-name'],
+      cloud_inventory_interval_min: 30,
+      cloud_inventory_tag_keys: ['Name', 'env', 'aws:cloudformation:stack-name'],
     });
   });
 
@@ -393,11 +400,11 @@ describe('[1.10] Settings → AWS → AWS inventory', () => {
       </Wrap>,
     );
     const limits = await screen.findByTestId('inv-limits');
-    fireEvent.change(within(limits).getByTestId('inv-limit-aws_inventory_concurrency'), {
+    fireEvent.change(within(limits).getByTestId('inv-limit-cloud_inventory_concurrency'), {
       target: { value: '65' },
     });
     fireEvent.submit(limits);
-    fireEvent.change(within(limits).getByTestId('inv-limit-aws_inventory_concurrency'), {
+    fireEvent.change(within(limits).getByTestId('inv-limit-cloud_inventory_concurrency'), {
       target: { value: '8' },
     });
     fireEvent.change(within(limits).getByTestId('inv-tag-keys'), {
@@ -591,7 +598,7 @@ describe('[help] AWS inventory card: the limits have their (i) help', () => {
     // the placeholders come from INVENTORY_LIMITS / TAG_KEYS_MAX
     const text = (k: string) =>
       document.querySelector(`[data-help-text="help.awsInventory.${k}"]`)?.textContent ?? '';
-    expect(text('aws_inventory_interval_min')).toContain('Default 15, 5–1,440');
-    expect(text('aws_inventory_tag_keys')).toContain('at most 50');
+    expect(text('cloud_inventory_interval_min')).toContain('Default 15, 5–1,440');
+    expect(text('cloud_inventory_tag_keys')).toContain('at most 50');
   });
 });

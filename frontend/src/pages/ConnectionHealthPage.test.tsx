@@ -15,7 +15,7 @@ import { ConnectionHealthPage } from './ConnectionHealthPage';
 const DATA: ConnectionHealth = {
   generated_at: '2026-12-10T10:00:00Z',
   summary: { ok: 1, failing: 2, paused: 1, disabled: 0, unknown: 0 },
-  aws_connections: [
+  cloud_connections: [
     {
       id: 1,
       name: 'main',
@@ -32,7 +32,7 @@ const DATA: ConnectionHealth = {
       password_expires_at: null,
     },
   ],
-  aws_accounts: [
+  cloud_accounts: [
     {
       id: 5,
       account_id: '111122223333',
@@ -143,8 +143,8 @@ describe('[idea-S4] connection health page', () => {
             status: 200,
             body: {
               ...DATA,
-              aws_connections: [],
-              aws_accounts: [],
+              cloud_connections: [],
+              cloud_accounts: [],
               infra: [],
               paused_credentials: [],
             },

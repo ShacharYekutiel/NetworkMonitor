@@ -99,7 +99,7 @@ export function ReentryFields({
                   : 'aws.reentry.certificate',
               { name },
             )}{' '}
-            <Link to="/settings?tab=aws" className="font-medium text-accent-ink hover:underline">
+            <Link to="/settings?tab=cloud" className="font-medium text-accent-ink hover:underline">
               {t('aws.access.manage')}
             </Link>
           </p>

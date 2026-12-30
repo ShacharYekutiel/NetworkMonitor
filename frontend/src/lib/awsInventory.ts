@@ -1,5 +1,5 @@
 // [1.10] AWS inventory: the account form (values, client-side checks, request bodies), the
-// per-account status summary and the global `aws_inventory_*` limits (docs/api.md /api/cloud/*).
+// per-account status summary and the global `cloud_inventory_*` limits (docs/api.md /api/cloud/*).
 import type { ApiErrorDetail, AwsAccessMode, AwsAuthMode } from '../api/types';
 import type {
   CloudAccount,
@@ -185,19 +185,19 @@ export function accountErrorKey(code: string): string {
 export type InventoryLimitDef = { key: string; min: number; max: number; def: number };
 
 export const INVENTORY_LIMITS: InventoryLimitDef[] = [
-  { key: 'aws_inventory_interval_min', min: 5, max: 1440, def: 15 },
-  { key: 'aws_change_retention_days', min: 7, max: 3650, def: 180 },
-  { key: 'aws_deleted_keep_days', min: 1, max: 3650, def: 30 },
-  { key: 'aws_inventory_max_pages', min: 0, max: 1000000, def: 200 },
-  { key: 'aws_inventory_concurrency', min: 1, max: 64, def: 4 },
-  { key: 'aws_inventory_max_row_kb', min: 0, max: 65536, def: 256 },
-  { key: 'aws_inventory_max_page_mb', min: 0, max: 4096, def: 64 },
+  { key: 'cloud_inventory_interval_min', min: 5, max: 1440, def: 15 },
+  { key: 'cloud_change_retention_days', min: 7, max: 3650, def: 180 },
+  { key: 'cloud_deleted_keep_days', min: 1, max: 3650, def: 30 },
+  { key: 'cloud_inventory_max_pages', min: 0, max: 1000000, def: 200 },
+  { key: 'cloud_inventory_concurrency', min: 1, max: 64, def: 4 },
+  { key: 'cloud_inventory_max_row_kb', min: 0, max: 65536, def: 256 },
+  { key: 'cloud_inventory_max_page_mb', min: 0, max: 4096, def: 64 },
 ];
 /** limits where 0 means "no limit" */
 export const ZERO_UNLIMITED = new Set([
-  'aws_inventory_max_pages',
-  'aws_inventory_max_row_kb',
-  'aws_inventory_max_page_mb',
+  'cloud_inventory_max_pages',
+  'cloud_inventory_max_row_kb',
+  'cloud_inventory_max_page_mb',
 ]);
 
 export const TAG_KEYS_MAX = 50;

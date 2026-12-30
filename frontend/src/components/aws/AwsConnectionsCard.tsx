@@ -188,7 +188,7 @@ export function AwsConnectionsCard({
   flowLogsOn = false,
 }: {
   assistantOn: boolean;
-  /** [1.10.0] `aws_flow_logs` ON (endpoint overrides of s3 / logs / ec2) */
+  /** [1.10.0] `cloud_traffic` ON (endpoint overrides of s3 / logs / ec2) */
   flowLogsOn?: boolean;
 }) {
   const { t } = useTranslation();

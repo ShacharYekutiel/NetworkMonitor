@@ -137,7 +137,7 @@ export function CloudMapView({ onOpen }: { onOpen: (resourceId: number) => void 
               icon={GlobeIcon}
               title={t('cloud.empty.title')}
               actions={
-                <Link to="/settings?tab=aws" className={buttonClass('primary')}>
+                <Link to="/settings?tab=cloud" className={buttonClass('primary')}>
                   {t('cloud.empty.action')}
                 </Link>
               }

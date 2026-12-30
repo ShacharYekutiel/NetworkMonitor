@@ -296,6 +296,21 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           </Field>
         )}
       />
+      {/* [1.11 stage I, H11] raw records: the device source of the one search finds every flow
+          (not only the per-minute top conversations); OFF by default, with its own retention
+          and a daily size cap */}
+      <SettingsForm
+        settings={settings}
+        title={t('settings3.flowRecordsTitle')}
+        anchor="flowRecords"
+        prefix="settings3"
+        helpKeys
+        nums={[
+          { key: 'flow_records_retention_hours', min: 1, max: 720 },
+          { key: 'flow_records_max_per_day', min: 10000, max: 1000000000 },
+        ]}
+        bools={['flow_records_enabled']}
+      />
       {/* [1.10.0 search, on-prem] the search limits (shared with the AWS view's card), shown
           while the on-prem search is ON so an on-prem-only install can reach them */}
       {(settings as unknown as Partial<Settings3>).flows_device_search_enabled === true && (

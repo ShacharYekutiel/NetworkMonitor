@@ -9,13 +9,38 @@ import type { BindingPreview, PreviewSet, TemplateParam } from '../../../api/inf
 import { mockFetch } from '../../../test/v13';
 import { DashWrap, dashRoutes } from '../../../test/dash';
 import { BindPreview } from './BindPreview';
-import { initialParamValues, ParamsForm, paramsBody, serverParamErrors, type ParamValues } from './ParamsForm';
+import {
+  initialParamValues,
+  ParamsForm,
+  paramsBody,
+  serverParamErrors,
+  type ParamValues,
+} from './ParamsForm';
 
 const PARAMS: TemplateParam[] = [
-  { key: 'port', type: 'integer', label: { en: 'API port', he: 'פורט API' }, default: 8080, min: 1, max: 65535 },
-  { key: 'threshold', type: 'number', label: { en: 'Alert above', he: 'התראה מעל' }, default: 80, unit: '%', help: { en: 'Percent used', he: 'אחוז בשימוש' } },
+  {
+    key: 'port',
+    type: 'integer',
+    label: { en: 'API port', he: 'פורט API' },
+    default: 8080,
+    min: 1,
+    max: 65535,
+  },
+  {
+    key: 'threshold',
+    type: 'number',
+    label: { en: 'Alert above', he: 'התראה מעל' },
+    default: 80,
+    unit: '%',
+    help: { en: 'Percent used', he: 'אחוז בשימוש' },
+  },
   { key: 'site', type: 'string', label: { en: 'Site name', he: 'שם האתר' }, required: true },
-  { key: 'names', type: 'string_list', label: { en: 'Databases', he: 'מסדי נתונים' }, default: ['master'] },
+  {
+    key: 'names',
+    type: 'string_list',
+    label: { en: 'Databases', he: 'מסדי נתונים' },
+    default: ['master'],
+  },
   { key: 'tls', type: 'boolean', label: { en: 'Use TLS', he: 'שימוש ב-TLS' }, default: true },
   {
     key: 'edition',
@@ -44,14 +69,20 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('[infra-F0] F0-F2b parameter form', () => {
   it('one labelled control per type, defaults pre-filled, unit, help, enum labels, required mark', () => {
-    render(<DashWrap><Harness /></DashWrap>);
+    render(
+      <DashWrap>
+        <Harness />
+      </DashWrap>,
+    );
     const port = screen.getByLabelText(/^API port/) as HTMLInputElement;
     expect([port.type, port.value, port.min, port.max]).toEqual(['number', '8080', '1', '65535']);
     expect(screen.getByText('From 1 to 65535')).toBeTruthy();
     const pct = screen.getByLabelText(/^Alert above/) as HTMLInputElement;
     expect(pct.parentElement!.textContent).toContain('%');
     expect(screen.getByText('Percent used')).toBeTruthy();
-    expect((screen.getByRole('checkbox', { name: 'Use TLS' }) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByRole('checkbox', { name: 'Use TLS' }) as HTMLInputElement).checked).toBe(
+      true,
+    );
     const ed = screen.getByLabelText(/^Edition/) as HTMLSelectElement;
     expect([...ed.options].map((o) => o.textContent)).toEqual(['Standard', 'enterprise']);
     // required without a default: marked and checked
@@ -67,7 +98,11 @@ describe('[infra-F0] F0-F2b parameter form', () => {
   });
 
   it('tags: Enter adds, × removes; numbers typed; out of range flagged', () => {
-    render(<DashWrap><Harness /></DashWrap>);
+    render(
+      <DashWrap>
+        <Harness />
+      </DashWrap>,
+    );
     const tags = screen.getByTestId('param-tags');
     const input = within(tags).getByRole('textbox');
     fireEvent.change(input, { target: { value: 'sales' } });
@@ -75,8 +110,14 @@ describe('[infra-F0] F0-F2b parameter form', () => {
     fireEvent.click(within(tags).getByRole('button', { name: 'Remove master' }));
     fireEvent.change(screen.getByLabelText(/^API port/), { target: { value: '70000' } });
     fireEvent.change(screen.getByLabelText(/^Site name/), { target: { value: 'HQ' } });
-    expect(screen.getAllByTestId('param-error').map((e) => e.textContent)).toEqual(['Must be from 1 to 65535']);
-    expect(JSON.parse(screen.getByTestId('body').textContent!)).toMatchObject({ names: ['sales'], site: 'HQ', port: 70000 });
+    expect(screen.getAllByTestId('param-error').map((e) => e.textContent)).toEqual([
+      'Must be from 1 to 65535',
+    ]);
+    expect(JSON.parse(screen.getByTestId('body').textContent!)).toMatchObject({
+      names: ['sales'],
+      site: 'HQ',
+      port: 70000,
+    });
   });
 
   it('the backend’s 422 messages land on their field', () => {
@@ -85,14 +126,24 @@ describe('[infra-F0] F0-F2b parameter form', () => {
       { loc: ['body', 'template_id'], msg: 'x' } as never,
     ]);
     expect(serverParamErrors(e)).toEqual({ port: 'must be 1-65535' });
-    render(<DashWrap><Harness errors={serverParamErrors(e)} /></DashWrap>);
-    expect(screen.getAllByTestId('param-error').map((x) => x.textContent)).toContain('must be 1-65535');
+    render(
+      <DashWrap>
+        <Harness errors={serverParamErrors(e)} />
+      </DashWrap>,
+    );
+    expect(screen.getAllByTestId('param-error').map((x) => x.textContent)).toContain(
+      'must be 1-65535',
+    );
   });
 
   it('Hebrew labels', async () => {
     mockFetch(dashRoutes({ lang: 'he' }));
     await i18n.changeLanguage('he');
-    render(<DashWrap><Harness /></DashWrap>);
+    render(
+      <DashWrap>
+        <Harness />
+      </DashWrap>,
+    );
     expect(screen.getByLabelText(/^פורט API/)).toBeTruthy();
     expect(screen.getByText('מ-1 עד 65535')).toBeTruthy();
   });
@@ -135,10 +186,19 @@ describe('[infra-F0] F0-F2b preview lines', () => {
     render(
       <DashWrap>
         <BindPreview
-          tpl={{ id: 'qa', name: 'QA', views: [{ id: 'volumes', title: { en: 'Volumes', he: 'כרכים' }, set: 'volumes' }] }}
+          tpl={{
+            id: 'qa',
+            name: 'QA',
+            views: [{ id: 'volumes', title: { en: 'Volumes', he: 'כרכים' }, set: 'volumes' }],
+          }}
           p={preview(
             [
-              set({ rows: 4, instances: 3, with_sensor: 3, dropped: { duplicate_key: 0, missing_key: 0, excluded: 1 } }),
+              set({
+                rows: 4,
+                instances: 3,
+                with_sensor: 3,
+                dropped: { duplicate_key: 0, missing_key: 0, excluded: 1 },
+              }),
               set({
                 set: 'svc',
                 name: { en: 'Services', he: 'שירותים' },
@@ -155,12 +215,42 @@ describe('[infra-F0] F0-F2b preview lines', () => {
                   { key: 'b', label: 'ftp', will_monitor: false },
                 ],
               }),
-              set({ set: 'none', name: { en: 'Disks', he: 'דיסקים' }, rows: 0, instances: 0, with_sensor: 0 }),
+              set({
+                set: 'none',
+                name: { en: 'Disks', he: 'דיסקים' },
+                rows: 0,
+                instances: 0,
+                with_sensor: 0,
+              }),
             ],
             [
-              { id: 'volumes', kind: 'http_get', variant: 0, status: 'ok', message: null, right_to_grant: null, rows: 1 },
-              { id: 'jobs', kind: 'db_query', variant: null, status: 'denied', message: '403', right_to_grant: 'VIEW SERVER STATE', rows: 0 },
-              { id: 'tasks', kind: 'http_get', variant: null, status: 'not_present', message: null, right_to_grant: null, rows: 0 },
+              {
+                id: 'volumes',
+                kind: 'http_get',
+                variant: 0,
+                status: 'ok',
+                message: null,
+                right_to_grant: null,
+                rows: 1,
+              },
+              {
+                id: 'jobs',
+                kind: 'db_query',
+                variant: null,
+                status: 'denied',
+                message: '403',
+                right_to_grant: 'VIEW SERVER STATE',
+                rows: 0,
+              },
+              {
+                id: 'tasks',
+                kind: 'http_get',
+                variant: null,
+                status: 'not_present',
+                message: null,
+                right_to_grant: null,
+                rows: 0,
+              },
             ],
           )}
         />
@@ -180,10 +270,16 @@ describe('[infra-F0] F0-F2b preview lines', () => {
     // query results: one row (singular), denied with the right to grant, not present explained
     const qs = screen.getAllByTestId('preview-query');
     expect(qs[0].textContent).toContain('1 row');
-    expect(within(qs[1]).getByTestId('preview-grant').textContent).toBe('Right to grant on the device: VIEW SERVER STATE');
+    expect(within(qs[1]).getByTestId('preview-grant').textContent).toBe(
+      'Right to grant on the device: VIEW SERVER STATE',
+    );
     expect(within(qs[1]).getByTestId('preview-query-why').textContent).toContain('refused access');
-    expect(within(qs[2]).getByTestId('preview-query-why').textContent).toContain('does not offer this');
-    expect(screen.getByTestId('preview-sensors').textContent).toBe('1 sensor for the device: Appliance health');
+    expect(within(qs[2]).getByTestId('preview-query-why').textContent).toContain(
+      'does not offer this',
+    );
+    expect(screen.getByTestId('preview-sensors').textContent).toBe(
+      '1 sensor for the device: Appliance health',
+    );
   });
 
   it('Hebrew plural forms', async () => {
@@ -194,20 +290,37 @@ describe('[infra-F0] F0-F2b preview lines', () => {
         <BindPreview
           tpl={undefined}
           p={preview(
-            [set({ rows: 1, instances: 1, with_sensor: 1 }), set({ set: 's2', rows: 2, instances: 2, with_sensor: 2 })],
-            [{ id: 'about', kind: 'http_get', variant: null, status: 'ok', message: null, right_to_grant: null, rows: 1 }],
+            [
+              set({ rows: 1, instances: 1, with_sensor: 1 }),
+              set({ set: 's2', rows: 2, instances: 2, with_sensor: 2 }),
+            ],
+            [
+              {
+                id: 'about',
+                kind: 'http_get',
+                variant: null,
+                status: 'ok',
+                message: null,
+                right_to_grant: null,
+                rows: 1,
+              },
+            ],
           )}
         />
       </DashWrap>,
     );
-    expect(heads()).toEqual(['כרכים: פריט אחד — לכל אחד ייווצר חיישן', 'כרכים: שני פריטים — לכל אחד ייווצר חיישן']);
+    expect(heads()).toEqual([
+      'כרכים: פריט אחד — לכל אחד ייווצר חיישן',
+      'כרכים: שני פריטים — לכל אחד ייווצר חיישן',
+    ]);
     expect(screen.getAllByTestId('preview-query')[0].textContent).toContain('שורה אחת');
     expect(screen.getByTestId('preview-sensors').textContent).toContain('חיישן אחד להתקן');
   });
 
   // [win-preview] the owner's Hebrew UI showed "Set services: 37 matching instances above the limit
   // of 64 …" in English: notes and query messages read warnings_l10n / message_l10n
-  const CAPPED = 'Set services: 37 matching instances above the limit of 64 are kept as rows without sensors.';
+  const CAPPED =
+    'Set services: 37 matching instances above the limit of 64 are kept as rows without sensors.';
   const CAPPED_HE = 'שירותים: 37 פריטים תואמים מעבר למגבלה של 64 נשמרים כשורות בטבלה, ללא חיישנים.';
   const withNotes = (): BindingPreview => ({
     ...preview(
@@ -237,7 +350,10 @@ describe('[infra-F0] F0-F2b preview lines', () => {
         <BindPreview tpl={undefined} p={withNotes()} />
       </DashWrap>,
     );
-    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([CAPPED_HE, 'a remote text']);
+    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([
+      CAPPED_HE,
+      'a remote text',
+    ]);
     expect(screen.getByTestId('preview-query-why').textContent).toContain('(לא נענה תוך 30 שניות)');
   });
 
@@ -248,7 +364,10 @@ describe('[infra-F0] F0-F2b preview lines', () => {
         <BindPreview tpl={undefined} p={withNotes()} />
       </DashWrap>,
     );
-    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([CAPPED, 'a remote text']);
+    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([
+      CAPPED,
+      'a remote text',
+    ]);
     unmount();
     mockFetch(dashRoutes({ lang: 'he' }));
     await i18n.changeLanguage('he');
@@ -264,7 +383,10 @@ describe('[infra-F0] F0-F2b preview lines', () => {
         <BindPreview tpl={undefined} p={older} />
       </DashWrap>,
     );
-    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([CAPPED, 'a remote text']);
+    expect(screen.getAllByTestId('preview-warning').map((e) => e.textContent)).toEqual([
+      CAPPED,
+      'a remote text',
+    ]);
     expect(screen.getByTestId('preview-query-why').textContent).toContain('(timed out after 30 s)');
   });
 });

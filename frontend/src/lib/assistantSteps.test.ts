@@ -30,7 +30,7 @@ const BACKEND_TOOLS = [
   'list_notification_channels',
   'search_knowledge',
   'export_table',
-  'list_aws_connections',
+  'list_cloud_connections',
   'list_cloud_resources',
   'list_cloud_changes',
   'list_infra_objects',

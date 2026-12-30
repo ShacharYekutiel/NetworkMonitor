@@ -58,12 +58,14 @@ describe('[4] AwsAccessBlock', () => {
     fireEvent.change(sel, { target: { value: '2' } });
     expect(screen.queryByTestId('access-ra_role')).toBeNull();
     expect(JSON.parse(screen.getByTestId('state').textContent!).mode).toBe('direct');
-    expect(screen.getByTestId('manage-connections').getAttribute('href')).toBe('/settings?tab=aws');
+    expect(screen.getByTestId('manage-connections').getAttribute('href')).toBe(
+      '/settings?tab=cloud',
+    );
   });
 
   it('Assume a role: role ARN pattern, doubled ARN, ExternalId Generate', async () => {
     mockAwsFetch((m, url) =>
-      m === 'POST' && url === '/api/aws/external-id'
+      m === 'POST' && url === '/api/cloud/external-id'
         ? { status: 200, body: { external_id: 'Z'.repeat(32) } }
         : undefined,
     );
@@ -106,7 +108,7 @@ describe('[4] AwsAccessBlock', () => {
         <Harness connections={[]} />
       </Wrap>,
     );
-    expect(screen.getByTestId('no-connection').textContent).toMatch(/Settings → AWS/);
+    expect(screen.getByTestId('no-connection').textContent).toMatch(/Settings → Cloud/);
   });
 });
 

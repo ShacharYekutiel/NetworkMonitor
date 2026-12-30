@@ -18,7 +18,28 @@ describe('[dash-D1] text widget Markdown', () => {
   }
   /** No executable or loading markup: no element other than Markdown's, no on* attribute, only http(s) hrefs. */
   function expectInert(el: HTMLElement) {
-    const allowed = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'STRONG', 'EM', 'UL', 'OL', 'LI', 'A', 'CODE', 'PRE', 'BR', 'HR', 'BLOCKQUOTE', 'DEL', 'S']);
+    const allowed = new Set([
+      'P',
+      'H1',
+      'H2',
+      'H3',
+      'H4',
+      'H5',
+      'H6',
+      'STRONG',
+      'EM',
+      'UL',
+      'OL',
+      'LI',
+      'A',
+      'CODE',
+      'PRE',
+      'BR',
+      'HR',
+      'BLOCKQUOTE',
+      'DEL',
+      'S',
+    ]);
     for (const n of el.querySelectorAll('*')) {
       expect(allowed.has(n.tagName), n.tagName).toBe(true);
       for (const a of n.attributes) {
@@ -56,12 +77,12 @@ describe('[dash-D1] text widget Markdown', () => {
     const el = dom('[docs](https://example.com/a?b=1) [x](HTTP://h)');
     expectInert(el);
     const [a, b] = [...el.querySelectorAll('a')];
-    expect([a.getAttribute('href'), a.getAttribute('rel'), a.getAttribute('target'), a.textContent]).toEqual([
-      'https://example.com/a?b=1',
-      'noopener noreferrer',
-      '_blank',
-      'docs',
-    ]);
+    expect([
+      a.getAttribute('href'),
+      a.getAttribute('rel'),
+      a.getAttribute('target'),
+      a.textContent,
+    ]).toEqual(['https://example.com/a?b=1', 'noopener noreferrer', '_blank', 'docs']);
     expect(b?.getAttribute('href')?.toLowerCase()).toBe('http://h');
   });
 

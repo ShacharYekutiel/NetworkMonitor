@@ -1,4 +1,4 @@
-// [1.10] *Limits* of the AWS inventory card: every global `aws_inventory_*` / `aws_*_days` setting
+// [1.10] *Limits* of the AWS inventory card: every global `cloud_inventory_*` / `aws_*_days` setting
 // with its range and default, and the AWS tag keys kept with each resource (one per line).
 // Saved through PUT /api/settings (only the changed keys).
 import { type FormEvent } from 'react';
@@ -28,7 +28,7 @@ function toForm(s: Settings): LimitsForm {
     const v = settingValue(s, d.key);
     nums[d.key] = String(typeof v === 'number' ? v : d.def);
   }
-  const tags = settingValue(s, 'aws_inventory_tag_keys');
+  const tags = settingValue(s, 'cloud_inventory_tag_keys');
   return {
     nums,
     tagKeys: Array.isArray(tags) ? (tags as unknown[]).map(String).join('\n') : '',
@@ -59,7 +59,7 @@ export function AwsInventoryLimits({ settings }: { settings: Settings }) {
       (x) =>
         ({
           ...Object.fromEntries(INVENTORY_LIMITS.map((d) => [d.key, Number(x.nums[d.key])])),
-          aws_inventory_tag_keys: splitTagKeys(x.tagKeys),
+          cloud_inventory_tag_keys: splitTagKeys(x.tagKeys),
         }) as unknown as SettingsInput,
     );
   };
@@ -103,7 +103,7 @@ export function AwsInventoryLimits({ settings }: { settings: Settings }) {
       </div>
       <Field
         label={t('awsInventory.limits.tagKeys')}
-        help="help.awsInventory.aws_inventory_tag_keys"
+        help="help.awsInventory.cloud_inventory_tag_keys"
         hint={
           tagErr ? (
             <span className="text-status-down" data-error="tag_keys">

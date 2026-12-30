@@ -31,7 +31,7 @@ describe('[dash-D1] infra feature switches', () => {
       'user_teams',
       // [1.11 stage D] the five area switches and the cmdlets switch are removed
       // [1.10] AWS inventory
-      'aws_inventory',
+      'cloud_inventory',
     ]);
     for (const n of INFRA_FEATURE_NAMES) expect(FEATURE_NAMES as string[]).not.toContain(n);
     const off = Object.fromEntries(INFRA_FEATURE_NAMES.map((n) => [n, false]));
@@ -59,7 +59,7 @@ describe('[dash-D1] infra feature switches', () => {
     expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual([
       'Dashboards',
       'User teams',
-      'AWS inventory',
+      'Cloud inventory',
     ]);
     expect(sw.every((s) => s.getAttribute('aria-checked') === 'false')).toBe(true);
     fireEvent.click(sw[0]);
@@ -103,7 +103,7 @@ describe('[dash-D1] infra feature switches', () => {
     expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
       'לוחות מחוונים',
       'צוותי משתמשים',
-      'מלאי AWS',
+      'מלאי ענן',
     ]);
   });
 });

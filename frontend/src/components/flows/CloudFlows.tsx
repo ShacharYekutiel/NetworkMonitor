@@ -92,7 +92,7 @@ export function useFlowsCloudPref() {
 }
 
 /**
- * The source switch (owner decision): shown only when both `flows` and `aws_flow_logs` are ON;
+ * The source switch (owner decision): shown only when both `flows` and `cloud_traffic` are ON;
  * it offers only the sources whose feature is ON.
  */
 export function FlowScopeSwitch({
@@ -291,7 +291,7 @@ function CloudNotices({
           actions={
             isAdmin ? (
               <Link
-                to="/settings?tab=aws"
+                to="/settings?tab=cloud"
                 className="text-sm font-medium text-accent-ink hover:underline"
               >
                 {t('awsFlow.degraded.openSources')}

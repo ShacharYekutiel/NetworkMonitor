@@ -223,7 +223,7 @@ describe('[4] locales: every code of the AWS UI in en and he', () => {
         'test_required',
       ].map((c) => `errors.${c}`),
       ...['identity', 'hop', 'hop_identity'].map((s) => `assistant.test.step.${s}`),
-      'settings.tab.aws',
+      'settings.tab.cloud',
     ];
     for (const k of keys) {
       expect(enF[k], `en ${k}`).toBeTypeOf('string');

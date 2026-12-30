@@ -140,7 +140,7 @@ describe('[idea-S2] Find across the system', () => {
   });
 
   it('ON: a name lists devices, VMs and AWS with their links; the Windows server mark', async () => {
-    const calls = mockFetch(routes({ infra_virtualization: true, aws_inventory: true }));
+    const calls = mockFetch(routes({ infra_virtualization: true, cloud_inventory: true }));
     wrap();
     const box = screen.getByRole('textbox');
     await waitFor(() => expect(screen.getByText(/by IP address or by name/)).toBeInTheDocument());
@@ -191,7 +191,7 @@ describe('[idea-S2] Find across the system', () => {
   });
 
   it('ON: an IP searches the port tables and the system', async () => {
-    const calls = mockFetch(routes({ aws_inventory: true }));
+    const calls = mockFetch(routes({ cloud_inventory: true }));
     wrap('/find?ip=10.0.1.10');
     await screen.findByTestId('find-system');
     await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/search/mac'))).toBe(true));

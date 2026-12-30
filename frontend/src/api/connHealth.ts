@@ -88,8 +88,8 @@ export type ChSsh = {
 export type ConnectionHealth = {
   generated_at: string;
   summary: Record<Health, number>;
-  aws_connections: ChAwsConnection[];
-  aws_accounts?: ChAwsAccount[];
+  cloud_connections: ChAwsConnection[];
+  cloud_accounts?: ChAwsAccount[];
   infra?: ChInfra[];
   paused_credentials?: ChPaused[];
   snmp?: ChSnmp[]; // [1.11 stage G]

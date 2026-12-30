@@ -1,4 +1,4 @@
-// [1.10] The AWS cloud map (`/cloud`, feature `aws_inventory`): Map, Resources and Changes tabs
+// [1.10] The AWS cloud map (`/cloud`, feature `cloud_inventory`): Map, Resources and Changes tabs
 // (`?tab=`), and the resource panel shared by all three. Routed only while the feature is ON
 // (router.tsx `CloudRoute`); while OFF /cloud is an unknown path like any other.
 import { useState } from 'react';

@@ -36,7 +36,7 @@ describe('[4] RolesAnywhereCertificateCard', () => {
 
   it('CSR pending: one file field, no key or password, upload enabled with the file alone (mistake 4)', async () => {
     const calls = mockAwsFetch((m, url) => {
-      if (m === 'POST' && url === '/api/aws/connections/1/cert')
+      if (m === 'POST' && url === '/api/cloud/connections/1/cert')
         return { status: 200, body: mkConn(1, 'Default').certificate };
       return { status: 200, body: [] };
     });
@@ -61,9 +61,9 @@ describe('[4] RolesAnywhereCertificateCard', () => {
     await waitFor(() => expect(btn.disabled).toBe(false));
     fireEvent.click(btn);
     await waitFor(() =>
-      expect(calls.some((c) => c.url === '/api/aws/connections/1/cert')).toBe(true),
+      expect(calls.some((c) => c.url === '/api/cloud/connections/1/cert')).toBe(true),
     );
-    const fd = calls.find((c) => c.url === '/api/aws/connections/1/cert')!.body as FormData;
+    const fd = calls.find((c) => c.url === '/api/cloud/connections/1/cert')!.body as FormData;
     expect([...fd.keys()]).toEqual(['file']);
   });
 

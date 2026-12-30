@@ -601,7 +601,7 @@
       "connectionProfiles": "פרופילי חיבור",
       "notificationsGrouping": "התראות › קיבוץ",
       "operations": "פעולות וייצוא",
-      "aws": "AWS"
+      "cloud": "ענן"
     },
     "updateCheck": {
       "title": "גרסאות חדשות",
@@ -878,7 +878,7 @@
     "port_flap": "ריצוד פורטים",
     "config_backup": "גיבוי תצורה",
     "new_mac": "התקנים חדשים",
-    "aws_tgw_attachment": "חיבור Transit Gateway ב־AWS",
+    "cloud_resource_state": "מצב משאב ענן",
     "win_query": "שאילתת Windows ‏(WinRM / PowerShell)",
     "ssh_query": "שאילתת SSH",
     "exporter": "Prometheus exporter",
@@ -948,10 +948,12 @@
       "follow_redirects": "מעקב אחר הפניות",
       "headers": "כותרות הבקשה"
     },
-    "aws_tgw_attachment": {
-      "account_id": "חשבון AWS ‏(12 ספרות)",
-      "attachment_id": "מזהה החיבור (tgw-attach-…)",
-      "region": "אזור (רשות)"
+    "cloud_resource_state": {
+      "provider": "ספק הענן",
+      "resource_type": "סוג המשאב",
+      "account_id": "חשבון (ב־AWS: ‏12 ספרות)",
+      "resource_id": "מזהה המשאב (tgw-attach-…‏, i-…‏, nat-…)",
+      "location": "מיקום / אזור (רשות)"
     },
     "tcp_port": {
       "port": "פורט",
@@ -1052,6 +1054,14 @@
       "value_map_ref": {
         "none": "ללא (מפת ערכים בלבד)",
         "hh3c_error_status": "קודי תקלת חומרה של HPE Comware"
+      }
+    },
+    "cloud_resource_state": {
+      "resource_type": {
+        "tgw_attachment": "חיבור Transit Gateway",
+        "tgw": "Transit Gateway",
+        "nat_gateway": "שער NAT",
+        "instance": "מופע (מכונה)"
       }
     }
   },
@@ -2117,7 +2127,7 @@
       "ai_report_summary": "סיכום AI בדוחות",
       "send_config_excerpts": "שליחת קטעי תצורה",
       "alert_severity": "חומרת התראות",
-      "aws_flow_logs": "יומני זרימה של AWS VPC"
+      "cloud_traffic": "יומני תעבורה בענן"
     },
     "desc": {
       "traps": "קבלת מלכודות SNMP ‏(v1/v2c/v3) מהתקנים, שמירה וחיפוש.",
@@ -2149,7 +2159,7 @@
       "ai_chat_ask": "מנהלים מקושרים יכולים לשלוח ‎/ask <שאלה> לבוט הטלגרם בצ׳אט פרטי.",
       "ai_report_summary": "פסקת סיכום קצרה בראש דוחות שבחרו בכך.",
       "alert_severity": "סיווג כל התראה כקריטית, חמורה, קלה, אזהרה או מידע, כמו במערכות NMS מקצועיות: תגיות וספירות בדף הבית ובאירועים, סינון לפי חומרה, כללי התראה לחומרות מסוימות בלבד ושורת חומרה בהודעות דוא״ל, Telegram ו-Teams. כבוי: שום דבר לא משתנה.",
-      "aws_flow_logs": "קריאת יומני זרימה של VPC מ-S3 או מ-CloudWatch Logs לתצוגות התעבורה"
+      "cloud_traffic": "קריאת יומני תעבורה בענן לתצוגות התעבורה (ב-AWS: יומני זרימה של VPC מ-S3 או מ-CloudWatch Logs)"
     },
     "hint": {
       "needsIngest": "נדרשות מלכודות SNMP או Syslog פעילות כדי לקבל משהו.",
@@ -2180,7 +2190,7 @@
       "kbAws": "דורש מאגר ידע בחשבון ה-AWS שלך.",
       "chatAskChannel": "הפעל \"אפשר ‎/ask\" בערוץ טלגרם.",
       "severityMapping": "אחרי ההפעלה, הסיווג נמצא בהגדרות ← כללי ← חומרת התראות; לחיישנים, לכללי ההתראה ולכללי המלכודות וה-Syslog נוספות אפשרויות חומרה.",
-      "awsFlowLogsConfigured": "מוגדר בהגדרות ← AWS (מקורות, מגבלות ומדיניות ה-IAM הצפויה)."
+      "awsFlowLogsConfigured": "מוגדר בהגדרות ← ענן (מקורות, מגבלות ומדיניות ה-IAM הצפויה)."
     },
     "status": {
       "on": "פעילה",
@@ -3034,7 +3044,12 @@
     "flows_device_search_enabled": "חיפוש בזרימות מקומיות",
     "flows_device_search_enabledHint": "מוסיף לדף התעבורה (תצוגה מקומית) את שורת החיפוש, סינונים שמורים, שורות השיחות וייצוא ל-CSV. כבוי כברירת מחדל: החיפוש רץ על השיחות המובילות בכל דקה שהאוסף כבר שומר; בלעדיו הדף כמו קודם.",
     "flowSearchLimitsTitle": "מגבלות חיפוש בזרימות",
-    "flowSearchLimitsIntro": "כל חיפוש בזרימות רץ על מסד הנתונים המקומי עם מגבלת זמן ותקרה לחיפושים בו-זמניים; לשפת הסינון ולייצוא ל-CSV יש מגבלות משלהם. אותן הגדרות חלות גם על תצוגת AWS."
+    "flowSearchLimitsIntro": "כל חיפוש בזרימות רץ על מסד הנתונים המקומי עם מגבלת זמן ותקרה לחיפושים בו-זמניים; לשפת הסינון ולייצוא ל-CSV יש מגבלות משלהם. אותן הגדרות חלות גם על תצוגת AWS.",
+    "flowRecordsTitle": "רשומות זרימה גולמיות (חיפוש)",
+    "flow_records_enabled": "לשמור רשומות זרימה גולמיות לחיפוש",
+    "flow_records_enabledHint": "כבוי כברירת מחדל. מופעל: כל רשומת NetFlow‏, IPFIX ו־sFlow נשמרת גם לזמן קצר, כך שהחיפוש מוצא גם זרימות קטנות. כבוי: החיפוש מוצא רק את השיחות המובילות בכל דקה, כמו קודם.",
+    "flow_records_retention_hours": "שמירת רשומות זרימה גולמיות (שעות)",
+    "flow_records_max_per_day": "מספר מרבי של רשומות זרימה גולמיות ביום"
   },
   "configBackup": {
     "title": "גיבויי תצורה",
@@ -4106,7 +4121,7 @@
       "flow_search": "מחפש בתעבורה…",
       "flow_requests_replies": "משווה בקשות ותשובות…",
       "flow_filter_check": "בודק את סינון התעבורה…",
-      "list_aws_connections": "קורא את חיבורי AWS…",
+      "list_cloud_connections": "קורא את חיבורי AWS…",
       "list_cloud_resources": "מחפש במלאי AWS…",
       "list_cloud_changes": "קורא שינויים במלאי AWS…",
       "list_infra_objects": "מחפש מכונות וירטואליות ומארחים…",
@@ -4208,7 +4223,7 @@
         "certificate": "העלה קודם תעודה (או צור CSR).",
         "secret": "הזן את מפתח הגישה הסודי.",
         "sessionToken": "מפתח זמני (ASIA…) דורש session token.",
-        "connection": "הוסף קודם חיבור AWS (הגדרות ← AWS)."
+        "connection": "הוסף קודם חיבור AWS (הגדרות ← ענן)."
       },
       "enableNeedsTest": "יש להריץ קודם בדיקת חיבור מוצלחת עם הערכים האלה.",
       "changeNeedsTest": "שדות החיבור השתנו: הרץ בדיקת חיבור לפני השמירה.",
@@ -4401,8 +4416,8 @@
       "reentry": {
         "secret": "נקודת הקצה השתנתה: הזן שוב את מפתח הגישה הסודי של החיבור (השמור) כדי לשמור או לבדוק.",
         "sessionToken": "נקודת הקצה השתנתה: הדבק שוב את ה-session token של החיבור (השמור) כדי לשמור או לבדוק.",
-        "certificate": "נקודת הקצה השתנתה: המפתח של תעודת החיבור משמש רק מול נקודות הקצה שאיתן נשמר. העלה למטה את המפתח הפרטי של התעודה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר), או מחק את התעודה בהגדרות ← AWS, שמור את נקודת הקצה הזו, ואז העלה שוב את התעודה ואת המפתח שלה.",
-        "certificateCsr": "נקודת הקצה השתנתה: תעודת החיבור הונפקה עבור CSR שהמפתח שלו נוצר בשרת ולעולם לא יצא ממנו, ולכן אי אפשר לאשר אותה. מחק את התעודה בהגדרות ← AWS, שמור את נקודת הקצה הזו, ואז צור CSR חדש והעלה את התעודה שתונפק.",
+        "certificate": "נקודת הקצה השתנתה: המפתח של תעודת החיבור משמש רק מול נקודות הקצה שאיתן נשמר. העלה למטה את המפתח הפרטי של התעודה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר), או מחק את התעודה בהגדרות ← ענן, שמור את נקודת הקצה הזו, ואז העלה שוב את התעודה ואת המפתח שלה.",
+        "certificateCsr": "נקודת הקצה השתנתה: תעודת החיבור הונפקה עבור CSR שהמפתח שלו נוצר בשרת ולעולם לא יצא ממנו, ולכן אי אפשר לאשר אותה. מחק את התעודה בהגדרות ← ענן, שמור את נקודת הקצה הזו, ואז צור CSR חדש והעלה את התעודה שתונפק.",
         "csr": "נקודת הקצה השתנתה: המפתח של ה-CSR הממתין של החיבור משמש רק מול נקודות הקצה שאיתן נוצר. מחק את ה-CSR, שמור את נקודת הקצה הזו, ואז צור CSR חדש."
       }
     },
@@ -7016,7 +7031,7 @@
       "externalId": "ExternalId",
       "externalIdHint": "הכנס את אותו ערך למדיניות האמון של תפקיד היעד (sts:ExternalId).",
       "generate": "יצירה",
-      "noConnection": "אין עדיין חיבור AWS: הוסף אחד בהגדרות ← AWS.",
+      "noConnection": "אין עדיין חיבור AWS: הוסף אחד בהגדרות ← ענן.",
       "current": "כעת: {{name}} — {{mode}}",
       "defaultConnection": "חיבור ברירת המחדל",
       "assistant": {
@@ -7106,8 +7121,8 @@
       "intro": "הבקשות לנקודת הקצה החדשה ייחתמו בפרטי ההזדהות השמורים של חיבור ה-AWS ‏\"{{name}}\". הזן אותם שוב לאישור: הם חייבים להתאים לערכים השמורים ואינם נשמרים בשום מקום.",
       "secret": "מפתח הגישה הסודי של \"{{name}}\"",
       "sessionToken": "אסימון הסשן של \"{{name}}\"",
-      "certificate": "התעודה של \"{{name}}\" תחתום על הבקשות האלה: העלה למטה את המפתח הפרטי שלה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר). לחלופין, מחק את התעודה בהגדרות ← AWS, שמור את השינוי הזה ואז העלה אותה מחדש.",
-      "certificateCsr": "התעודה של \"{{name}}\" תחתום על הבקשות האלה. היא הונפקה עבור CSR שהמפתח שלו נוצר בשרת ולעולם לא יצא ממנו, ולכן אי אפשר לאשר אותה: מחק אותה בהגדרות ← AWS, שמור את השינוי הזה ואז צור CSR חדש והעלה את התעודה שתונפק.",
+      "certificate": "התעודה של \"{{name}}\" תחתום על הבקשות האלה: העלה למטה את המפתח הפרטי שלה לאישור (הוא מושווה למפתח השמור ולעולם אינו נשמר). לחלופין, מחק את התעודה בהגדרות ← ענן, שמור את השינוי הזה ואז העלה אותה מחדש.",
+      "certificateCsr": "התעודה של \"{{name}}\" תחתום על הבקשות האלה. היא הונפקה עבור CSR שהמפתח שלו נוצר בשרת ולעולם לא יצא ממנו, ולכן אי אפשר לאשר אותה: מחק אותה בהגדרות ← ענן, שמור את השינוי הזה ואז צור CSR חדש והעלה את התעודה שתונפק.",
       "privateKey": "המפתח הפרטי של התעודה של \"{{name}}\"",
       "privateKeyStored": "המפתח הפרטי של התעודה השמורה",
       "privateKeyHint": "קובץ המפתח (PEM, ‏PKCS#8 או PKCS#1, לא מוצפן) או הטקסט שלו בהדבקה. הוא רק מושווה למפתח השמור: לעולם אינו נשמר, נרשם ביומן או מוצג, ונשלח עם הבקשה הזו בלבד (בחר אותו שוב לבקשה הבאה).",
@@ -7116,7 +7131,7 @@
       "privateKeyLoaded": "נטען (לא מוצג ולא נשמר)",
       "privateKeyClear": "נקה",
       "privateKeyTooLarge": "הקובץ גדול מדי למפתח פרטי (עד 16 KiB).",
-      "csr": "ל-\"{{name}}\" יש CSR ממתין: מחק אותו בהגדרות ← AWS, שמור את השינוי הזה ואז צור CSR חדש.",
+      "csr": "ל-\"{{name}}\" יש CSR ממתין: מחק אותו בהגדרות ← ענן, שמור את השינוי הזה ואז צור CSR חדש.",
       "connection": {
         "secret_access_key": "הזן שוב את מפתח הגישה הסודי (בשדה מפתח הגישה הסודי).",
         "session_token": "הזן שוב את אסימון הסשן, או נקה אותו.",
@@ -7449,183 +7464,183 @@
       "exposurePortsInvalid": "כל ערך חייב להיות פורט 1–65535, ללא כפילויות, לכל היותר {{max}} פורטים."
     },
     "limit": {
-      "aws_flowlogs_poll_s": {
+      "cloud_traffic_poll_s": {
         "label": "מרווח קריאה (שניות)",
         "reason": "AWS מוסרת אובייקטים ל-S3 כל 1–10 דקות; קריאה תכופה יותר עולה בבקשות LIST וב-CloudWatch Logs בקריאות חוזרות."
       },
-      "aws_flowlogs_max_sources": {
+      "cloud_traffic_max_sources": {
         "label": "מקורות",
         "reason": "מגביל את משימות הקריאה של שרת אחד."
       },
-      "aws_flowlogs_max_records_s": {
+      "cloud_traffic_max_records_s": {
         "label": "רשומות לשנייה (כל המקורות)",
         "reason": "חלק המעבד של הפענוח; נפרד מהתקציב של אוסף ה-NetFlow כדי שיומני הזרימה לעולם לא ירעיבו את NetFlow."
       },
-      "aws_flowlogs_max_concurrent_reads": {
+      "cloud_traffic_max_concurrent_reads": {
         "label": "אובייקטים הנקראים במקביל",
         "reason": "זיכרון ורוחב פס של אובייקטים בקריאה."
       },
-      "aws_flowlogs_max_object_mb": {
+      "cloud_traffic_max_object_mb": {
         "label": "גודל אובייקט (MB)",
         "reason": "AWS כותבת אובייקטים של עד 75 MB; אובייקט גדול יותר אינו קובץ יומן זרימה."
       },
-      "aws_flowlogs_max_decompressed_mb": {
+      "cloud_traffic_max_decompressed_mb": {
         "label": "גודל לאחר פריסה לכל אובייקט (MB)",
         "reason": "הגנה מפני פצצת דחיסה בכל אובייקט."
       },
-      "aws_flowlogs_batch_records": {
+      "cloud_traffic_batch_records": {
         "label": "רשומות לאצווה",
         "reason": "זיכרון של אצווה אחת בעיבוד וגודל של טרנזקציה אחת."
       },
-      "aws_flowlogs_batch_objects": {
+      "cloud_traffic_batch_objects": {
         "label": "אובייקטים לאצווה",
         "reason": "אותו דבר, עבור אובייקטים קטנים רבים."
       },
-      "aws_flowlogs_max_list_pages": {
+      "cloud_traffic_max_list_pages": {
         "label": "עמודי רשימה לקריאה",
         "reason": "בקשות LIST לכל מקור ולכל קריאה."
       },
-      "aws_flowlogs_full_list_pages": {
+      "cloud_traffic_full_list_pages": {
         "label": "סף רשימה מלאה (עמודים)",
         "reason": "מעל סף זה מחיצה נסרקת לפי מזהה יומן זרימה."
       },
-      "aws_flowlogs_max_partitions": {
+      "cloud_traffic_max_partitions": {
         "label": "מחיצות לקריאה",
         "reason": "תחיליות שנסרקות לכל מקור ולכל קריאה (חשבונות × אזורים × ימים / שעות)."
       },
-      "aws_flowlogs_discovery_min": {
+      "cloud_traffic_discovery_min": {
         "label": "איתור מחדש (דקות)",
         "reason": "באיזו תדירות מאותרים מחדש החשבונות והאזורים תחת AWSLogs/ והמחיצות נסרקות שוב במלואן."
       },
-      "aws_flowlogs_max_page_mb": {
+      "cloud_traffic_max_page_mb": {
         "label": "עמוד תשובה של AWS (MB)",
         "reason": "גודל עמוד תשובה אחד של AWS המוחזק בזיכרון."
       },
-      "aws_flowlogs_cwl_max_pages": {
+      "cloud_traffic_cwl_max_pages": {
         "label": "עמודי CloudWatch Logs לפרוסה",
         "reason": "עמודי FilterLogEvents לפרוסה לפני שהיא מפוצלת."
       },
-      "aws_flowlogs_cwl_tail_max": {
+      "cloud_traffic_cwl_tail_max": {
         "label": "מזהים בזנב של CloudWatch Logs",
         "reason": "שורות של זנב מזהי האירועים (קריאה פעם אחת בדיוק) לכל מקור."
       },
-      "aws_flowlogs_max_keys_per_batch": {
+      "cloud_traffic_max_keys_per_batch": {
         "label": "מפתחות צבירה לאצווה",
         "reason": "זיכרון הצבירה; מעבר לכך התעבורה נספרת בשורות „אחר”."
       },
-      "aws_flowlogs_max_vpcs": {
+      "cloud_traffic_max_vpcs": {
         "label": "VPC",
         "reason": "זוגות של מייצאי ענן (התקבל / נדחה לכל VPC)."
       },
-      "aws_flowlogs_max_enis_per_vpc": {
+      "cloud_traffic_max_enis_per_vpc": {
         "label": "ENI לכל VPC",
         "reason": "שורות ממשק לכל VPC (שורות הממשק לדקה גדלות בהתאם)."
       },
-      "aws_flowlogs_max_addresses_per_eni": {
+      "cloud_traffic_max_addresses_per_eni": {
         "label": "כתובות לכל ENI",
         "reason": "כתובות שנלמדו או אותרו שנשמרות לכל ENI."
       },
-      "aws_flowlogs_retry_failed": {
+      "cloud_traffic_retry_failed": {
         "label": "ניסיונות חוזרים לאובייקט שנכשל",
         "reason": "ניסיונות קריאה של אובייקט שנכשל."
       },
-      "aws_flowlogs_lookup_timeout_ms": {
+      "cloud_traffic_lookup_timeout_ms": {
         "label": "זמן איתור שמות (ms)",
         "reason": "איתור שמות לעולם אינו מעכב תצוגה או קליטה ביותר מזה."
       },
-      "aws_flowlogs_group_prefix_v4": {
+      "cloud_traffic_group_prefix_v4": {
         "label": "תחילית קיבוץ IPv4",
         "reason": "קיבוץ CIDR של כתובות IPv4 פרטיות ללא שם (מצב יומני זרימה בלבד)."
       },
-      "aws_flowlogs_group_prefix_v6": {
+      "cloud_traffic_group_prefix_v6": {
         "label": "תחילית קיבוץ IPv6",
         "reason": "אותו דבר עבור כתובות IPv6 מקומיות ייחודיות."
       },
-      "aws_flowlogs_raw_retention_hours": {
+      "cloud_traffic_raw_retention_hours": {
         "label": "שמירת רשומות (שעות)",
         "reason": "רשומות נשמרות לחיפוש למשך הזמן הזה; הנפח גדל באופן ליניארי (כ-0.34 GB לכל מיליון רשומות ביום לכל יום שמירה, PostgreSQL רגיל). הגדלה שומרת רק את מה שעוד לא נמחק."
       },
-      "aws_flowlogs_raw_max_records_day": {
+      "cloud_traffic_raw_max_records_day": {
         "label": "תקציב רשומות יומי למקור (0 = ללא הגבלה)",
         "reason": "VPC עמוס כותב 10–100 מיליון רשומות ביום; התקציב מגביל את הנפח שמקור אחד יכול לתפוס. מעבר לו הרשומות נספרות ואינן נשמרות, והסיכומים נשארים מלאים."
       },
-      "aws_flowlogs_raw_compress_after_hours": {
+      "cloud_traffic_raw_compress_after_hours": {
         "label": "דחיסה אחרי (שעות, TimescaleDB)",
         "reason": "ב-TimescaleDB בלבד: נתחים ישנים נדחסים (קטנים פי 8–15; חיפוש בהם פותח את הדחיסה); נתחים חדשים נשארים מהירים לכתיבה בזמן שרשומות מאוחרות עוד מגיעות."
       },
-      "aws_flowlogs_raw_chunk_minutes": {
+      "cloud_traffic_raw_chunk_minutes": {
         "label": "אורך נתח (דקות, TimescaleDB)",
         "reason": "אורך נתח ב-TimescaleDB: יחידת השמירה והדחיסה; חל על נתחים חדשים."
       },
-      "aws_flowlogs_raw_partitions_ahead_days": {
+      "cloud_traffic_raw_partitions_ahead_days": {
         "label": "מחיצות יומיות מראש (PostgreSQL רגיל)",
         "reason": "ב-PostgreSQL רגיל: מחיצות יומיות נוצרות מראש, כך ששמירת רשומות לעולם לא ממתינה ליצירת מחיצה."
       },
-      "aws_flowlogs_test_estimate_pages": {
+      "cloud_traffic_test_estimate_pages": {
         "label": "עמודים להערכת נפח בבדיקה (CloudWatch Logs)",
         "reason": "עמודי CloudWatch Logs שבדיקת המקור קוראת כדי להעריך את הנפח (בקשות FilterLogEvents)."
       },
-      "aws_flowlogs_search_timeout_ms": {
+      "cloud_traffic_search_timeout_ms": {
         "label": "מגבלת זמן לחיפוש (ms)",
         "reason": "הזמן הארוך ביותר ששאילתת רשומות אחת רשאית לרוץ (סינון רחב על טווח ארוך במאגר עמוס); מעבר לו השאילתה מבוטלת והדף מסביר איך לצמצם."
       },
-      "aws_flowlogs_search_concurrency": {
+      "cloud_traffic_search_concurrency": {
         "label": "חיפושים במקביל",
         "reason": "שאילתות רשומות שרצות בו-זמנית בשרת, כדי שהחיפוש לא ייקח את מסד הנתונים משאר NetworkMonitor."
       },
-      "aws_flowlogs_search_page_max": {
+      "cloud_traffic_search_page_max": {
         "label": "רשומות בעמוד (מרבי)",
         "reason": "שורות בעמוד רשומות אחד (זיכרון הדפדפן וגודל התשובה)."
       },
-      "aws_flowlogs_filter_max_chars": {
+      "cloud_traffic_filter_max_chars": {
         "label": "אורך סינון (תווים)",
         "reason": "אורך ביטוי סינון אחד: הוא עובר בקישורים, וזמן הפענוח גדל איתו."
       },
-      "aws_flowlogs_filter_max_terms": {
+      "cloud_traffic_filter_max_terms": {
         "label": "השוואות בסינון",
         "reason": "השוואות בביטוי אחד (גודל השאילתה וזמן התכנון)."
       },
-      "aws_flowlogs_filter_max_depth": {
+      "cloud_traffic_filter_max_depth": {
         "label": "עומק קינון",
         "reason": "קינון של סוגריים ו-NOT (רקורסיית המפענח)."
       },
-      "aws_flowlogs_filter_max_in_values": {
+      "cloud_traffic_filter_max_in_values": {
         "label": "ערכים ב-IN (…)",
         "reason": "ערכים ברשימת IN (…) אחת."
       },
-      "aws_flowlogs_filter_max_expansion": {
+      "cloud_traffic_filter_max_expansion": {
         "label": "ENI לשם (מרבי)",
         "reason": "ENI או מזהים ששם או תת-רשת אחת רשאים להתרחב אליהם (גודל השאילתה)."
       },
-      "aws_flowlogs_suggest_window_min": {
+      "cloud_traffic_suggest_window_min": {
         "label": "חלון השלמה אוטומטית (דקות)",
         "reason": "כתובות ופורטים מוצעים מהרשומות של החלון האחרון הזה (סריקה של החלון בכל הקשה)."
       },
-      "aws_flowlogs_suggest_timeout_ms": {
+      "cloud_traffic_suggest_timeout_ms": {
         "label": "מגבלת זמן להשלמה אוטומטית (ms)",
         "reason": "ההשלמה האוטומטית חייבת להישאר מהירה; מעבר לה הרשימה מציגה את מה שהמלאי נתן."
       },
-      "aws_flowlogs_export_direct_max_rows": {
+      "cloud_traffic_export_direct_max_rows": {
         "label": "שורות CSV ישיר (מרבי)",
         "reason": "שורות ב-CSV שיורד בזמן שהדפדפן ממתין; יותר מזה מוכן ברקע."
       },
-      "aws_flowlogs_export_max_rows": {
+      "cloud_traffic_export_max_rows": {
         "label": "שורות CSV ברקע (מרבי)",
         "reason": "שורות בקובץ CSV אחד שמוכן ברקע (דיסק; גם מגבלות הנפח של הייצוא חלות)."
       },
-      "aws_flowlogs_filter_errors_max": {
+      "cloud_traffic_filter_errors_max": {
         "label": "שגיאות סינון מוצגות (מרבי)",
         "reason": "כמה שגיאות מדווחות בבת אחת על סינון שגוי; כשמוצגות פחות, התשובה מציינת את המספר הכולל."
       },
-      "aws_flowlogs_filter_candidates_max": {
+      "cloud_traffic_filter_candidates_max": {
         "label": "מועמדים לשם לא חד-משמעי (מרבי)",
         "reason": "כמה התאמות מוצגות לשם לא חד-משמעי בסינון; כשמוצגות פחות, התשובה מציינת את המספר הכולל."
       },
-      "aws_flowlogs_lookup_max": {
+      "cloud_traffic_lookup_max": {
         "label": "הצעות ברשימה (מרבי)",
         "reason": "המספר המרבי של שמות או ערכים שרשימת השלמה אוטומטית אחת יכולה לבקש; כל רשימה היא שאילתה אחת."
       },
-      "aws_flowlogs_exposure_top_sources": {
+      "cloud_traffic_exposure_top_sources": {
         "label": "מקורות מובילים בכל שורת חשיפה",
         "reason": "כתובות המקור הציבוריות המוצגות בכל שורה; השאר נספרות כ„ועוד K”, אף פעם לא נשמטות בשקט."
       }
@@ -7808,7 +7823,7 @@
       "clickHint": "לחצו על כל ערך בטבלאות כדי להוסיף אותו; Alt+לחיצה כדי להחריג.",
       "beyondTitle": "חלק מהטווח ישן מהרשומות השמורות",
       "noStoreTitle": "אף מקור אינו שומר רשומות לחיפוש",
-      "noStore": "הסינון הזה דורש את הרשומות השמורות. הפעילו „שמירת רשומות לחיפוש” במקור בהגדרות ← AWS ← VPC Flow Logs; עד אז אפשר לסנן לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT/REJECT.",
+      "noStore": "הסינון הזה דורש את הרשומות השמורות. הפעילו „שמירת רשומות לחיפוש” במקור בהגדרות ← ענן ← VPC Flow Logs; עד אז אפשר לסנן לפי חשבון, אזור, VPC, תת-רשת, ENI, מקור ו-ACCEPT/REJECT.",
       "fields": {
         "instance": {
           "name": "מכונה",
@@ -8007,8 +8022,8 @@
       "noSearchQ": "לא ניתן לפתוח שורה זו כחיפוש ({{reason}}).",
       "clipped": "רשומות נשמרות {{h}} שעות: הטווח נספר מ-{{time}}.",
       "noStoreTitle": "לא נשמרות רשומות של יומני זרימה",
-      "noStore": "החשיפה לאינטרנט נספרת מרשומות יומני הזרימה השמורות. הפעילו „שמירת רשומות לחיפוש” עבור מקור יומני זרימה בהגדרות › AWS › VPC Flow Logs, והמתינו לקריאה הבאה שלו.",
-      "noStoreLink": "פתיחת הגדרות › AWS",
+      "noStore": "החשיפה לאינטרנט נספרת מרשומות יומני הזרימה השמורות. הפעילו „שמירת רשומות לחיפוש” עבור מקור יומני זרימה בהגדרות › ענן › VPC Flow Logs, והמתינו לקריאה הבאה שלו.",
+      "noStoreLink": "פתיחת הגדרות › ענן",
       "noneTitle": "אין תעבורה ציבורית בטווח הזה",
       "none": "אין רשומה נכנסת שמורה מכתובת ציבורית בטווח שנבחר.",
       "truncatedTitle": "לא כל השורות מוצגות",
@@ -8095,31 +8110,31 @@
       "tagKeysHint": "מפתח תגית AWS אחד בכל שורה (לכל היותר {{max}}); התגיות האלה נשמרות עם כל משאב."
     },
     "limit": {
-      "aws_inventory_interval_min": {
+      "cloud_inventory_interval_min": {
         "label": "מרווח רענון (דקות)",
         "reason": "באיזו תדירות נקרא כל חשבון מופעל."
       },
-      "aws_change_retention_days": {
+      "cloud_change_retention_days": {
         "label": "היסטוריית שינויים (ימים)",
         "reason": "כמה זמן נשמרים השינויים שזוהו."
       },
-      "aws_deleted_keep_days": {
+      "cloud_deleted_keep_days": {
         "label": "שמירת משאבים שנמחקו (ימים)",
         "reason": "כמה זמן משאב שנעלם מ-AWS נשאר מוצג כמחוק."
       },
-      "aws_inventory_max_pages": {
+      "cloud_inventory_max_pages": {
         "label": "מקסימום עמודים לקריאה",
         "reason": "עוצר קריאת רשימה בודדת אחרי מספר עמודים זה (מסומנת כקטועה)."
       },
-      "aws_inventory_concurrency": {
+      "cloud_inventory_concurrency": {
         "label": "קריאות במקביל",
         "reason": "קריאות AWS שרצות בו-זמנית; הקטינו אם AWS מגביל את הקצב."
       },
-      "aws_inventory_max_row_kb": {
+      "cloud_inventory_max_row_kb": {
         "label": "גודל משאב מרבי (KB)",
         "reason": "רשומות משאב גדולות יותר נשמרות מקוצרות."
       },
-      "aws_inventory_max_page_mb": {
+      "cloud_inventory_max_page_mb": {
         "label": "עמוד תשובה מרבי (MB)",
         "reason": "מגן על הזיכרון מפני תשובות AWS גדולות במיוחד."
       }
@@ -8200,8 +8215,8 @@
     },
     "empty": {
       "title": "אין עדיין מלאי",
-      "text": "אין עדיין מלאי — הוסיפו חשבון בהגדרות ← AWS.",
-      "action": "פתיחת הגדרות ← AWS"
+      "text": "אין עדיין מלאי — הוסיפו חשבון בהגדרות ← ענן.",
+      "action": "פתיחת הגדרות ← ענן"
     },
     "map": {
       "hint": "לחיצה על VPC מציגה או מסתירה את ממשקי הרשת שלו; לחיצה על כל רכיב אחר פותחת את פרטיו.",
@@ -8669,6 +8684,39 @@
       "title": "התקנים שנראו ברשת",
       "when": "כתובות שהופיעו ברשת ועדיין אינן מנוטרות: הוסיפו אותן מתוך התקנים חדשים.",
       "action": "פתיחת התקנים חדשים"
+    }
+  },
+  "cloudTab": {
+    "provider": {
+      "aws": "AWS"
+    }
+  },
+  "cloudDevices": {
+    "title": "התקני ענן",
+    "intro": "מכונות ענן (מופעים) ושערים (NAT, Transit) ברשימת ההתקנים. משאב ענן מצטרף בעצמו להתקן קיים רק כשגם הכתובת וגם השם שלו תואמים להתקן אחד זה; כל התאמה אחרת ממתינה כאן להחלטתך. לעולם לא נוסף חיישן להתקן ענן.",
+    "settingLabel": "להוסיף מכונות ושערים בענן לרשימת ההתקנים",
+    "pendingTitle": "התאמות לאישור ({{n}})",
+    "total": "{{n}} משאבי ענן מקושרים לרשימת ההתקנים",
+    "noPending": "אין התאמה שממתינה לאישור.",
+    "approve": "אותו התקן",
+    "reject": "התקן נפרד",
+    "approved": "צורף להתקן שנבחר.",
+    "rejected": "נוסף התקן נפרד.",
+    "col": {
+      "resource": "משאב ענן",
+      "type": "סוג",
+      "addresses": "כתובות",
+      "reason": "למה ממתין",
+      "candidate": "התקן אפשרי"
+    },
+    "reason": {
+      "ip_only": "רק הכתובת תואמת",
+      "ambiguous": "כמה התקנים תואמים"
+    },
+    "type": {
+      "instance": "מופע (מכונה)",
+      "nat_gateway": "שער NAT",
+      "tgw": "Transit Gateway"
     }
   }
 }

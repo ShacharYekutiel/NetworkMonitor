@@ -13,7 +13,7 @@ import {
   okTest,
   recordsStatus,
 } from '../../test/flowLogs';
-import { AwsTab } from './AwsTab';
+import { CloudTab as AwsTab } from '../cloud/CloudTab';
 import { FlowLogSourcesCard } from './FlowLogSourcesCard';
 import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
 
@@ -21,10 +21,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 const settings = (extra: Record<string, unknown> = {}) =>
   ({
-    feature_aws_flow_logs_enabled: true,
-    aws_flowlogs_require_test: true,
-    aws_flowlogs_poll_s: 300,
-    aws_flowlogs_cidr_blocks: [],
+    feature_cloud_traffic_enabled: true,
+    cloud_traffic_require_test: true,
+    cloud_traffic_poll_s: 300,
+    cloud_traffic_cidr_blocks: [],
     ...extra,
   }) as unknown as Settings;
 
@@ -34,8 +34,8 @@ function routes(extra: Route = () => undefined): Route {
   return (m, url, body) => {
     const r = extra(m, url, body);
     if (r) return r;
-    if (m === 'GET' && url === '/api/aws/connections') return { status: 200, body: conns };
-    if (m === 'GET' && url === '/api/aws/flowlogs/sources')
+    if (m === 'GET' && url === '/api/cloud/connections') return { status: 200, body: conns };
+    if (m === 'GET' && url === '/api/cloud/traffic/sources')
       return { status: 200, body: { items: [mkSource(1), cwlSource] } };
     return undefined;
   };
@@ -55,11 +55,11 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     const calls = mockAwsFetch(routes());
     render(
       <Wrap>
-        <AwsTab settings={settings({ feature_aws_flow_logs_enabled: false })} />
+        <AwsTab settings={settings({ feature_cloud_traffic_enabled: false })} />
       </Wrap>,
     );
     await screen.findByText('Shared AWS connections', { exact: false }).catch(() => null);
-    await waitFor(() => expect(calls.some((c) => c.url === '/api/aws/connections')).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
     expect(screen.queryByTestId('flowlog-sources-card')).toBeNull();
     expect(calls.some((c) => c.url.includes('flowlogs'))).toBe(false);
   });
@@ -90,8 +90,8 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
   it('Enable runs a Test first and sends its test_id', async () => {
     const calls = mockAwsFetch(
       routes((m, url) => {
-        if (m === 'POST' && url === '/api/aws/flowlogs/test') return { status: 200, body: okTest };
-        if (m === 'PATCH' && url === '/api/aws/flowlogs/sources/2')
+        if (m === 'POST' && url === '/api/cloud/test') return { status: 200, body: okTest };
+        if (m === 'PATCH' && url === '/api/cloud/traffic/sources/2')
           return { status: 200, body: { ...cwlSource, enabled: true } };
         return undefined;
       }),
@@ -104,7 +104,8 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     fireEvent.click(within(await row('prod-cwl')).getByTestId('flowlog-enable'));
     fireEvent.click(await screen.findByTestId('flowlog-run-confirm'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-    expect(calls.find((c) => c.url === '/api/aws/flowlogs/test')?.body).toEqual({
+    expect(calls.find((c) => c.url === '/api/cloud/test')?.body).toEqual({
+      target: 'traffic_source',
       source_id: 2,
       source: null,
     });
@@ -117,7 +118,7 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
   it('Enable with a failing Test shows the step and its hint with the values; no PATCH', async () => {
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/flowlogs/test'
+        m === 'POST' && url === '/api/cloud/test'
           ? { status: 200, body: failedListTest }
           : undefined,
       ),
@@ -141,9 +142,9 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
   it('Poll now and Disable', async () => {
     const calls = mockAwsFetch(
       routes((m, url) => {
-        if (m === 'POST' && url === '/api/aws/flowlogs/sources/1/poll')
+        if (m === 'POST' && url === '/api/cloud/traffic/sources/1/poll')
           return { status: 202, body: { queued: true } };
-        if (m === 'PATCH' && url === '/api/aws/flowlogs/sources/1')
+        if (m === 'PATCH' && url === '/api/cloud/traffic/sources/1')
           return { status: 200, body: mkSource(1, { enabled: false }) };
         return undefined;
       }),
@@ -157,7 +158,7 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     fireEvent.click(within(r).getByTestId('flowlog-poll'));
     fireEvent.click(within(r).getByTestId('flowlog-disable'));
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
-    expect(calls.some((c) => c.url === '/api/aws/flowlogs/sources/1/poll')).toBe(true);
+    expect(calls.some((c) => c.url === '/api/cloud/traffic/sources/1/poll')).toBe(true);
     expect(calls.find((c) => c.method === 'PATCH')?.body).toEqual({ enabled: false });
   });
 
@@ -178,7 +179,7 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
   it('Discover: unsupported rows greyed with the reason; Use opens the form prefilled', async () => {
     const calls = mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/flowlogs/discover'
+        m === 'POST' && url === '/api/cloud/traffic/discover'
           ? { status: 200, body: discovered }
           : undefined,
       ),
@@ -193,7 +194,7 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     await waitFor(() => expect(run).not.toBeDisabled());
     fireEvent.click(run);
     await screen.findAllByTestId('discover-use');
-    expect(calls.find((c) => c.url === '/api/aws/flowlogs/discover')?.body).toEqual({
+    expect(calls.find((c) => c.url === '/api/cloud/traffic/discover')?.body).toEqual({
       connection_id: null,
       access: null,
       region: 'eu-west-1',
@@ -246,7 +247,7 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
   it('Discover denied: the optional policy line', async () => {
     mockAwsFetch(
       routes((m, url) =>
-        m === 'POST' && url === '/api/aws/flowlogs/discover'
+        m === 'POST' && url === '/api/cloud/traffic/discover'
           ? {
               status: 200,
               body: {
@@ -288,7 +289,7 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     const limits = await screen.findByTestId('flowlog-limits');
     expect(limits.textContent).toContain('Range 60–3,600 · default 300');
     expect(limits.textContent).toContain('AWS delivers S3 objects every 1–10 minutes');
-    fireEvent.change(within(limits).getByTestId('limit-aws_flowlogs_poll_s'), {
+    fireEvent.change(within(limits).getByTestId('limit-cloud_traffic_poll_s'), {
       target: { value: '600' },
     });
     fireEvent.click(within(limits).getByTestId('cidr-add'));
@@ -299,8 +300,8 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
     fireEvent.submit(limits);
     await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
     expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
-      aws_flowlogs_poll_s: 600,
-      aws_flowlogs_cidr_blocks: [{ name: 'Office', cidr: '10.20.0.0/16' }],
+      cloud_traffic_poll_s: 600,
+      cloud_traffic_cidr_blocks: [{ name: 'Office', cidr: '10.20.0.0/16' }],
     });
   });
 });
@@ -335,7 +336,7 @@ describe('[1.10.0 search] A: the record store on the sources card', () => {
     name: 'busy-logs',
     raw_store: true,
     health: 'warning',
-    health_reasons: ['limit:aws_flowlogs_raw_max_records_day'],
+    health_reasons: ['limit:cloud_traffic_raw_max_records_day'],
     raw: mkRaw({
       budget: 1_000_000,
       stored_today: 1_000_000,
@@ -344,9 +345,9 @@ describe('[1.10.0 search] A: the record store on the sources card', () => {
     }),
   });
   const withStore: Route = (m, url) => {
-    if (m === 'GET' && url === '/api/aws/flowlogs/sources')
+    if (m === 'GET' && url === '/api/cloud/traffic/sources')
       return { status: 200, body: { items: [stored, cwlSource, over] } };
-    if (m === 'GET' && url === '/api/flows/cloud/records/status')
+    if (m === 'GET' && url === '/api/flows/search/records/status?source=cloud')
       return { status: 200, body: recordsStatus };
     return undefined;
   };
@@ -384,7 +385,7 @@ describe('[1.10.0 search] A: the record store on the sources card', () => {
       'Daily record budget reached',
     );
     expect(within(b).getByTestId('health-reasons').textContent).toContain(
-      'aws_flowlogs_raw_max_records_day',
+      'cloud_traffic_raw_max_records_day',
     );
     const line = await screen.findByTestId('record-store-line');
     expect(line.textContent).toContain('PostgreSQL (daily partitions)');

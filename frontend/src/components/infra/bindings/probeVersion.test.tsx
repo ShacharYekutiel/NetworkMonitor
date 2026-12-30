@@ -37,16 +37,30 @@ const binding = (extra: Partial<Binding> = {}): Binding =>
     ...extra,
   }) as unknown as Binding;
 
-function setup(o: { viewer?: boolean; lang?: 'en' | 'he'; probe?: { status: number; body?: unknown } } = {}) {
+function setup(
+  o: { viewer?: boolean; lang?: 'en' | 'he'; probe?: { status: number; body?: unknown } } = {},
+) {
   return mockFetch((m, url) => {
-    if (url.startsWith('/api/setup/status')) return { status: 200, body: { setup_required: false } };
+    if (url.startsWith('/api/setup/status'))
+      return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
-      return { status: 200, body: { user: { ...(o.viewer ? viewerUser : adminUser), language: o.lang ?? 'en' } } };
+      return {
+        status: 200,
+        body: { user: { ...(o.viewer ? viewerUser : adminUser), language: o.lang ?? 'en' } },
+      };
     if (url.startsWith('/api/settings/public'))
-      return { status: 200, body: { default_language: o.lang ?? 'en', features: { infra_applications: true } } };
+      return {
+        status: 200,
+        body: { default_language: o.lang ?? 'en', features: { infra_applications: true } },
+      };
     if (url === '/api/devices/7/bindings') return { status: 200, body: { items: [binding()] } };
     if (m === 'POST' && url === '/api/bindings/31/probe-version')
-      return o.probe ?? { status: 200, body: binding({ detected_version: '16.0.4135.4', version_status: 'supported' }) };
+      return (
+        o.probe ?? {
+          status: 200,
+          body: binding({ detected_version: '16.0.4135.4', version_status: 'supported' }),
+        }
+      );
     return undefined;
   });
 }
@@ -71,19 +85,32 @@ describe('[infra-S6] QA8 re-check version', () => {
     show();
     const row = await screen.findByTestId('binding-row');
     fireEvent.click(await within(row).findByTestId('probe-version'));
-    await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/bindings/31/probe-version')).toBe(true));
-    expect(await screen.findByText('Version re-checked: 16.0.4135.4 (Vendor-supported).')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === 'POST' && c.url === '/api/bindings/31/probe-version'),
+      ).toBe(true),
+    );
+    expect(
+      await screen.findByText('Version re-checked: 16.0.4135.4 (Vendor-supported).'),
+    ).toBeInTheDocument();
   });
 
   it('nothing detected: said; a failure: the reason', async () => {
-    setup({ probe: { status: 200, body: binding({ detected_version: null, version_status: 'unknown' }) } });
+    setup({
+      probe: { status: 200, body: binding({ detected_version: null, version_status: 'unknown' }) },
+    });
     show();
     fireEvent.click(await screen.findByTestId('probe-version'));
     expect(await screen.findByText('Version re-checked: not detected.')).toBeInTheDocument();
   });
 
   it('a failure: the reason in an error toast', async () => {
-    setup({ probe: { status: 409, body: { error: { code: 'feature_disabled', message: 'The feature is off', details: null } } } });
+    setup({
+      probe: {
+        status: 409,
+        body: { error: { code: 'feature_disabled', message: 'The feature is off', details: null } },
+      },
+    });
     show();
     fireEvent.click(await screen.findByTestId('probe-version'));
     expect(await screen.findByText(/^The version could not be re-checked: /)).toBeInTheDocument();

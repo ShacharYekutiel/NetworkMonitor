@@ -704,6 +704,12 @@ export type Settings3 = {
   flow_app_overrides: { protocol: number; port: number; name: string }[];
   /** [1.10.0 search, on-prem] the search for on-prem flows (OFF by default) */
   flows_device_search_enabled: boolean;
+  /** [1.11 stage I, H11] NetFlow / IPFIX / sFlow raw records for the search (OFF by default) */
+  flow_records_enabled: boolean;
+  /** hours the raw records are kept (1–720, default 24) */
+  flow_records_retention_hours: number;
+  /** raw records stored per UTC day at most (10 000–1 000 000 000, default 10 000 000) */
+  flow_records_max_per_day: number;
   newdev_learning_days: number;
   newdev_learning_until: string | null;
   newdev_scope_group_ids: number[];

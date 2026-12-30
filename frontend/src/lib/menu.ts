@@ -50,7 +50,7 @@ type Ctx = {
   vms?: boolean;
   /** [infra-S3] the `infra_servers` toggle: the Windows servers' rights */
   servers?: boolean;
-  /** [1.10] the `aws_inventory` toggle: the AWS cloud map */
+  /** [1.10] the `cloud_inventory` toggle: the AWS cloud map */
   cloud?: boolean;
   /** [idea-S4] the connection health page: an infra area or the AWS inventory is ON */
   connHealth?: boolean;

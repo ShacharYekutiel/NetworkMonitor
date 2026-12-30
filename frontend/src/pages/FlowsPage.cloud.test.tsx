@@ -13,7 +13,7 @@ vi.mock('../components/flows/EChart', () => ({
 afterEach(() => vi.unstubAllGlobals());
 
 function setup(
-  features: { flows?: boolean; aws_flow_logs?: boolean },
+  features: { flows?: boolean; cloud_traffic?: boolean },
   prefs: Record<string, unknown> = {},
   status = cloudStatus,
 ): Call[] {
@@ -64,7 +64,7 @@ const page = () =>
 const cloudCalls = (calls: Call[]) => calls.filter((c) => queryOf(c.url).scope === 'cloud');
 
 describe('[1.10.0] Flows page: cloud scope', () => {
-  it('aws_flow_logs OFF: the page is as before (no switch, no cloud request)', async () => {
+  it('cloud_traffic OFF: the page is as before (no switch, no cloud request)', async () => {
     const calls = setup({ flows: true });
     page();
     await screen.findByText('NetFlow · IPFIX · sFlow from 0 exporters');
@@ -82,8 +82,8 @@ describe('[1.10.0] Flows page: cloud scope', () => {
     expect(screen.queryByTestId('flows-scope')).toBeNull();
   });
 
-  it('only aws_flow_logs ON: cloud scope without the switch; filters, tops, breakdown', async () => {
-    const calls = setup({ aws_flow_logs: true });
+  it('only cloud_traffic ON: cloud scope without the switch; filters, tops, breakdown', async () => {
+    const calls = setup({ cloud_traffic: true });
     page();
     expect(await screen.findByTestId('flows-cloud')).toBeInTheDocument();
     expect(screen.queryByTestId('flows-scope')).toBeNull();
@@ -118,7 +118,7 @@ describe('[1.10.0] Flows page: cloud scope', () => {
 
   it('both ON: the switch (preference restored), Action and Group by saved in the account', async () => {
     const calls = setup(
-      { flows: true, aws_flow_logs: true },
+      { flows: true, cloud_traffic: true },
       { flows_cloud: { scope: 'cloud', action: 'accept', group: 'ip', breakdown_by: 'vpc' } },
     );
     page();
@@ -159,7 +159,7 @@ describe('[1.10.0] Flows page: cloud scope', () => {
 
   it('the banner: a source health reason reads in words (no raw limit: code); the status range covers the anchored minute', async () => {
     const calls = setup(
-      { aws_flow_logs: true },
+      { cloud_traffic: true },
       {},
       {
         ...cloudStatus,
@@ -170,24 +170,24 @@ describe('[1.10.0] Flows page: cloud scope', () => {
             code: 'too_large',
             count: 1,
             since: '2026-12-09T02:00:00Z',
-            setting: 'aws_flowlogs_max_object_mb',
+            setting: 'cloud_traffic_max_object_mb',
           },
           {
             source_id: 1,
             source_name: 'central-logs',
-            code: 'limit:aws_flowlogs_max_object_mb',
+            code: 'limit:cloud_traffic_max_object_mb',
             count: null,
             since: null,
-            setting: 'aws_flowlogs_max_object_mb',
+            setting: 'cloud_traffic_max_object_mb',
           },
         ],
       },
     );
     page();
     const deg = await screen.findByTestId('cloud-degraded');
-    const limit = deg.querySelector('[data-code="limit:aws_flowlogs_max_object_mb"]')!;
+    const limit = deg.querySelector('[data-code="limit:cloud_traffic_max_object_mb"]')!;
     expect(limit.textContent).toContain('Source central-logs:');
-    expect(limit.textContent).not.toContain('limit:aws_flowlogs_max_object_mb');
+    expect(limit.textContent).not.toContain('limit:cloud_traffic_max_object_mb');
     expect(deg.querySelector('[data-code="too_large"]')!.textContent).toContain('central-logs');
     // the banner's counters are per hour: its query ends one minute after the page's anchored range
     const st = calls.find((c) => pathOf(c.url) === '/api/flows/cloud/status')!;
@@ -197,7 +197,7 @@ describe('[1.10.0] Flows page: cloud scope', () => {
 
   it('ENI interface traffic and the names-partial hint', async () => {
     const calls = setup(
-      { aws_flow_logs: true },
+      { cloud_traffic: true },
       {},
       { ...cloudStatus, names: 'partial', degraded: [] },
     );

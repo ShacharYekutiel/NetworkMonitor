@@ -39,7 +39,10 @@ describe('[infra-S6] QA8 test steps', () => {
       'PowerShell session (runspace): passed',
       'Commands: passed',
     ]);
-    expect(screen.getByTestId('test-step-detail')).toHaveAttribute('data-detail', 'commandsApproved');
+    expect(screen.getByTestId('test-step-detail')).toHaveAttribute(
+      'data-detail',
+      'commandsApproved',
+    );
   });
 
   it('each known commands detail maps; an unknown detail is shown raw, LTR', () => {

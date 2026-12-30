@@ -367,11 +367,17 @@ export function ForeignViewNotes({ p }: { p: ViewPage }) {
   return (
     <>
       {off && (
-        <p className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted" data-testid="view-feature-off" data-feature={off}>
+        <p
+          className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted"
+          data-testid="view-feature-off"
+          data-feature={off}
+        >
           <span className="mt-0.5 shrink-0">
             <StatusGlyph status="paused" size={13} />
           </span>
-          {ti('s7.views.featureOff', { feature: ti(`features.name.${off}`, { defaultValue: off }) })}
+          {ti('s7.views.featureOff', {
+            feature: ti(`features.name.${off}`, { defaultValue: off }),
+          })}
         </p>
       )}
       {typeof n === 'number' && n > 0 && <HiddenCount n={n} />}
@@ -382,7 +388,11 @@ export function ForeignViewNotes({ p }: { p: ViewPage }) {
 function HiddenCount({ n }: { n: number }) {
   const ti = useInfraT();
   return (
-    <p className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted" data-testid="view-hidden-rows" data-n={n}>
+    <p
+      className="m-0 flex items-start gap-1.5 text-[12.5px] text-ink-muted"
+      data-testid="view-hidden-rows"
+      data-n={n}
+    >
       <span className="mt-0.5 shrink-0">
         <StatusGlyph status="unknown" size={13} />
       </span>

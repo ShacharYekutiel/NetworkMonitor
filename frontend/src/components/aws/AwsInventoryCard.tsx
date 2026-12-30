@@ -1,4 +1,4 @@
-// [1.10] Settings → AWS → *AWS inventory*, shown only while `aws_inventory` is ON: the accounts
+// [1.10] Settings → AWS → *AWS inventory*, shown only while `cloud_inventory` is ON: the accounts
 // with regions, last refresh and status (per-region error codes, truncated listings, the
 // account-level error explained, the last Test); Edit, Test, Refresh now, Delete; *Add account*,
 // *Refresh all now*; the expected IAM policy; the Limits section. /api/cloud/status is polled every 10 s only while a refresh runs or waits.

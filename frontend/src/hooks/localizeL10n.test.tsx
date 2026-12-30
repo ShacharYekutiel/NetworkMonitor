@@ -29,7 +29,9 @@ describe('finding 8: sensor message l10n', () => {
     expect(screen.getByTestId('msg')).toHaveTextContent(/^Not present on the target \(HTTP 400/);
     await i18n.changeLanguage('he');
     rerender(<Msg message={EN} l10n={L} />);
-    expect(screen.getByTestId('msg')).toHaveTextContent(/^לא קיים ביעד — ההתקן לא מציע את זה \(HTTP 400/);
+    expect(screen.getByTestId('msg')).toHaveTextContent(
+      /^לא קיים ביעד — ההתקן לא מציע את זה \(HTTP 400/,
+    );
   });
 
   it('a stale or missing l10n: the message as it is', () => {

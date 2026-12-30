@@ -381,7 +381,7 @@ const POLICY_PARTS = [
 ] as const;
 
 /**
- * *Expected IAM policies* of a source (`POST /api/aws/flowlogs/policies`, the AwsPoliciesPanel
+ * *Expected IAM policies* of a source (`POST /api/cloud/policy`, the AwsPoliciesPanel
  * style): the reader's identity policy, the bucket policy for another account's bucket and the
  * connection's hop policies, with copy buttons. Collapsible; fetched when opened.
  */

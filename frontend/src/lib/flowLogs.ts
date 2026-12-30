@@ -1,5 +1,5 @@
 // [1.10.0] Pure helpers of the VPC Flow Logs UI (architecture § 15.2.15, data-model
-// `aws_flowlog_sources`): the source form, its validation (the server's patterns), the Test
+// `cloud_traffic_sources`): the source form, its validation (the server's patterns), the Test
 // binding key, the `flows_cloud` preference and labels of cloud entities.
 import type {
   AwsAccess,
@@ -53,7 +53,7 @@ export type FlowLogForm = {
   raw_store: boolean;
 };
 
-/** Per-source limits: data-model `aws_flowlog_sources` (range, default). */
+/** Per-source limits: data-model `cloud_traffic_sources` (range, default). */
 export const SOURCE_LIMITS = {
   lookback_h: { min: 1, max: 168, def: 6 },
   max_records_per_poll: { min: 10_000, max: 100_000_000, def: 2_000_000 },
@@ -231,7 +231,7 @@ export type FlowLogErrors = Partial<Record<keyof FlowLogForm, FlowLogErrKey>> & 
   access?: AccessErrors;
 };
 
-/** Client-side mirror of the server's field rules (data-model `aws_flowlog_sources`). */
+/** Client-side mirror of the server's field rules (data-model `cloud_traffic_sources`). */
 export function flowLogErrors(f: FlowLogForm, authMode: AwsAuthMode | null = null): FlowLogErrors {
   const e: FlowLogErrors = {};
   const name = f.name.trim();
@@ -342,29 +342,29 @@ export type FlowLogLimitDef = { key: string; min: number; max: number; def: numb
 
 /** data-model § "Flow-log settings keys" (numeric keys, in the contract's order). */
 export const FLOWLOG_LIMITS: FlowLogLimitDef[] = [
-  { key: 'aws_flowlogs_poll_s', min: 60, max: 3600, def: 300 },
-  { key: 'aws_flowlogs_max_sources', min: 1, max: 10_000, def: 100 },
-  { key: 'aws_flowlogs_max_records_s', min: 1000, max: 1_000_000, def: 20_000 },
-  { key: 'aws_flowlogs_max_concurrent_reads', min: 1, max: 64, def: 4 },
-  { key: 'aws_flowlogs_max_object_mb', min: 1, max: 10_240, def: 256 },
-  { key: 'aws_flowlogs_max_decompressed_mb', min: 64, max: 102_400, def: 4096 },
-  { key: 'aws_flowlogs_batch_records', min: 10_000, max: 10_000_000, def: 500_000 },
-  { key: 'aws_flowlogs_batch_objects', min: 1, max: 1000, def: 16 },
-  { key: 'aws_flowlogs_max_list_pages', min: 1, max: 100_000, def: 50 },
-  { key: 'aws_flowlogs_full_list_pages', min: 1, max: 1000, def: 5 },
-  { key: 'aws_flowlogs_max_partitions', min: 1, max: 100_000, def: 500 },
-  { key: 'aws_flowlogs_discovery_min', min: 5, max: 1440, def: 60 },
-  { key: 'aws_flowlogs_max_page_mb', min: 1, max: 256, def: 16 },
-  { key: 'aws_flowlogs_cwl_max_pages', min: 1, max: 100_000, def: 200 },
-  { key: 'aws_flowlogs_cwl_tail_max', min: 10_000, max: 100_000_000, def: 1_000_000 },
-  { key: 'aws_flowlogs_max_keys_per_batch', min: 10_000, max: 10_000_000, def: 300_000 },
-  { key: 'aws_flowlogs_max_vpcs', min: 1, max: 100_000, def: 500 },
-  { key: 'aws_flowlogs_max_enis_per_vpc', min: 10, max: 1_000_000, def: 5000 },
-  { key: 'aws_flowlogs_max_addresses_per_eni', min: 1, max: 1000, def: 16 },
-  { key: 'aws_flowlogs_retry_failed', min: 0, max: 100, def: 3 },
-  { key: 'aws_flowlogs_lookup_timeout_ms', min: 50, max: 10_000, def: 300 },
-  { key: 'aws_flowlogs_group_prefix_v4', min: 8, max: 32, def: 16 },
-  { key: 'aws_flowlogs_group_prefix_v6', min: 16, max: 128, def: 48 },
+  { key: 'cloud_traffic_poll_s', min: 60, max: 3600, def: 300 },
+  { key: 'cloud_traffic_max_sources', min: 1, max: 10_000, def: 100 },
+  { key: 'cloud_traffic_max_records_s', min: 1000, max: 1_000_000, def: 20_000 },
+  { key: 'cloud_traffic_max_concurrent_reads', min: 1, max: 64, def: 4 },
+  { key: 'cloud_traffic_max_object_mb', min: 1, max: 10_240, def: 256 },
+  { key: 'cloud_traffic_max_decompressed_mb', min: 64, max: 102_400, def: 4096 },
+  { key: 'cloud_traffic_batch_records', min: 10_000, max: 10_000_000, def: 500_000 },
+  { key: 'cloud_traffic_batch_objects', min: 1, max: 1000, def: 16 },
+  { key: 'cloud_traffic_max_list_pages', min: 1, max: 100_000, def: 50 },
+  { key: 'cloud_traffic_full_list_pages', min: 1, max: 1000, def: 5 },
+  { key: 'cloud_traffic_max_partitions', min: 1, max: 100_000, def: 500 },
+  { key: 'cloud_traffic_discovery_min', min: 5, max: 1440, def: 60 },
+  { key: 'cloud_traffic_max_page_mb', min: 1, max: 256, def: 16 },
+  { key: 'cloud_traffic_cwl_max_pages', min: 1, max: 100_000, def: 200 },
+  { key: 'cloud_traffic_cwl_tail_max', min: 10_000, max: 100_000_000, def: 1_000_000 },
+  { key: 'cloud_traffic_max_keys_per_batch', min: 10_000, max: 10_000_000, def: 300_000 },
+  { key: 'cloud_traffic_max_vpcs', min: 1, max: 100_000, def: 500 },
+  { key: 'cloud_traffic_max_enis_per_vpc', min: 10, max: 1_000_000, def: 5000 },
+  { key: 'cloud_traffic_max_addresses_per_eni', min: 1, max: 1000, def: 16 },
+  { key: 'cloud_traffic_retry_failed', min: 0, max: 100, def: 3 },
+  { key: 'cloud_traffic_lookup_timeout_ms', min: 50, max: 10_000, def: 300 },
+  { key: 'cloud_traffic_group_prefix_v4', min: 8, max: 32, def: 16 },
+  { key: 'cloud_traffic_group_prefix_v6', min: 16, max: 128, def: 48 },
 ];
 
 /**
@@ -372,38 +372,38 @@ export const FLOWLOG_LIMITS: FlowLogLimitDef[] = [
  * group of the Limits section.
  */
 export const FLOWLOG_STORE_LIMITS: FlowLogLimitDef[] = [
-  { key: 'aws_flowlogs_raw_retention_hours', min: 1, max: 87_600, def: 72 },
-  { key: 'aws_flowlogs_raw_max_records_day', min: 0, max: 10_000_000_000, def: 0 },
-  { key: 'aws_flowlogs_raw_compress_after_hours', min: 1, max: 87_600, def: 6 },
-  { key: 'aws_flowlogs_raw_chunk_minutes', min: 15, max: 1440, def: 60 },
-  { key: 'aws_flowlogs_raw_partitions_ahead_days', min: 1, max: 365, def: 2 },
-  { key: 'aws_flowlogs_test_estimate_pages', min: 1, max: 10_000, def: 5 },
+  { key: 'cloud_traffic_raw_retention_hours', min: 1, max: 87_600, def: 72 },
+  { key: 'cloud_traffic_raw_max_records_day', min: 0, max: 10_000_000_000, def: 0 },
+  { key: 'cloud_traffic_raw_compress_after_hours', min: 1, max: 87_600, def: 6 },
+  { key: 'cloud_traffic_raw_chunk_minutes', min: 15, max: 1440, def: 60 },
+  { key: 'cloud_traffic_raw_partitions_ahead_days', min: 1, max: 365, def: 2 },
+  { key: 'cloud_traffic_test_estimate_pages', min: 1, max: 10_000, def: 5 },
 ];
 
 /** [1.10.0 search] The search keys: query time and load, the filter language, autocomplete, CSV. */
 export const FLOWLOG_SEARCH_LIMITS: FlowLogLimitDef[] = [
-  { key: 'aws_flowlogs_search_timeout_ms', min: 100, max: 3_600_000, def: 15_000 },
-  { key: 'aws_flowlogs_search_concurrency', min: 1, max: 256, def: 4 },
-  { key: 'aws_flowlogs_search_page_max', min: 10, max: 1_000_000, def: 1000 },
-  { key: 'aws_flowlogs_filter_max_chars', min: 100, max: 1_000_000, def: 2000 },
-  { key: 'aws_flowlogs_filter_max_terms', min: 1, max: 100_000, def: 64 },
-  { key: 'aws_flowlogs_filter_max_depth', min: 1, max: 1000, def: 16 },
-  { key: 'aws_flowlogs_filter_max_in_values', min: 1, max: 1_000_000, def: 256 },
-  { key: 'aws_flowlogs_filter_max_expansion', min: 10, max: 10_000_000, def: 5000 },
-  { key: 'aws_flowlogs_suggest_window_min', min: 1, max: 10_080, def: 60 },
-  { key: 'aws_flowlogs_suggest_timeout_ms', min: 100, max: 60_000, def: 2000 },
-  { key: 'aws_flowlogs_export_direct_max_rows', min: 1000, max: 100_000_000, def: 100_000 },
-  { key: 'aws_flowlogs_export_max_rows', min: 1000, max: 10_000_000_000, def: 10_000_000 },
+  { key: 'cloud_traffic_search_timeout_ms', min: 100, max: 3_600_000, def: 15_000 },
+  { key: 'cloud_traffic_search_concurrency', min: 1, max: 256, def: 4 },
+  { key: 'cloud_traffic_search_page_max', min: 10, max: 1_000_000, def: 1000 },
+  { key: 'cloud_traffic_filter_max_chars', min: 100, max: 1_000_000, def: 2000 },
+  { key: 'cloud_traffic_filter_max_terms', min: 1, max: 100_000, def: 64 },
+  { key: 'cloud_traffic_filter_max_depth', min: 1, max: 1000, def: 16 },
+  { key: 'cloud_traffic_filter_max_in_values', min: 1, max: 1_000_000, def: 256 },
+  { key: 'cloud_traffic_filter_max_expansion', min: 10, max: 10_000_000, def: 5000 },
+  { key: 'cloud_traffic_suggest_window_min', min: 1, max: 10_080, def: 60 },
+  { key: 'cloud_traffic_suggest_timeout_ms', min: 100, max: 60_000, def: 2000 },
+  { key: 'cloud_traffic_export_direct_max_rows', min: 1000, max: 100_000_000, def: 100_000 },
+  { key: 'cloud_traffic_export_max_rows', min: 1000, max: 10_000_000_000, def: 10_000_000 },
   // [1.10.0] former constants (the defaults are their values)
-  { key: 'aws_flowlogs_filter_errors_max', min: 1, max: 1000, def: 20 },
-  { key: 'aws_flowlogs_filter_candidates_max', min: 1, max: 1000, def: 10 },
-  { key: 'aws_flowlogs_lookup_max', min: 1, max: 10_000, def: 100 },
+  { key: 'cloud_traffic_filter_errors_max', min: 1, max: 1000, def: 20 },
+  { key: 'cloud_traffic_filter_candidates_max', min: 1, max: 1000, def: 10 },
+  { key: 'cloud_traffic_lookup_max', min: 1, max: 10_000, def: 100 },
 ];
 
 /** [1.10.0 search, exposure] The Internet exposure view's numeric key (the toggle and the
  * sensitive ports are in the same group of the form). */
 export const FLOWLOG_EXPOSURE_LIMITS: FlowLogLimitDef[] = [
-  { key: 'aws_flowlogs_exposure_top_sources', min: 1, max: 50, def: 5 },
+  { key: 'cloud_traffic_exposure_top_sources', min: 1, max: 50, def: 5 },
 ];
 /** data-model "[exposure] Settings keys": the default sensitive ports */
 export const EXPOSURE_SENSITIVE_PORTS = [
@@ -442,7 +442,7 @@ export function allFlowLogLimits(): FlowLogLimitDef[] {
 // --- [1.10.0 search] record store -----------------------------------------------------------
 
 /** True when the health reasons say the daily record budget was reached. */
-export const RAW_BUDGET_REASON = 'limit:aws_flowlogs_raw_max_records_day';
+export const RAW_BUDGET_REASON = 'limit:cloud_traffic_raw_max_records_day';
 
 /** The storage of an estimate in the running mode (TimescaleDB compressed, else plain). */
 export function estimateBytes(e: {

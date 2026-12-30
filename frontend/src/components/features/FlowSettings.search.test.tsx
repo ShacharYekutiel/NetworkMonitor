@@ -24,7 +24,7 @@ const mount = (on: boolean) =>
               flow_top_conversations: 500,
               flow_raw_retention_hours: 24,
               flows_device_search_enabled: on,
-              aws_flowlogs_search_timeout_ms: 15000,
+              cloud_traffic_search_timeout_ms: 15000,
             } as unknown as Settings
           }
         />
@@ -53,7 +53,39 @@ describe('[1.10.0 search, on-prem] Settings → Flows', () => {
     expect(card.querySelector('[data-limit-group="ingest"]')).toBeNull();
     expect(card.querySelector('[data-testid="cidr-blocks"]')).toBeNull();
     expect(
-      (screen.getByTestId('limit-aws_flowlogs_search_timeout_ms') as HTMLInputElement).value,
+      (screen.getByTestId('limit-cloud_traffic_search_timeout_ms') as HTMLInputElement).value,
     ).toBe('15000');
+  });
+});
+
+describe('[1.11 stage I, H11] Settings → Flows → raw flow records', () => {
+  it('OFF by default; every field has its (i) help; the hint says what OFF keeps', () => {
+    mockFetch(() => undefined);
+    render(
+      <Wrap>
+        <HelpOn>
+          <FlowSettingsTab
+            settings={
+              {
+                feature_flows_enabled: true,
+                flow_records_enabled: false,
+                flow_records_retention_hours: 24,
+                flow_records_max_per_day: 10_000_000,
+              } as unknown as Settings
+            }
+          />
+        </HelpOn>
+      </Wrap>,
+    );
+    const box = screen.getByRole('checkbox', { name: 'Keep raw flow records for the search' });
+    expect((box as HTMLInputElement).checked).toBe(false);
+    for (const name of [
+      'Keep raw flow records for the search',
+      'Raw flow records kept \\(hours\\)',
+      'Raw flow records stored per day at most',
+    ])
+      expect(screen.getAllByRole('button', { name: new RegExp(`^Help: ${name}`) }).length).toBe(1);
+    expect(screen.getByTestId('hint-flow_records_enabled').textContent).toContain('Off by default');
+    expect(screen.getByDisplayValue('10000000')).toBeTruthy();
   });
 });

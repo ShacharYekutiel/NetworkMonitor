@@ -97,7 +97,7 @@ describe('[4] AwsConnectionForm', () => {
 
   it('Test: the failing step is highlighted with its hints and the exact values', async () => {
     const calls = mockAwsFetch((m, url) =>
-      m === 'POST' && url === '/api/aws/connections/test'
+      m === 'POST' && url === '/api/cloud/test'
         ? { status: 200, body: raFailure }
         : { status: 200, body: [] },
     );
@@ -105,7 +105,7 @@ describe('[4] AwsConnectionForm', () => {
     fireEvent.click(screen.getByTestId('aws-test'));
     const res = await screen.findByTestId('aws-test-result');
     expect(res.getAttribute('data-ok')).toBe('false');
-    expect(calls.find((c) => c.url === '/api/aws/connections/test')!.body).toMatchObject({
+    expect(calls.find((c) => c.url === '/api/cloud/test')!.body).toMatchObject({
       connection_id: 1,
       connection: { ra_trust_anchor_arn: TA, ra_profile_arn: PROFILE, ra_role_arn: BASE_ROLE },
       access: null,
@@ -149,9 +149,9 @@ describe('[4] AwsConnectionForm', () => {
       ],
     };
     const calls = mockAwsFetch((m, url) =>
-      m === 'POST' && url.startsWith('/api/aws/external-id')
+      m === 'POST' && url.startsWith('/api/cloud/external-id')
         ? { status: 200, body: { external_id: 'X'.repeat(32) } }
-        : m === 'POST' && url === '/api/aws/connections/test'
+        : m === 'POST' && url === '/api/cloud/test'
           ? { status: 200, body: hopOk }
           : { status: 200, body: [] },
     );
@@ -164,7 +164,7 @@ describe('[4] AwsConnectionForm', () => {
     );
     fireEvent.click(screen.getByTestId('aws-test'));
     const res = await screen.findByTestId('aws-test-result');
-    expect(calls.find((c) => c.url === '/api/aws/connections/test')!.body).toMatchObject({
+    expect(calls.find((c) => c.url === '/api/cloud/test')!.body).toMatchObject({
       access: { mode: 'assume_role', role_arn: BEDROCK_ROLE, external_id: 'X'.repeat(32) },
     });
     expect(res.querySelector('[data-step="hop"]')!.textContent).toMatch(/Role hop.*hop/);
@@ -176,8 +176,7 @@ describe('[4] AwsConnectionForm', () => {
       used_by: [{ kind: 'assistant', id: null, name: 'Assistant', access_mode: 'direct' }],
     });
     const calls = mockAwsFetch((m, url) => {
-      if (m === 'POST' && url === '/api/aws/connections/test')
-        return { status: 200, body: okChain };
+      if (m === 'POST' && url === '/api/cloud/test') return { status: 200, body: okChain };
       if (m === 'PATCH') return { status: 200, body: used };
       return { status: 200, body: [] };
     });
@@ -223,7 +222,7 @@ describe('[4] AwsConnectionForm', () => {
       certificate: null,
     });
     const calls = mockAwsFetch((m, url) =>
-      m === 'PATCH' && url === '/api/aws/connections/1'
+      m === 'PATCH' && url === '/api/cloud/connections/1'
         ? {
             status: 422,
             body: {
@@ -253,7 +252,7 @@ describe('[4] AwsConnectionForm', () => {
     const FAKE_KEY = `-----BEGIN PRIVATE KEY-----\n${KEY_BODY}\n-----END PRIVATE KEY-----\n`;
     let n = 0;
     const calls = mockAwsFetch((m, url) =>
-      m === 'PATCH' && url === '/api/aws/connections/1'
+      m === 'PATCH' && url === '/api/cloud/connections/1'
         ? n++ === 0
           ? {
               status: 422,
@@ -294,7 +293,7 @@ describe('[4] AwsConnectionForm', () => {
 
   it('[1.10] a certificate issued for a CSR: the notice says new CSR, no key input', async () => {
     mockAwsFetch((m, url) =>
-      m === 'PATCH' && url === '/api/aws/connections/1'
+      m === 'PATCH' && url === '/api/cloud/connections/1'
         ? {
             status: 422,
             body: {

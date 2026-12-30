@@ -578,7 +578,7 @@ describe('[3] Features page', () => {
       'lag',
       'timeline',
       'alert_severity',
-      'aws_flow_logs',
+      'cloud_traffic',
     ]);
     expect(movedFeatures()).toHaveLength(26); // [3b] +11 in the Assistant tab
     const all = SETTINGS_TABS.flatMap((t) => featuresOfTab(t));
@@ -589,7 +589,7 @@ describe('[3] Features page', () => {
     const all = FEATURE_GROUPS.flatMap((g) => g.names);
     expect(FEATURE_GROUPS).toHaveLength(6); // [3b] + Assistant (AI)
     expect([...all].sort()).toEqual([...FEATURE_NAMES].sort());
-    expect(new Set(all).size).toBe(30); // + [severity] alert_severity + [1.10.0] aws_flow_logs
+    expect(new Set(all).size).toBe(30); // + [severity] alert_severity + [1.10.0] cloud_traffic
   });
   it('dependency hints', () => {
     expect(featureHints('sso_kerberos', ALL_OFF).map((h) => h.key)).toEqual([

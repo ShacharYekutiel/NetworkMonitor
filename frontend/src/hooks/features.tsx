@@ -46,7 +46,7 @@ export function useFlowsDeviceSearch(): boolean {
 /**
  * [1.10.0 search, exposure] The Internet exposure view of Flows › AWS (setting
  * `flows_exposure_enabled`, OFF by default): `/api/settings/public` carries `flows_exposure: true`
- * only while it is ON (and `aws_flow_logs` is ON).
+ * only while it is ON (and `cloud_traffic` is ON).
  */
 export function useFlowsExposure(): boolean {
   const q = useQuery({

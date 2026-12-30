@@ -434,7 +434,13 @@ export function TemplatesPage() {
             return isSchema1Template(tpl) ? (
               <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} />
             ) : info ? (
-              <ServiceTemplateCard key={tpl.id} tpl={tpl} info={info} vendor={vendor} isAdmin={isAdmin} />
+              <ServiceTemplateCard
+                key={tpl.id}
+                tpl={tpl}
+                info={info}
+                vendor={vendor}
+                isAdmin={isAdmin}
+              />
             ) : null;
           }),
         )}

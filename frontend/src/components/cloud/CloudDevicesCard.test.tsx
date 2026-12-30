@@ -1,0 +1,197 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import '../../i18n';
+import i18n from '../../i18n';
+import type { Settings } from '../../api/types';
+import type { CloudDevice, CloudDevicePage } from '../../api/typesAwsInventory';
+import { adminUser, authRoutes, Wrap } from '../../test/v13';
+import { mockAwsFetch, type Route } from '../../test/aws';
+import { expectEveryFieldHasHelp, HelpOn } from '../../test/help';
+import { CloudTab } from './CloudTab';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  void i18n.changeLanguage('en');
+});
+
+const settings = (extra: Record<string, unknown> = {}) =>
+  ({
+    feature_cloud_inventory_enabled: true,
+    cloud_inventory_devices_enabled: false,
+    cloud_inventory_tag_keys: [],
+    ...extra,
+  }) as unknown as Settings;
+
+const pendingRow: CloudDevice = {
+  id: 7,
+  provider: 'aws',
+  account_id: '123456789012',
+  location: 'eu-west-1',
+  type: 'instance',
+  kind: 'vm',
+  resource_id: 'i-0aaaaaaaaaaaaaaa1',
+  name: 'web-1',
+  ips: ['10.0.1.10'],
+  device_id: null,
+  device_name: null,
+  link: 'pending',
+  reason: 'ambiguous',
+  candidates: [
+    { id: 11, name: 'web-1' },
+    { id: 12, name: 'web-1-old' },
+  ],
+  gone: false,
+  first_seen: '2026-12-30T10:00:00Z',
+  last_seen: '2026-12-30T10:00:00Z',
+  decided_by: null,
+  decided_at: null,
+};
+
+const page = (items: CloudDevice[], total = items.length): CloudDevicePage => ({
+  enabled: true,
+  pending: items.filter((x) => x.link === 'pending').length,
+  items,
+  total,
+  page: 1,
+  page_size: 50,
+});
+
+function routes(extra: Route = () => undefined): Route {
+  return (m, url, body) => {
+    const r = extra(m, url, body) ?? authRoutes(m, url);
+    if (r) return r;
+    if (m === 'GET' && url === '/api/cloud/connections') return { status: 200, body: [] };
+    if (m === 'GET' && url === '/api/cloud/accounts') return { status: 200, body: [] };
+    if (m === 'GET' && url === '/api/cloud/status')
+      return { status: 200, body: { running: false, queued: false, accounts: [] } };
+    if (m === 'GET' && url.startsWith('/api/cloud/devices?link=pending'))
+      return { status: 200, body: page([pendingRow]) };
+    if (m === 'GET' && url.startsWith('/api/cloud/devices'))
+      return { status: 200, body: page([pendingRow], 3) };
+    return undefined;
+  };
+}
+
+describe('[1.11 stage I] Settings → Cloud', () => {
+  it('one part per provider: the AWS part holds the 1.10 cards, then the shared devices card', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings()} />
+      </Wrap>,
+    );
+    const aws = screen.getByTestId('aws-settings');
+    expect(within(aws).getByRole('heading', { name: 'AWS' })).toBeTruthy();
+    expect(await screen.findByTestId('cloud-devices-card')).toBeTruthy();
+    expect(aws.contains(screen.getByTestId('cloud-devices-card'))).toBe(false);
+  });
+
+  it('cloud_inventory OFF: no devices card and /api/cloud/devices is never requested', async () => {
+    const calls = mockAwsFetch(routes());
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ feature_cloud_inventory_enabled: false })} />
+      </Wrap>,
+    );
+    await waitFor(() => expect(calls.some((c) => c.url === '/api/cloud/connections')).toBe(true));
+    expect(screen.queryByTestId('cloud-devices-card')).toBeNull();
+    expect(calls.some((c) => c.url.startsWith('/api/cloud/devices'))).toBe(false);
+  });
+});
+
+describe('[1.11 stage I, H12] Cloud devices card', () => {
+  it('the setting is OFF by default and is saved with PUT /api/settings', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'PUT' && url === '/api/settings'
+          ? { status: 200, body: settings({ cloud_inventory_devices_enabled: true }) }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings()} />
+      </Wrap>,
+    );
+    const card = await screen.findByTestId('cloud-devices-card');
+    const box = within(card).getByRole('checkbox') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(within(card).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')!.body).toEqual({
+      cloud_inventory_devices_enabled: true,
+    });
+  });
+
+  it('a pending match: the reason, the candidates, Same device and Separate device', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url) => {
+        if (m === 'POST' && url === '/api/cloud/devices/7/approve')
+          return { status: 200, body: { ...pendingRow, link: 'joined', device_id: 12 } };
+        if (m === 'POST' && url === '/api/cloud/devices/7/reject')
+          return { status: 200, body: { ...pendingRow, link: 'created', device_id: 99 } };
+        return undefined;
+      }),
+    );
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const row = await screen.findByTestId('cloud-device-pending-7');
+    expect(row.textContent).toContain('Several devices match');
+    expect(row.textContent).toContain('10.0.1.10');
+    expect(screen.getByText('Matches to approve (1)')).toBeTruthy();
+    expect(screen.getByTestId('cloud-devices-total').textContent).toContain('3');
+    fireEvent.change(screen.getByTestId('cloud-device-pick-7'), { target: { value: '12' } });
+    fireEvent.click(screen.getByTestId('cloud-device-approve-7'));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/cloud/devices/7/approve')).toBe(true),
+    );
+    expect(calls.find((c) => c.url === '/api/cloud/devices/7/approve')!.body).toEqual({
+      device_id: 12,
+    });
+    fireEvent.click(screen.getByTestId('cloud-device-reject-7'));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === '/api/cloud/devices/7/reject')).toBe(true),
+    );
+  });
+
+  it('every setting has its (i) help', async () => {
+    mockAwsFetch(routes());
+    render(
+      <HelpOn>
+        <Wrap auth>
+          <CloudTab settings={settings()} />
+        </Wrap>
+      </HelpOn>,
+    );
+    const card = await screen.findByTestId('cloud-devices-card');
+    await screen.findByTestId('cloud-device-pending-7');
+    expect(
+      expectEveryFieldHasHelp(card, {
+        optOut: { 'cd-pick-7': 'a row selection: which device the match joins' },
+      }),
+    ).toEqual({ fields: 2, covered: 1 });
+  });
+
+  it('he: the card is translated', async () => {
+    // the signed-in user's language is Hebrew (the provider applies it after /api/auth/me)
+    mockAwsFetch(
+      routes((m, url) =>
+        m === 'GET' && url.startsWith('/api/auth/me')
+          ? { status: 200, body: { user: { ...adminUser, language: 'he' } } }
+          : undefined,
+      ),
+    );
+    await i18n.changeLanguage('he');
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings()} />
+      </Wrap>,
+    );
+    expect(await screen.findByText('התקני ענן')).toBeTruthy();
+    expect(await screen.findByText('כמה התקנים תואמים')).toBeTruthy();
+  });
+});

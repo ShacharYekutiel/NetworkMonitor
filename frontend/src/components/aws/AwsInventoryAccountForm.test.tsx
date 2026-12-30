@@ -33,7 +33,7 @@ function routes(extra: Route = () => undefined): Route {
   return (m, url, body) => {
     const r = extra(m, url, body);
     if (r) return r;
-    if (m === 'GET' && url === '/api/aws/connections') return { status: 200, body: conns };
+    if (m === 'GET' && url === '/api/cloud/connections') return { status: 200, body: conns };
     if (m === 'POST' && url === '/api/cloud/accounts')
       return { status: 201, body: { ...stored, id: 9 } };
     if (m === 'PATCH' && url === '/api/cloud/accounts/7') return { status: 200, body: stored };

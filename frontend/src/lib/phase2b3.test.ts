@@ -126,10 +126,10 @@ describe('[2b-3] features', () => {
       'lag',
       'timeline',
       'alert_severity',
-      'aws_flow_logs',
+      'cloud_traffic',
     ]);
     // owner decision: Teams and API tokens are always available, not toggles
-    expect(FEATURE_NAMES).toHaveLength(30); // 9 of 2b-3 + 8 of phase 3 + 11 of 3b + alert_severity + aws_flow_logs
+    expect(FEATURE_NAMES).toHaveLength(30); // 9 of 2b-3 + 8 of phase 3 + 11 of 3b + alert_severity + cloud_traffic
     expect(FEATURE_NAMES as string[]).not.toContain('teams');
     expect(FEATURE_NAMES as string[]).not.toContain('api_tokens');
     expect(featuresOfTab('general')).toEqual([]);

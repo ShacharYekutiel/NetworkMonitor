@@ -1,5 +1,5 @@
 // [1.10.0] Hand-written mirror of docs/api.md "[1.10.0] Phase 4, part 2: VPC Flow Logs"
-// (feature `aws_flow_logs`). Field names are exact; the shapes are frozen by architecture § 15.2.
+// (feature `cloud_traffic`). Field names are exact; the shapes are frozen by architecture § 15.2.
 import type { FlowTop, FlowTopItem, FlowSeries } from './types3';
 import type { AwsAccess, AwsTestResult } from './types4';
 
@@ -375,7 +375,7 @@ export type FlowLogRawUsage = {
   first_stored_at: string | null;
   last_stored_at: string | null;
   approx_bytes: number | null;
-  /** aws_flowlogs_raw_max_records_day (0 = unlimited) */
+  /** cloud_traffic_raw_max_records_day (0 = unlimited) */
   budget: number;
   over_budget: boolean;
 };
@@ -513,7 +513,7 @@ export type FilterError = {
   field: FilterField | null;
   expected: string[] | null;
   suggestion: string | null;
-  /** ambiguous_name (≤ aws_flowlogs_filter_candidates_max, default 10) */
+  /** ambiguous_name (≤ cloud_traffic_filter_candidates_max, default 10) */
   candidates: NamedRef[] | null;
   /** [1.10.0] how many matched, present only when `candidates` lists fewer */
   candidates_total?: number;
@@ -780,7 +780,7 @@ export type ExposureItem = {
   reject: ExposureCounts;
   first_seen: string;
   last_seen: string;
-  /** ≤ aws_flowlogs_exposure_top_sources, most packets first */
+  /** ≤ cloud_traffic_exposure_top_sources, most packets first */
   top_sources: ExposureSource[];
   /** the public sources beyond top_sources (never cut silently) */
   more_sources: number;

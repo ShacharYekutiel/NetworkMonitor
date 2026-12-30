@@ -7,7 +7,11 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { isApiError } from '../../../api/client';
 import { qk } from '../../../api/endpoints';
-import { infraApi, TEMPLATE_IMPORT_MAX_CHARS, type TemplateImportPreview } from '../../../api/infra';
+import {
+  infraApi,
+  TEMPLATE_IMPORT_MAX_CHARS,
+  type TemplateImportPreview,
+} from '../../../api/infra';
 import { useInfraAreasOn } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 import { useToast } from '../../toast';
@@ -113,7 +117,9 @@ export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
           />
         </Field>
         {tooBig && <Notice tone="warning">{ti('f0.tpl.imp.tooBig')}</Notice>}
-        {check.isPending && <p className="m-0 text-sm text-ink-muted">{ti('f0.tpl.imp.checking')}</p>}
+        {check.isPending && (
+          <p className="m-0 text-sm text-ink-muted">{ti('f0.tpl.imp.checking')}</p>
+        )}
         {isApiError(check.error) && check.error.code === 'feature_disabled' ? (
           <Notice tone="warning">{ti('f0.tpl.imp.off')}</Notice>
         ) : (
@@ -161,9 +167,15 @@ export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
             {needsReplace && (
               <div className="grid gap-1.5" data-testid="tpl-import-exists" data-exists={exists}>
                 <Notice tone="warning">
-                  {exists === 'builtin' ? ti('f0.tpl.imp.existsBuiltin') : ti('f0.tpl.imp.existsUser')}
+                  {exists === 'builtin'
+                    ? ti('f0.tpl.imp.existsBuiltin')
+                    : ti('f0.tpl.imp.existsUser')}
                 </Notice>
-                <Checkbox label={ti('f0.tpl.imp.replace')} checked={replace} onChange={setReplace} />
+                <Checkbox
+                  label={ti('f0.tpl.imp.replace')}
+                  checked={replace}
+                  onChange={setReplace}
+                />
               </div>
             )}
           </>

@@ -608,3 +608,34 @@ describe('[backup-report] one report per backup run', () => {
     await waitFor(() => expect(calls.some((c) => /[?&]result=failed/.test(c.url))).toBe(true));
   });
 });
+
+describe('[1.11 stage I] Settings → AWS became Settings → Cloud', () => {
+  it('/settings?tab=aws goes to /settings?tab=cloud (the only redirect of the cloud layer)', async () => {
+    mockFetch((m, url) => logRoutes([])(m, url));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const WhereSettings = () => {
+      const loc = useLocation();
+      return <div data-testid="where-settings">{loc.pathname + loc.search}</div>;
+    };
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/settings?tab=aws']}>
+          <Routes>
+            <Route
+              path="/settings"
+              element={
+                <>
+                  <WhereSettings />
+                  <SettingsPage />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('where-settings')).toHaveTextContent('/settings?tab=cloud'),
+    );
+  });
+});

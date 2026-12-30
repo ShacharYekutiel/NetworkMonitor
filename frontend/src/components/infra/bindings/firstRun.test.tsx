@@ -39,11 +39,15 @@ const binding = (id: number, extra: Partial<Binding> = {}): Binding =>
 
 function setup(items: () => Binding[], lang: 'en' | 'he' = 'en') {
   return mockFetch((_m, url) => {
-    if (url.startsWith('/api/setup/status')) return { status: 200, body: { setup_required: false } };
+    if (url.startsWith('/api/setup/status'))
+      return { status: 200, body: { setup_required: false } };
     if (url.startsWith('/api/auth/me'))
       return { status: 200, body: { user: { ...adminUser, language: lang } } };
     if (url.startsWith('/api/settings/public'))
-      return { status: 200, body: { default_language: lang, features: { infra_applications: true } } };
+      return {
+        status: 200,
+        body: { default_language: lang, features: { infra_applications: true } },
+      };
     if (url === '/api/devices/7/bindings') return { status: 200, body: { items: items() } };
     return undefined;
   });
@@ -104,11 +108,19 @@ describe('[infra-S6] Binding.first_run', () => {
     });
     const reads = () => calls.filter((c) => c.url === '/api/devices/7/bindings').length;
     show();
-    expect(await screen.findByText('Waiting for its first collection', { exact: false })).toBeInTheDocument();
     expect(
-      await screen.findByText('First version check and collection running', { exact: false }, { timeout: 7000 }),
+      await screen.findByText('Waiting for its first collection', { exact: false }),
     ).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByTestId('binding-first-run')).toBeNull(), { timeout: 7000 });
+    expect(
+      await screen.findByText(
+        'First version check and collection running',
+        { exact: false },
+        { timeout: 7000 },
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('binding-first-run')).toBeNull(), {
+      timeout: 7000,
+    });
     const after = reads();
     await new Promise((r) => setTimeout(r, 5500));
     expect(reads()).toBe(after);

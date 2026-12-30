@@ -18,12 +18,14 @@ export const qk4 = {
     ['aws-policies', id, roleArn, externalId] as const,
 };
 
-const base = (id: number) => `/aws/connections/${id}`;
+// [1.11 stage I] the shared cloud layer: `/api/cloud/connections*` (1.10 `/api/cloud/connections*`)
+const base = (id: number) => `/cloud/connections/${id}`;
 
 export const endpoints4 = {
-  connections: () => api.get<AwsConnection[]>('/aws/connections'),
+  connections: () => api.get<AwsConnection[]>('/cloud/connections'),
   connection: (id: number) => api.get<AwsConnection>(base(id)),
-  createConnection: (body: AwsConnectionInput) => api.post<AwsConnection>('/aws/connections', body),
+  createConnection: (body: AwsConnectionInput) =>
+    api.post<AwsConnection>('/cloud/connections', body),
   updateConnection: (id: number, body: AwsConnectionInput & { test_id?: string }) =>
     api.patch<AwsConnection>(base(id), body),
   deleteConnection: (id: number) => api.del(base(id)),
@@ -39,10 +41,14 @@ export const endpoints4 = {
       Object.keys(body).length ? body : undefined,
     );
   },
-  test: (body: AwsTestRequest) => api.post<AwsTestResult>('/aws/connections/test', body),
+  /** [1.11 stage I] the one stepped Test, target `connection` */
+  test: (body: AwsTestRequest) =>
+    api.post<AwsTestResult>('/cloud/test', { target: 'connection', ...body }),
   /** [1.10.0] POST: the ExternalId travels in the body, never in a URL */
   policies: (id: number, roleArn?: string | null, externalId?: string | null) =>
-    api.post<AwsPolicies>(`${base(id)}/policies`, {
+    api.post<AwsPolicies>('/cloud/policy', {
+      for: 'connection',
+      connection_id: id,
       role_arn: roleArn || null,
       external_id: externalId || null,
     }),
@@ -59,5 +65,5 @@ export const endpoints4 = {
   deleteCsr: (id: number) => api.del(`${base(id)}/cert/csr`),
   copyCert: (id: number, fromId: number) =>
     api.post<AwsConnection>(`${base(id)}/cert/copy`, { from_connection_id: fromId }),
-  externalId: () => api.post<{ external_id: string }>('/aws/external-id'),
+  externalId: () => api.post<{ external_id: string }>('/cloud/external-id'),
 };

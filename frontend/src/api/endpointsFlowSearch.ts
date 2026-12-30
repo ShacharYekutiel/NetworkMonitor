@@ -29,15 +29,17 @@ export const flowSearchApi = (scope: FlowSearchScope) =>
   scope === 'cloud'
     ? { filterCheck: endpointsFlowLogs.filterCheck, suggest: endpointsFlowLogs.suggest }
     : {
-        filterCheck: (filter: string) => api.get<FilterInfo>('/flows/device/filter', { filter }),
-        suggest: (q: SuggestQuery) => api.get<FlowSuggest>('/flows/device/suggest', q as Query),
+        filterCheck: (filter: string) =>
+          api.get<FilterInfo>('/flows/search/filter', { source: 'device', filter }),
+        suggest: (q: SuggestQuery) =>
+          api.get<FlowSuggest>('/flows/search/suggest', { source: 'device', ...q } as Query),
       };
 
 export const endpointsDeviceSearch = {
   records: (q: DeviceFlowRecordsQuery) =>
-    api.get<DeviceFlowRecordPage>('/flows/device/records', q as Query),
+    api.get<DeviceFlowRecordPage>('/flows/search/records', { source: 'device', ...q } as Query),
   /** the direct CSV download (same parameters as records, no order / limit / cursor) */
   recordsCsvUrl: (q: Omit<DeviceFlowRecordsQuery, 'order' | 'limit' | 'cursor'>) =>
-    buildUrl('/flows/device/records.csv', q as Query),
-  status: () => api.get<DeviceSearchStatus>('/flows/device/records/status'),
+    buildUrl('/flows/search/records.csv', { source: 'device', ...q } as Query),
+  status: () => api.get<DeviceSearchStatus>('/flows/search/records/status', { source: 'device' }),
 };

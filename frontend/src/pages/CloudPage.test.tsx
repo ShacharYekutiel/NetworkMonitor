@@ -1,4 +1,4 @@
-// [1.10] The AWS cloud map page (`/cloud`, feature `aws_inventory`). While OFF: no menu entry,
+// [1.10] The AWS cloud map page (`/cloud`, feature `cloud_inventory`). While OFF: no menu entry,
 // /cloud is exactly the unknown-path page and nothing under /api/cloud is requested. While ON:
 // the menu entry, the map (ECharts replaced by a fake that records the series and the click
 // handler), resources, changes and the resource panel.
@@ -180,7 +180,7 @@ function routes({ on, graph, extra }: Opts): Route {
     if (url.startsWith('/api/settings/public'))
       return {
         status: 200,
-        body: { default_language: 'en', features: { aws_inventory: on } },
+        body: { default_language: 'en', features: { cloud_inventory: on } },
       };
     if (!on && url.startsWith('/api/cloud'))
       return {
@@ -247,7 +247,7 @@ async function settled(calls: Call[]) {
   await waitFor(() => expect(document.querySelector('#nm-menu a[href="/events"]')).toBeTruthy());
 }
 
-describe('[1.10] /cloud while aws_inventory is OFF', () => {
+describe('[1.10] /cloud while cloud_inventory is OFF', () => {
   it('has no menu entry, renders the unknown-path page and requests nothing under /api/cloud', async () => {
     const calls = mount('/cloud', { on: false });
     await settled(calls);
@@ -291,7 +291,7 @@ describe('[1.10] /cloud while aws_inventory is OFF', () => {
   });
 });
 
-describe('[1.10] /cloud while aws_inventory is ON', () => {
+describe('[1.10] /cloud while cloud_inventory is ON', () => {
   it('shows the menu entry (en and he) and the map with the graph nodes', async () => {
     const calls = mount('/cloud', { on: true });
     await screen.findByTestId('cloud-page');
@@ -365,14 +365,14 @@ describe('[1.10] /cloud while aws_inventory is ON', () => {
     );
   });
 
-  it('shows the empty state with a link to Settings → AWS before any inventory', async () => {
+  it('shows the empty state with a link to Settings → Cloud before any inventory', async () => {
     mount('/cloud', {
       on: true,
       graph: () => ({ ...mkGraph([]), nodes: [], edges: [], notes: ['no_inventory'] }),
     });
     const empty = await screen.findByTestId('cloud-empty');
-    expect(empty).toHaveTextContent('No inventory yet — add an account in Settings → AWS');
-    expect(within(empty).getByRole('link')).toHaveAttribute('href', '/settings?tab=aws');
+    expect(empty).toHaveTextContent('No inventory yet — add an account in Settings → Cloud');
+    expect(within(empty).getByRole('link')).toHaveAttribute('href', '/settings?tab=cloud');
     expect(screen.queryByTestId('cloud-graph')).toBeNull();
   });
 
