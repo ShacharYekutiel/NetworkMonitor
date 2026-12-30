@@ -312,7 +312,8 @@ export function DeviceFormModal({
   const srcErr = srcList.length > SOURCE_ADDRESSES_MAX || srcList.some((x) => !isIp(x));
   const deviceName = useDeviceNames();
   const infraKind = useInfraKindField(device, open); // [infra-F0] shown only while an infra area is ON
-  const httpCreds = useHttpApiNodeField('devices', device, open); // [infra-F0] F0-F3, same rule
+  // [infra-F0] F0-F3, same rule; [1.11 stage G] only the sections for the form's kind
+  const httpCreds = useHttpApiNodeField('devices', device, open, infraKind.value);
   // [1.8.1] the device as the form opened: the base of the "only what changed" keys
   const [base, setBase] = useState<Device | undefined>(device);
 

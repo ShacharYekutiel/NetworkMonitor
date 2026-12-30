@@ -15,6 +15,7 @@ import type { ProfileKind } from '../../api/infra';
 import { sshFormErrors, sshFormFrom, sshFormToInput, type SshForm } from '../../lib/configBackup';
 import { snmpFormFrom, snmpFormToInput, type SnmpFormState } from '../../lib/snmp';
 import { ModeRadios } from '../CredentialModePicker';
+import { HelpTip } from '../HelpTip';
 import { SnmpFields } from '../SnmpEditor';
 import { SshFields } from '../configbackup/SshEditor';
 import { useToast } from '../toast';
@@ -48,12 +49,15 @@ export function ProfileForm({
   onClose,
   profile,
   defaultKind = 'snmp',
+  onPickAccount,
 }: {
   open: boolean;
   onClose: () => void;
   /** absent = create */
   profile?: ConnectionProfile;
   defaultKind?: ProfileKind;
+  /** [1.11 stage G] offered as the kind "Shared login": opens the shared-login form instead */
+  onPickAccount?: () => void;
 }) {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -192,6 +196,24 @@ export function ProfileForm({
                 }))}
                 testId="profile-kind"
               />
+            )}
+            {!profile && onPickAccount && (
+              <div className="mt-1.5 flex items-start gap-1">
+                <button
+                  type="button"
+                  id="profile-add-account"
+                  className="text-start text-[13px] text-accent-ink hover:underline"
+                  onClick={onPickAccount}
+                  data-testid="profile-add-account"
+                >
+                  {t('profiles.unified.addAccount')}
+                </button>
+                <HelpTip
+                  helpKey="help.profile.account"
+                  fieldId="profile-add-account"
+                  label={t('profiles.kind.account')}
+                />
+              </div>
             )}
           </FieldGroup>
           <Field

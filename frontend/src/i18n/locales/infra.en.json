@@ -989,7 +989,8 @@
       "doneNone": "Version re-checked: not detected.",
       "failed": "The version could not be re-checked: {{reason}}"
     },
-    "applyServiceHint": "Service templates (VMware, NetApp, Windows, SQL Server, …) are not applied here: bind them in the device's “{{tab}}” tab › “{{bind}}”."
+    "applyServiceHint": "Service templates (VMware, NetApp, Windows, SQL Server, …) are not applied here: bind them in the device's “{{tab}}” tab › “{{bind}}”.",
+    "showAllCreds": "Show all connection types"
   },
   "protect": {
     "title": "Protections",
@@ -2109,7 +2110,14 @@
         "tls": "The secure connection with the AD login settings failed: fix their TLS settings.",
         "settingsLink": "Settings › Active Directory",
         "unavailable": "The AD login settings cannot be used: {{reason}}",
-        "notAvailable": "Not available: {{reason}}"
+        "notAvailable": "Not available: {{reason}}",
+        "profile": "An LDAP connection from Settings › Connection profiles",
+        "profilePick": "LDAP connection",
+        "profileNone": "No LDAP connection yet: add one in Settings › Connection profiles (kind LDAP).",
+        "profileHint": "Uses the connection's own servers, encryption and account; its password is sent only to those servers.",
+        "profileServers": "Servers",
+        "other": "Other: a domain controller and a WinRM credential (as before 1.11)",
+        "signin": "Sign-in directory (Settings › Active Directory)"
       }
     },
     "bind": {
@@ -3209,7 +3217,42 @@
       "ldap": "LDAP",
       "psrp": "Exchange PowerShell"
     },
-    "unknown": "Unknown"
+    "unknown": "Unknown",
+    "snmp": "SNMP (monitoring)",
+    "ssh": "SSH (configuration backup)",
+    "colG": {
+      "lastCheck": "Last check",
+      "sensors": "SNMP sensors",
+      "upSince": "Answering since",
+      "failures": "Failures in a row",
+      "result": "Last result"
+    },
+    "cred": {
+      "profile": "Profile: {{name}}",
+      "device": "Set on the device",
+      "group": "From group {{group}}",
+      "default": "Built-in default",
+      "none": "None"
+    },
+    "result": {
+      "ok": "Backed up",
+      "unchanged": "Unchanged",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "sshError": {
+      "connect_timeout": "No answer (timeout)",
+      "connect_refused": "Connection refused",
+      "auth_failed": "Sign-in refused",
+      "host_key_changed": "Host key changed",
+      "prompt_timeout": "No prompt",
+      "command_error": "Command failed",
+      "too_large": "Configuration too large",
+      "no_driver": "No driver for this device",
+      "no_credentials": "No SSH credentials",
+      "cancelled": "Cancelled",
+      "internal": "Internal error"
+    }
   },
   "tsync": {
     "title": "Keep templates in sync",

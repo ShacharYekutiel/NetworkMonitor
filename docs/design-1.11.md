@@ -124,3 +124,60 @@ Facts (release-1.10): no provider abstraction anywhere; `netmon/cloud`, `/api/cl
 - **H12 (approved with one change):** only machines and gateways enter the device list — EC2 instance = VM; NAT / Transit Gateway / VPN = router; networks, subnets, ENIs, security groups stay in the map and search. No new device kind. One device per resource, keyed by the resource id. A resource joins an existing device **automatically only when both an interface IP and the server name match**; IP only, or anything ambiguous, goes to "Matches to approve". A resource deleted in the cloud = device "gone" and paused, never deleted. Nothing starts monitoring by itself. All under "Cloud inventory" (OFF by default).
 - **New risks:** IPMI 2.0 auth is weak — read-only, cipher suite 0 and empty passwords refused, a warning in the form; NetFlow raw volume — OFF by default, bounded by settings, measured before release; device list size with thousands of instances — check paging and filters.
 - **Not in 1.11:** another provider (Azure = out-of-scope item 6); office-to-cloud link monitoring (item 2).
+
+## 11. Stage G — more unification (plan, 2026-12-30)
+
+Scope (§7 row G, owner-approved): credentials in one mechanism, LDAP connections in one list, "Add devices" in one place, connection health for SNMP/SSH too (dups 4, 5, 6, 8); the add-device form shows only the credentials for the kind. The duplicate numbering comes from the owner-facing scope document, which is not in the repository; the row lists the four items in the order of "dups 4, 5, 6, 8", read here as 4 = credentials, 5 = LDAP, 6 = add devices, 8 = connection health.
+
+**No migration, no data change.** Every part is read paths and UI over the existing tables. Nothing stops or starts on upgrade; every credential keeps working unchanged; no secret is re-sealed, moved or read by anything new.
+
+### 11.1 Today (duplicates, with code refs)
+
+| Dup | Today |
+|---|---|
+| 4 credentials | Two lists and two forms for reusable credentials on Settings › Connection profiles: the profiles table (`connection_profiles`, kinds snmp, ssh, http_api, vsphere, storage_api, winrm, db, ldap, psrp — `frontend/src/components/profiles/ConnectionProfilesTab.tsx`) and below it a separate "Shared accounts" card with its own table, form and API (`credential_accounts`; `CredentialAccountsCard.tsx`, `ConnectionProfilesTab.tsx:311`, `backend/netmon/api/credential_accounts.py`), a login that winrm / ldap / psrp / db profiles reference (`credentials.account_id`, `backend/netmon/infra/accounts.py`). |
+| 5 LDAP | An LDAP connection is typed in three places: Settings › Active Directory (the sign-in directory, settings key `ldap`, `backend/netmon/auth/ldap_config.py`); connection profiles of kind `ldap` (`backend/netmon/infra/credentials.py:766`, with `source: login_settings` pointing at the sign-in one); and the AD computer import dialog, which takes its own domain controller, port, TLS, CA, pin and the login of a WinRM credential (`backend/netmon/schemas/infra_servers.py:44`, `backend/netmon/infra/servers/adimport.py:378`). |
+| 6 add devices | One device form opened from several places (home quick action, tree menu, group page, topology "add as device"); a network scan + import on Discovery; the AD import as its own card at the bottom of Discovery (`frontend/src/pages/DiscoveryPage.tsx:727`); VMs promoted from the VM list (`/infra/vms`); devices seen on the network on New devices (`/new-devices`). No screen says which ways exist. |
+| 8 connection health | `/connection-health` covers AWS connections / accounts and the infrastructure collectors only (`backend/netmon/services/connhealth.py`). Whether a device answers SNMP shows only on its sensors; whether the SSH login of the config backup works shows only on Config backups (`config_backup_status`). |
+| form by kind | While infrastructure is in use the device form shows SNMP, SSH and all seven infrastructure credential sections (http_api, vsphere, storage_api, winrm, db, ldap, psrp) whatever the device is (`frontend/src/components/EntityForms.tsx:315`, `frontend/src/components/infra/credentials/NodeHttpApiSection.tsx:76`). |
+
+### 11.2 Target
+
+1. **Credentials (dup 4): one list, one form entry.** Shared logins are rows of the connection-profiles table with the kind "Shared login" (filter, search, used-by, edit, delete as every row); "Add profile" offers it as a kind; the separate card is gone. The mechanism behind both was already one (sealed write-only secrets, the resolver, audit masking, back-off); the tables stay as they are. Merging the two tables would re-seal every shared password under a new owner in a migration (lost if `secret.key` is missing, and the downgrade must undo it) for no visible gain, so it is not done. `/api/credential-accounts` and `/api/connection-profiles` are unchanged.
+2. **LDAP (dup 5): one list.** The LDAP connections are the connection profiles of kind LDAP; the sign-in directory is shown in the same list as a read-only row ("Sign-in directory", edited in Settings › Active Directory as today, since it guards sign-in; only while it is configured). The AD import picks its connection from that list: new source `ldap_profile` (`credential: {profile_id}` of an `ldap` profile with `source: credential`; its stored password goes only to the profile's own servers, exactly as the collector's; the request carries no connection field) or the sign-in directory (`login_settings`, as before). The 1.10 source `winrm_credential` (a domain controller typed in the dialog plus a WinRM login) keeps working in the API and stays in the dialog under "Other"; documented as deprecated, removal is a later decision.
+3. **Add devices (dup 6): one place.** The Discovery page (menu label unchanged) opens with one "Add devices" card listing every way with one line on when to use it: one device (the device form), scan a network (the scan form on the same page), import from Active Directory (the AD import dialog; while infrastructure is in use, as today), vCenter virtual machines (the VM list; while in use), devices seen on the network (New devices; while that feature is ON). The separate AD import card goes. The contextual shortcuts (home, tree, group page, topology) stay: they open the same form, and the home page, the ☰ menu and the Settings tab bar stay 1.10's (i01 OFF-is-today).
+4. **Connection health (dup 8): SNMP and SSH too.** `GET /api/connection-health` gains `snmp` (one row per device with an enabled SNMP sensor: health from the stored status of its SNMP sensors, last check, the stored message of a failing one, the credential in effect as a profile name / device / group / default — never a value) and `ssh` (one row per device with a config backup status, while `config_backup` is ON: last result, error code, last success, consecutive failures, the SSH credential in effect). From stored data only: nothing is sent to a device. The page and its gate are unchanged (shown while infrastructure is in use or `aws_inventory` is ON); see owner question G-Q1.
+5. **Form by kind.** The device form shows the credential sections of the device's kind (table below); a section whose credential is set on this device (own value or profile) is always shown; "Show all connection types" shows the rest. Kind = the form's kind field (shown while infrastructure is in use; empty = network device), else the device's stored `kind`; `unknown` shows all. Groups have no kind: all. A network-only installation sees exactly today's form (SNMP and SSH).
+
+| Kind | Credential sections |
+|---|---|
+| router, switch, access_point, firewall, printer, nas, workstation, network device | SNMP, SSH, HTTPS API |
+| server, vm | SNMP, SSH, WinRM, SQL Server, LDAP, PowerShell, HTTPS API |
+| hypervisor | SNMP, SSH, vSphere, HTTPS API |
+| storage | SNMP, SSH, storage API, HTTPS API |
+| bmc | SNMP, HTTPS API |
+| service | HTTPS API, vSphere, storage API, WinRM, SQL Server, LDAP, PowerShell |
+| unknown | all |
+
+As built (2026-12-30): the filter applies to the infrastructure sections (`frontend/src/lib/credentialKinds.ts`,
+`credentialKindsFor`). SNMP and SSH stay on every kind, `bmc` and `service` included: they are the network form's
+own sections, inherited by default, and hiding them would change the network form (and the stored SNMP/SSH
+choice of a device would vanish from view when its kind changes). The device's stored stage-B `kind` is not in
+the device answer, so the kind is the form's kind field (empty = a network device: the HTTPS API section only).
+
+### 11.3 API changes (all additive; nothing removed)
+
+- `POST /api/discovery/ad-import/{ou-tree,preview}`, `POST /api/discovery/ad-import`: `source: "ldap_profile"` with `credential: {profile_id}`; no other connection field (`422` per field, as `login_settings`). `GET /api/discovery/ad-import/sources` gains `ldap_profiles: [{id, name, hosts, domain, security}]` (no username, no password, no `*_set`). `winrm_credential` deprecated.
+- `GET /api/connection-health` gains `snmp` and `ssh`; `summary` counts them.
+
+### 11.4 Upgrade behaviour
+
+No migration (the head stays 0054, port names). Nothing is paused, resumed, created or deleted. Shared logins, profiles, the sign-in settings and every manual credential are untouched; the API answers stay masked (`null` + `*_set`). The new connection-health rows carry codes, times, stored status texts (clipped, never a credential) and profile names only.
+
+### 11.5 Tests
+
+Backend (both DB modes): connection health `snmp` / `ssh` rows and summary, no secret in the answer (a v2c community, v3 keys and an SSH password set on the device and a profile are absent from the body), stored data only; AD import `ldap_profile` against the fake AD (the stored password reaches only the profile's server, connection fields refused, `sources.ldap_profiles` without the login), the old sources unchanged. Frontend (vitest): credential kinds by device kind; the merged profiles list (shared logins as rows, the add flow, no separate card); the sign-in directory row; the Add devices card; the connection-health SNMP / SSH tables; the AD import source picker. E2E: connection profiles (96), AD import (i25), discovery (10, 17, 18), the device form by kind, connection health; i01 / i08 OFF-is-today unchanged with no new allowance. Screenshots before (dev-1.11 0135f567) and after.
+
+### 11.6 Owner question
+
+- **G-Q1 Connection health on a network-only installation.** Today the page exists only while infrastructure is in use or the AWS inventory is ON; with SNMP / SSH in it, a network-only installation would also benefit, but showing it adds a ☰ entry to every installation (the 1.10 menu that i01 keeps). *Recommended:* show it on every installation where at least one device has an SNMP sensor or a config-backup status (no toggle), and update i01's menu expectation as a 1.11 decision. Until decided the gate is unchanged.

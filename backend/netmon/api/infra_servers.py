@@ -316,7 +316,7 @@ def _check_connection(body: Any) -> None:
     from netmon.api.errors import validation_error
     from netmon.infra.servers import adimport as ad
 
-    if body.source != "login_settings" and body.tls is None:
+    if body.source == "winrm_credential" and body.tls is None:
         raise validation_error(["body", "tls"], "ldaps or starttls (plain LDAP is refused)")
     if body.base_dn and not ad.valid_dn(body.base_dn):
         raise validation_error(["body", "base_dn"], "not a distinguished name")
@@ -349,7 +349,9 @@ async def ad_sources(_: Admin, rt: RT, session: DB) -> dict[str, Any]:
             "servers_from_dns": not cfg.servers and bool(cfg.domain),
             "security": cfg.security,
             "tls_verify": bool(cfg.tls_verify),
-        }
+        },
+        # [1.11 stage G] the LDAP connections of the one list (no bind name, no password)
+        "ldap_profiles": await ad.ldap_profiles(session),
     }
 
 

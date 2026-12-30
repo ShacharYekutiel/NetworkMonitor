@@ -562,12 +562,108 @@ async def login_source(session: Any, rt: Any, body: Any, page_size: int) -> Sour
     return Source("login_settings", None, opener, body.base_dn or cfg.base_dn or None)
 
 
+# [1.11 stage G] the AD import picks its connection from the one LDAP list: an `ldap`
+# connection profile. The request names only the profile; the stored password goes only to the
+# profile's own servers (its `hosts`, or the DNS-SRV result of its `domain`), exactly as the
+# collector's LDAP session sends it — so no stored-secret rule of a typed server is needed.
+PROFILE_FIELDS = ("dc_host", "port", "tls", "password", "ca_pem", "verify_tls", "pinned_sha256")
+
+
+async def profile_source(session: Any, rt: Any, body: Any, page_size: int) -> Source:
+    from netmon.api.errors import not_found, validation_error
+    from netmon.infra import credentials as cr
+    from netmon.infra.ldap import connect as lc
+    from netmon.infra.ldap import session as lsess
+    from netmon.models import ConnectionProfile
+
+    for f in PROFILE_FIELDS:
+        if f in body.model_fields_set and getattr(body, f) is not None:
+            raise validation_error(["body", f], "not allowed with source ldap_profile")
+    cred = body.credential or {}
+    if set(cred) != {"profile_id"}:
+        raise validation_error(["body", "credential"], "profile_id of an LDAP connection")
+    p = await session.get(ConnectionProfile, int(cred["profile_id"]))
+    if p is None or p.kind != cr.LDAP:
+        raise not_found("Connection profile")
+    plain, bad = cr.open_data(p.data, cr.profile_owner(p.id))
+    if bad:
+        raise validation_error(
+            ["body", "credential", "profile_id"], "the stored password cannot be decrypted"
+        )
+    plain = dict(plain or {})
+    if plain.get("source") == "login_settings":
+        # the profile stands for the sign-in directory: the same connection as `login_settings`
+        return await login_source(session, rt, _NoFields(body.base_dn), page_size)
+    try:
+        security, policy = lsess.check_secret(plain)
+        targets = await lsess.targets_of(plain, TIMEOUT_S)
+        checked = await lc.check_targets(targets, timeout=TIMEOUT_S)
+    except lc.LdapError as exc:
+        raise LdapStepError(exc.step, exc.reason, exc.message, exc.certificate_sha256) from None
+    user, password = str(plain["username"]), str(plain["password"])
+
+    def opener() -> Conn:
+        try:
+            b = lc.open_first(checked, security, policy, user, password, TIMEOUT_S)
+        except lc.LdapError as exc:
+            raise LdapStepError(exc.step, exc.reason, exc.message, exc.certificate_sha256) from None
+        return Conn(b.conn, b.target.host, b.target.port, page_size, {"server": b.target.host})
+
+    return Source("ldap_profile", None, opener, body.base_dn or None)
+
+
+@dataclass
+class _NoFields:
+    """A request without connection fields (an `ldap` profile that names the sign-in one)."""
+
+    base_dn: str | None
+    model_fields_set: frozenset[str] = frozenset()
+
+
+async def ldap_profiles(session: Any) -> list[dict[str, Any]]:
+    """`sources.ldap_profiles`: the LDAP connections of the one list, without the bind name,
+    the password or a `*_set` flag."""
+    from sqlalchemy import func, select
+
+    from netmon.infra import credentials as cr
+    from netmon.models import ConnectionProfile
+
+    rows = (
+        (
+            await session.execute(
+                select(ConnectionProfile)
+                .where(ConnectionProfile.kind == cr.LDAP)
+                .order_by(func.lower(ConnectionProfile.name), ConnectionProfile.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    out = []
+    for p in rows:
+        plain, _bad = cr.open_data(p.data, cr.profile_owner(p.id))
+        plain = dict(plain or {})
+        out.append(
+            {
+                "id": p.id,
+                "name": p.name,
+                "source": plain.get("source") or "credential",
+                "hosts": list(plain.get("hosts") or []),
+                "domain": plain.get("domain") or None,
+                "security": plain.get("security") or "ldaps",
+            }
+        )
+    return out
+
+
 async def source_of(session: Any, rt: Any, body: Any) -> Source:
     from netmon.services import settings as settings_svc
 
     page_size = int(await settings_svc.get(session, "infra_ad_import_page_size"))
     if body.source == "login_settings":
         return await login_source(session, rt, body, page_size)
+    if body.source == "ldap_profile":  # [1.11 stage G]
+        return await profile_source(session, rt, body, page_size)
     return await credential_source(session, rt, body, page_size)
 
 

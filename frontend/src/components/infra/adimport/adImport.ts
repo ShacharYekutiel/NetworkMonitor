@@ -10,6 +10,7 @@ import {
   type AdImportApply,
   type AdImportItem,
   type AdImportByLoginSettings,
+  type AdImportByLdapProfile,
   type AdImportRequest,
   type AdSourceKind,
   type AdLdapFailure,
@@ -26,6 +27,8 @@ export type AdForm = {
   credKind: 'profile' | 'device';
   profileId: number | null;
   deviceId: number | null;
+  /** [1.11 stage G] the LDAP connection of the list (source `ldap_profile`) */
+  ldapProfileId: number | null;
   verifyTls: boolean;
   pin: string;
   /** the DC's issuing CA (PEM), optional */
@@ -48,6 +51,7 @@ export const AD_FORM_DEFAULT: AdForm = {
   credKind: 'profile',
   profileId: null,
   deviceId: null,
+  ldapProfileId: null,
   verifyTls: true,
   pin: '',
   caPem: '',
@@ -72,6 +76,8 @@ export function adSourceErrors(f: AdForm): AdSourceError[] {
   const e: AdSourceError[] = [];
   // the login settings' connection: nothing of it is entered here
   if (f.source === 'login_settings') return e;
+  // [1.11 stage G] an LDAP connection of the list: only which one
+  if (f.source === 'ldap_profile') return f.ldapProfileId === null ? ['credential'] : e;
   const host = f.dcHost.trim();
   if (!host || /\s/.test(host) || host.length > 255) e.push('dcHost');
   if (parsePort(f.port) === 'invalid') e.push('port');
@@ -108,11 +114,23 @@ export function adSource(
   f: AdForm,
   password: string | null,
   withBase = true,
-): Omit<AdImportRequest, 'filter'> | Omit<AdImportByLoginSettings, 'filter'> {
+):
+  | Omit<AdImportRequest, 'filter'>
+  | Omit<AdImportByLoginSettings, 'filter'>
+  | Omit<AdImportByLdapProfile, 'filter'> {
   // [18fe6ab] no connection field may be sent with the login settings' connection (422)
   if (f.source === 'login_settings') {
     const b = f.baseDn.trim();
     return { source: 'login_settings', ...(withBase && b ? { base_dn: b } : {}) };
+  }
+  // [1.11 stage G] the LDAP connection of the list: the profile only (no connection field, 422)
+  if (f.source === 'ldap_profile') {
+    const b = f.baseDn.trim();
+    return {
+      source: 'ldap_profile',
+      credential: { profile_id: f.ldapProfileId! },
+      ...(withBase && b ? { base_dn: b } : {}),
+    };
   }
   const port = parsePort(f.port);
   const pin = normalisePin(f.pin);
@@ -135,7 +153,7 @@ export function adSource(
 export function adRequest(
   f: AdForm,
   password: string | null,
-): AdImportRequest | AdImportByLoginSettings {
+): AdImportRequest | AdImportByLoginSettings | AdImportByLdapProfile {
   const re = f.nameRegex.trim();
   return {
     ...adSource(f, password),

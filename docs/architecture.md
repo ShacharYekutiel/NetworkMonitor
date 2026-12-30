@@ -11507,3 +11507,25 @@ privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runn
 
 `docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
 **`infra_custom_scripts`** (provisional: the next free number, after 1.10.0's `0043_aws_connections` and `0044_aws_inventory`; numbers are taken in the order migrations land, so Flow Logs takes the next free one when it lands).
+
+## [1.11 stage G] More unification (credentials, LDAP list, add devices, connection health)
+
+Design and plan: design-1.11.md §11. One mechanism per concern, no new table:
+
+- **Credentials** — one list in Settings › Connection profiles (`frontend/src/components/profiles/ConnectionProfilesTab.tsx`,
+  `credentialRows`): profiles, shared logins (`/api/credential-accounts`, kind "Shared login") and the sign-in
+  directory (read-only). Secrets stay where they are: sealed with their owner AAD, write-only in every answer
+  (`null` + `*_set`), never logged; the list reads only masked answers.
+- **LDAP** — every LDAP connection is an `ldap` connection profile. The AD computer import reads through one
+  (`source: "ldap_profile"`, `infra/servers/adimport.py` `profile_source`) with the collector's LDAP session
+  (`infra/ldap/session.py` targets and TLS policy, `infra/ldap/connect.py` `check_targets` / `open_first`): the
+  stored password goes only to the profile's own servers, so the stored-secret rule of a typed DC is not needed.
+  The sign-in directory (`auth/ldap_config.py`) stays its own setting (it guards sign-in) and is listed read-only.
+- **Add devices** — the Discovery page's "Add devices" card (`frontend/src/components/discovery/AddDevicesCard.tsx`)
+  lists every way; each opens the existing form, dialog or page. The home page, the ☰ menu and the Settings tab
+  bar are unchanged (i01).
+- **Connection health** — `services/connhealth.py` gains `snmp` (from stored SNMP sensor state) and `ssh` (from
+  `config_backup_status`), each with the credential in effect by name (`CredentialOrigin`). Read-only: nothing is
+  sent to a device; stored messages are clipped (300 characters) and never carry a credential.
+- **Form by kind** — `frontend/src/lib/credentialKinds.ts` decides which infrastructure credential sections the
+  device form offers for its kind; a set one is always shown.

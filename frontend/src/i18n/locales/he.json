@@ -5810,8 +5810,9 @@
       "storage_api": "API אחסון",
       "winrm": "WinRM",
       "db": "SQL Server",
-      "ldap": "LDAP ‏(Exchange)",
-      "psrp": "PowerShell של Exchange"
+      "ldap": "LDAP",
+      "psrp": "PowerShell של Exchange",
+      "account": "התחברות משותפת"
     },
     "kindLabel": "סוג",
     "allKinds": "הכול",
@@ -5898,6 +5899,18 @@
       "private_key": "מפתח פרטי",
       "passphrase": "ססמת המפתח הפרטי",
       "enable_password": "סיסמת enable"
+    },
+    "unified": {
+      "intro": "כל פרטי ההתחברות השמורים ברשימה אחת: סטים של SNMP ו-SSH, חיבורי התשתית, ספריות LDAP וההתחברויות המשותפות שהם יכולים להשתמש בהן. קבוצה או התקן יכולים להשתמש בפרופיל במקום בפרטים משלהם; שינוי חל בכל מקום שבו הוא בשימוש, בבדיקה הבאה.",
+      "signin": "ספריית ההתחברות",
+      "signinUse": "התחברות ל-NetworkMonitor (הגדרות › Active Directory)",
+      "signinOpen": "פתיחת הגדרות Active Directory",
+      "signinHint": "נערכת בהגדרות › Active Directory: היא שומרת על ההתחברות.",
+      "accountUsedBy": "{{count}} פרופילים",
+      "accountEdit": "עריכת {{name}}",
+      "accountDelete": "מחיקת {{name}}",
+      "accountInUse": "בשימוש בפרופיל: יש לשנות קודם את הפרופילים האלה",
+      "addAccount": "או הוספת התחברות משותפת (שם משתמש וסיסמה אחד לפרופילי WinRM‏, LDAP‏, SQL Server ו-PowerShell)…"
     }
   },
   "ruleScope": {
@@ -8628,6 +8641,34 @@
     "deviceTitle_other": "{{count}} סיכונים התקבלו במכשיר הזה",
     "name": {
       "mgmt_cmdlets": "פקודות הניהול של Exchange"
+    }
+  },
+  "addDevices": {
+    "title": "הוספת התקנים",
+    "device": {
+      "title": "התקן אחד",
+      "when": "הכתובת ידועה: הוסיפו אותו עם שם, קבוצה ופרטי התחברות.",
+      "action": "הוספת התקן"
+    },
+    "scan": {
+      "title": "סריקת רשת",
+      "when": "התקנים רבים בטווחי כתובות: סרקו, זהו אותם והוסיפו את אלה שתבחרו עם תבנית.",
+      "action": "מעבר לסריקה"
+    },
+    "ad": {
+      "title": "ייבוא מ-Active Directory",
+      "when": "מחשבי Windows הרשומים בספרייה: בדקו אותם והוסיפו אותם כהתקנים עם תבניות.",
+      "action": "ייבוא מחשבים…"
+    },
+    "vms": {
+      "title": "מכונות וירטואליות של vCenter",
+      "when": "מכונות וירטואליות שנקראו מ-vCenter: הוסיפו אחת כהתקן מרשימת המכונות.",
+      "action": "פתיחת המכונות הווירטואליות"
+    },
+    "seen": {
+      "title": "התקנים שנראו ברשת",
+      "when": "כתובות שהופיעו ברשת ועדיין אינן מנוטרות: הוסיפו אותן מתוך התקנים חדשים.",
+      "action": "פתיחת התקנים חדשים"
     }
   }
 }

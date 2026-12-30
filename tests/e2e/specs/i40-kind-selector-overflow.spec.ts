@@ -9,7 +9,8 @@
 // - every kind radio of the new-profile dialog is visible, lies inside the dialog's box and is the element
 //   hit at its own centre without any scrolling (nothing is clipped by an overflow container);
 // - a real mouse click on the last kind selects it; the arrow keys move the selection in reading order;
-// - the same for the kind filter above the profiles list (one more option: "All").
+// - the same for the kind filter above the profiles list (two more options: "All" and, [1.11 stage G],
+//   "Shared login").
 // The account language is restored and the scratch link removed afterwards.
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,10 +22,12 @@ test.use({ deviceScaleFactor: 1 });
 
 const SHOTS = process.env.KIND_OVERFLOW_SHOTS ?? join(SCREENSHOT_DIR, 'kind-overflow');
 const KINDS = {
-  en: ['SNMP', 'SSH', 'HTTPS API', 'vSphere', 'Storage API', 'WinRM', 'SQL Server', 'LDAP (Exchange)', 'Exchange PowerShell'],
-  he: ['SNMP', 'SSH', 'API ב-HTTPS', 'vSphere', 'API אחסון', 'WinRM', 'SQL Server', 'LDAP ‏(Exchange)', 'PowerShell של Exchange'],
+  en: ['SNMP', 'SSH', 'HTTPS API', 'vSphere', 'Storage API', 'WinRM', 'SQL Server', 'LDAP', 'Exchange PowerShell'],
+  he: ['SNMP', 'SSH', 'API ב-HTTPS', 'vSphere', 'API אחסון', 'WinRM', 'SQL Server', 'LDAP', 'PowerShell של Exchange'],
 } as const;
 const ALL = { en: 'All', he: 'הכול' } as const;
+// [1.11 stage G] the shared logins are rows of the same list: the filter offers them last
+const ACCOUNT = { en: 'Shared login', he: 'התחברות משותפת' } as const;
 const ADD = { en: 'Add profile', he: 'הוספת פרופיל' } as const;
 // 1280: the owner's case (dialog at its 760px cap). 640: the narrowest viewport with the two-column grid.
 const WIDTHS = [1280, 640] as const;
@@ -140,7 +143,7 @@ for (const lang of ['he', 'en'] as const) {
       await expect(group).toBeVisible();
       // the card that holds the filter (the settings section)
       const card = group.locator('xpath=ancestor::section[1]');
-      const radios = await expectAllReachable(page, group, (await card.count()) ? card : page.locator('main'), [ALL[lang], ...KINDS[lang]]);
+      const radios = await expectAllReachable(page, group, (await card.count()) ? card : page.locator('main'), [ALL[lang], ...KINDS[lang], ACCOUNT[lang]]);
       await clickLast(page, radios);
     });
   }

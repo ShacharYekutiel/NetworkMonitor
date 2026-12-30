@@ -1024,7 +1024,8 @@
       "doneNone": "הגרסה נבדקה מחדש: לא זוהתה.",
       "failed": "לא ניתן היה לבדוק את הגרסה מחדש: {{reason}}"
     },
-    "applyServiceHint": "תבניות שירות (VMware,‏ NetApp,‏ Windows,‏ SQL Server ועוד) לא מוחלות כאן: יש לשייך אותן בלשונית „{{tab}}” של ההתקן › „{{bind}}”."
+    "applyServiceHint": "תבניות שירות (VMware,‏ NetApp,‏ Windows,‏ SQL Server ועוד) לא מוחלות כאן: יש לשייך אותן בלשונית „{{tab}}” של ההתקן › „{{bind}}”.",
+    "showAllCreds": "הצגת כל סוגי החיבור"
   },
   "protect": {
     "title": "הגנות",
@@ -2154,7 +2155,14 @@
         "tls": "החיבור המאובטח עם הגדרות הכניסה ל-AD נכשל: יש לתקן את הגדרות ה-TLS שלהן.",
         "settingsLink": "הגדרות › Active Directory",
         "unavailable": "לא ניתן להשתמש בהגדרות הכניסה ל-AD: {{reason}}",
-        "notAvailable": "לא זמין: {{reason}}"
+        "notAvailable": "לא זמין: {{reason}}",
+        "profile": "חיבור LDAP מתוך הגדרות › פרופילי חיבור",
+        "profilePick": "חיבור LDAP",
+        "profileNone": "עדיין אין חיבור LDAP: הוסיפו אחד בהגדרות › פרופילי חיבור (סוג LDAP).",
+        "profileHint": "משתמש בשרתים, בהצפנה ובחשבון של החיבור עצמו; הסיסמה שלו נשלחת רק לשרתים האלה.",
+        "profileServers": "שרתים",
+        "other": "אחר: בקר תחום ופרטי התחברות WinRM (כמו לפני 1.11)",
+        "signin": "ספריית ההתחברות (הגדרות › Active Directory)"
       }
     },
     "bind": {
@@ -3267,7 +3275,42 @@
       "ldap": "ספריית LDAP",
       "psrp": "PowerShell של Exchange"
     },
-    "unknown": "לא ידוע"
+    "unknown": "לא ידוע",
+    "snmp": "SNMP (ניטור)",
+    "ssh": "SSH (גיבוי תצורה)",
+    "colG": {
+      "lastCheck": "בדיקה אחרונה",
+      "sensors": "חיישני SNMP",
+      "upSince": "עונה מאז",
+      "failures": "כשלונות ברצף",
+      "result": "תוצאה אחרונה"
+    },
+    "cred": {
+      "profile": "פרופיל: {{name}}",
+      "device": "מוגדר בהתקן",
+      "group": "מהקבוצה {{group}}",
+      "default": "ברירת המחדל המובנית",
+      "none": "אין"
+    },
+    "result": {
+      "ok": "גובה",
+      "unchanged": "ללא שינוי",
+      "failed": "נכשל",
+      "cancelled": "בוטל"
+    },
+    "sshError": {
+      "connect_timeout": "אין תשובה (פג הזמן)",
+      "connect_refused": "החיבור נדחה",
+      "auth_failed": "ההתחברות נדחתה",
+      "host_key_changed": "מפתח השרת השתנה",
+      "prompt_timeout": "לא התקבלה שורת פקודה",
+      "command_error": "הפקודה נכשלה",
+      "too_large": "התצורה גדולה מדי",
+      "no_driver": "אין מנהל התקן להתקן זה",
+      "no_credentials": "אין פרטי התחברות SSH",
+      "cancelled": "בוטל",
+      "internal": "שגיאה פנימית"
+    }
   },
   "tsync": {
     "title": "סנכרון תבניות",

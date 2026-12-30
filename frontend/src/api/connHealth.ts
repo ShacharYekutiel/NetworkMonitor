@@ -53,6 +53,38 @@ export type ChPaused = {
   since: string | null;
   failed_targets: number;
 };
+/** [1.11 stage G] the credential in effect, by name only (never a value) */
+export type ChCredentialOrigin = {
+  kind: 'profile' | 'device' | 'group' | 'default' | 'none';
+  name: string | null;
+  group_name: string | null;
+} | null;
+/** [1.11 stage G] a device's SNMP connection, from its SNMP sensors' stored status */
+export type ChSnmp = {
+  device_id: number;
+  device_name: string;
+  host: string;
+  health: Health;
+  sensors: number;
+  last_check_at: string | null;
+  up_since: string | null;
+  error: string | null;
+  credential: ChCredentialOrigin;
+};
+/** [1.11 stage G] a device's SSH login of the configuration backup */
+export type ChSsh = {
+  device_id: number;
+  device_name: string;
+  host: string;
+  health: Health;
+  last_attempt_at: string | null;
+  last_result: 'ok' | 'unchanged' | 'failed' | 'cancelled' | null;
+  error_code: string | null;
+  error: string | null;
+  last_success_at: string | null;
+  consecutive_failures: number;
+  credential: ChCredentialOrigin;
+};
 export type ConnectionHealth = {
   generated_at: string;
   summary: Record<Health, number>;
@@ -60,6 +92,8 @@ export type ConnectionHealth = {
   aws_accounts?: ChAwsAccount[];
   infra?: ChInfra[];
   paused_credentials?: ChPaused[];
+  snmp?: ChSnmp[]; // [1.11 stage G]
+  ssh?: ChSsh[]; // [1.11 stage G] while config_backup is ON
 };
 
 export const qkch = { all: ['connection-health'] as const };

@@ -156,6 +156,110 @@ describe('[idea-S4] connection health page', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
+  it('[1.11 stage G] SNMP and SSH rows with the credential in effect by name', async () => {
+    const body: ConnectionHealth = {
+      ...DATA,
+      snmp: [
+        {
+          device_id: 11,
+          device_name: 'core-sw-1',
+          host: '10.0.0.1',
+          health: 'ok',
+          sensors: 3,
+          last_check_at: '2026-12-10T09:59:00Z',
+          up_since: '2026-12-09T09:00:00Z',
+          error: null,
+          credential: { kind: 'profile', name: 'Core v2c', group_name: null },
+        },
+        {
+          device_id: 12,
+          device_name: 'edge-rtr',
+          host: '10.0.0.2',
+          health: 'failing',
+          sensors: 1,
+          last_check_at: '2026-12-10T09:59:00Z',
+          up_since: null,
+          error: 'No SNMP response (timeout)',
+          credential: { kind: 'group', name: null, group_name: 'Branches' },
+        },
+        {
+          device_id: 13,
+          device_name: 'ap-1',
+          host: '10.0.0.3',
+          health: 'unknown',
+          sensors: 1,
+          last_check_at: null,
+          up_since: null,
+          error: null,
+          credential: { kind: 'default', name: null, group_name: null },
+        },
+      ],
+      ssh: [
+        {
+          device_id: 12,
+          device_name: 'edge-rtr',
+          host: '10.0.0.2',
+          health: 'failing',
+          last_attempt_at: '2026-12-10T09:00:00Z',
+          last_result: 'failed',
+          error_code: 'auth_failed',
+          error: 'Authentication failed',
+          last_success_at: null,
+          consecutive_failures: 3,
+          credential: { kind: 'device', name: null, group_name: null },
+        },
+      ],
+    };
+    mockFetch((_m, url) => (url === '/api/connection-health' ? { status: 200, body } : undefined));
+    wrap();
+    const sw = await screen.findByTestId('ch-snmp-11');
+    expect(within(sw).getByText('OK')).toBeInTheDocument();
+    expect(within(sw).getByText('Profile: Core v2c')).toBeInTheDocument();
+    expect(within(sw).getByRole('link', { name: 'core-sw-1' })).toHaveAttribute(
+      'href',
+      '/devices/11',
+    );
+    const rtr = screen.getByTestId('ch-snmp-12');
+    expect(within(rtr).getByText('No SNMP response (timeout)')).toBeInTheDocument();
+    expect(within(rtr).getByText('From group Branches')).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('ch-snmp-13')).getByText('Built-in default'),
+    ).toBeInTheDocument();
+    const ssh = screen.getByTestId('ch-ssh-12');
+    expect(within(ssh).getByText('Sign-in refused')).toBeInTheDocument();
+    expect(within(ssh).getByText('Set on the device')).toBeInTheDocument();
+    expect(ssh).toHaveTextContent('Failures in a row: 3');
+    expect(screen.getByText('SSH (configuration backup)')).toBeInTheDocument();
+  });
+
+  it('[1.11 stage G] he: the SNMP / SSH parts', async () => {
+    await i18n.changeLanguage('he');
+    const body: ConnectionHealth = {
+      ...DATA,
+      snmp: [],
+      ssh: [
+        {
+          device_id: 12,
+          device_name: 'edge-rtr',
+          host: '10.0.0.2',
+          health: 'failing',
+          last_attempt_at: null,
+          last_result: 'failed',
+          error_code: 'auth_failed',
+          error: null,
+          last_success_at: null,
+          consecutive_failures: 1,
+          credential: { kind: 'none', name: null, group_name: null },
+        },
+      ],
+    };
+    mockFetch((_m, url) => (url === '/api/connection-health' ? { status: 200, body } : undefined));
+    wrap();
+    expect(await screen.findByText('SSH (גיבוי תצורה)')).toBeInTheDocument();
+    expect(screen.getByText('ההתחברות נדחתה')).toBeInTheDocument();
+    expect(screen.queryByTestId('ch-snmp')).toBeNull();
+  });
+
   it('he', async () => {
     await i18n.changeLanguage('he');
     mockFetch((_m, url) =>

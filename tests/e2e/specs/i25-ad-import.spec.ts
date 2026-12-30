@@ -179,3 +179,46 @@ for (const [lang, width] of [['en', 1280], ['he', 390], ['he', 1280], ['en', 390
     await page.context().close();
   });
 }
+
+// [1.11 stage G] LDAP connections in one list: the wizard reads through an LDAP connection profile (source
+// ldap_profile) — offered first, no DC / port / CA / password typed, the profile's password goes only to its server;
+// connection fields are refused by the API; the sources list carries no login.
+test('[1.11 stage G] wizard through an LDAP connection profile: nothing typed, preview rows = the API\'s — en, 1280 px', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const lp = await admin.post('/api/connection-profiles', {
+    kind: 'ldap',
+    name: uid('qa-i25-ldap'),
+    credentials: { source: 'credential', hosts: ['localhost'], port: ad!.ldaps, security: 'ldaps', ca_pem: ad!.ca,
+      username: 'svc-read@example.test', password: ad!.password },
+  });
+  cleanup.push(() => admin.call('DELETE', `/api/connection-profiles/${lp.id}`, undefined, [204, 404]));
+  const src = await admin.ctx.get('/api/discovery/ad-import/sources');
+  const srcText = await src.text();
+  expect(srcText).not.toContain(ad!.password);
+  expect(srcText).not.toContain('svc-read@example.test');
+  expect(JSON.parse(srcText).ldap_profiles.find((x: any) => x.id === lp.id)).toMatchObject({ hosts: ['localhost'], security: 'ldaps' });
+  const api = { source: 'ldap_profile', credential: { profile_id: lp.id }, base_dn: SERVERS_OU,
+    filter: { server_os_only: true, skip_disabled: true, stale_days: 90, name_regex: null } };
+  const refused = await admin.ctx.post('/api/discovery/ad-import/preview', { data: { ...api, dc_host: 'localhost' } });
+  expect(refused.status()).toBe(422);
+  const pv = await admin.post('/api/discovery/ad-import/preview', api);
+  expect(pv.total).toBe(25);
+
+  const { page, errors } = await open(browser, 'en', 1280);
+  await page.goto('/discovery');
+  await page.getByTestId('ad-import-open').click();
+  const dlg = page.getByTestId('ad-import-dialog');
+  await expect(dlg.getByTestId('ad-source-profile')).toBeChecked();
+  await dlg.getByTestId('ad-ldap-profile-select').selectOption(String(lp.id));
+  await expect(dlg.getByTestId('ad-ldap-profile-servers')).toContainText('localhost');
+  await expect(dlg.getByTestId('ad-dc-host')).toHaveCount(0);
+  await dlg.getByTestId('ad-next').click();
+  await dlg.getByTestId('ad-base-dn').fill(SERVERS_OU);
+  await dlg.getByTestId('ad-preview-run').click();
+  const rows = dlg.getByTestId('ad-row');
+  await expect(rows.first()).toBeVisible({ timeout: 60_000 });
+  await expect(rows).toHaveCount(pv.items.length);
+  await expect(dlg.getByTestId('ad-password')).toHaveCount(0);
+  expect(errors).toEqual([]);
+  await page.context().close();
+});

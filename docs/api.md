@@ -3991,6 +3991,9 @@ of a monitored system here (each card keeps its own Test).
       "failed_targets"} ] }
 ```
 
+**[1.11 stage G]** The answer also carries `snmp` (always) and `ssh` (while `config_backup` is ON), and `summary`
+counts their rows — see § [1.11 stage G] "Connection health for SNMP and SSH".
+
 - `health`: `ok` | `failing` | `paused` | `disabled` | `unknown` (never tested / never run). AWS connection:
   from its last Test (an expired Roles Anywhere certificate is `failing`); inventory account: disabled, the
   last refresh's error code, or a refresh; infrastructure: the collector's state (`ok` → ok, `failed` →
@@ -9347,3 +9350,96 @@ What the device page shows: a tab or a row only when the device has matching dat
 ### Upgrade report
 
 `GET /api/upgrade-report` gains `area_holds` `{count, items}` (each `{kind: "link", link_id, device_id, device_name, template_id, area}` or `{kind: "sensor", sensor_id, sensor_name, device_id, device_name}`) and `cmdlets_accepted` `{count, items: [{device_id, sensor_id}]}`; `protection_exceptions` now lists `{key, area, from_key}`.
+
+## [1.11 stage G] More unification
+
+Design: docs/design-1.11.md §7 row G and §11. No migration, no data change: every part is a read path or UI over
+the existing tables; nothing stops or starts on upgrade and every credential keeps working unchanged. No answer
+carries a credential value: secrets stay write-only (`null` + `*_set`), as before.
+
+### Connection health for SNMP and SSH
+
+`GET /api/connection-health` (unchanged gate: viewer; `409 feature_disabled` while infrastructure is not in use and
+`aws_inventory` is OFF) gains two parts, read from stored data only — nothing is sent to a device:
+
+```json
+"snmp": [ {"device_id", "device_name", "host", "health", "sensors", "last_check_at", "up_since", "error",
+           "credential": {"kind": "profile" | "device" | "group" | "default", "name", "group_name"}} ],
+"ssh":  [ {"device_id", "device_name", "host", "health", "last_attempt_at",
+           "last_result": "ok" | "unchanged" | "failed" | "cancelled" | null, "error_code", "error",
+           "last_success_at", "consecutive_failures",
+           "credential": {"kind": "profile" | "device" | "group" | "none", "name", "group_name"}} ]
+```
+
+- `snmp`: one row per device with at least one SNMP sensor (`snmp_system`, `snmp_cpu`, `snmp_memory`,
+  `snmp_interface`, `snmp_custom`, `snmp_disk`, `snmp_walk_count`), by device name. `health`: the device's
+  `snmp_system` sensor decides when it has one (`up` / `warning` → `ok`, `down` → `failing`, `unknown` /
+  `unreachable` → `unknown`) — a down interface is not a failed connection; otherwise `ok` when any SNMP sensor is
+  up or warning, `failing` when they are down, else `unknown`. A disabled device, or only paused / disabled SNMP
+  sensors → `disabled`. `last_check_at` the newest check; `up_since` (only while `ok`) the oldest status change of an
+  answering sensor; `error` (only while `failing`) the stored status message of a down SNMP sensor (`snmp_system`
+  first), at most 300 characters.
+- `ssh`: one row per `config_backup_status` row (a device the backup has handled), only while `config_backup` is
+  ON. `health`: a disabled device or `config_backup: off` → `disabled`; never attempted → `unknown`; `ok` /
+  `unchanged` → `ok`; `failed` → `failing`; `cancelled` → `unknown`. `error_code` (`backup_error`, e.g.
+  `auth_failed`) and `error` (the stored message, never a secret, ≤ 300) only while `failing`.
+- `credential` is the credential in effect **by name only** (from the [profiles] resolution, as `CredentialOrigin`):
+  a profile (`name`), the device's own (`device`), a group's own (`group`, `group_name`), SNMP's built-in default
+  (`default`) or no SSH credential (`none`). Never a community, key, username or password.
+- `summary` counts the `snmp` and `ssh` rows with the other parts.
+
+
+### LDAP connections in one list (AD computer import)
+
+`POST /api/discovery/ad-import/ou-tree`, `POST /api/discovery/ad-import/preview` and `POST /api/discovery/ad-import`
+accept a third connection source:
+
+```json
+{"source": "ldap_profile", "credential": {"profile_id": 21}, "base_dn": "OU=Servers,DC=example,DC=test", "filter": {...}}
+```
+
+- The connection is the `ldap` connection profile `profile_id` (Settings › Connection profiles, kind LDAP): its
+  servers (`hosts`, or the DNS SRV result of `domain`), `port`, `security`, CA / pin and account. Its stored password
+  is sent **only** to those servers (the collector's LDAP session: `infra/ldap/session.py`), so no stored-secret rule
+  (`secret_required`) applies and no password is ever typed for it.
+- No other connection field is accepted: `dc_host`, `port`, `tls`, `password`, `ca_pem`, `verify_tls`,
+  `pinned_sha256` → `422` naming that field (as with `login_settings`). `credential` must be exactly
+  `{profile_id}` (`422` otherwise); a missing profile or one of another kind → `404`; a stored secret that
+  cannot be decrypted → `422`.
+- A profile with `source: "login_settings"` (the 1.10 "use the AD login settings" profile) reads through the
+  sign-in directory's connection, exactly as `source: "login_settings"`.
+- Errors are those of the other sources (`502` with `details[0].step` = `dns` / `connect` / `tls` / `bind` /
+  `search`, a certificate fingerprint where the TLS step offers one). The import's audit entry records
+  `source: "ldap_profile"` and the host only, never the bind identity.
+
+`GET /api/discovery/ad-import/sources` gains:
+
+```json
+"ldap_profiles": [{"id": 21, "name": "Example directory", "source": "credential", "hosts": ["dc01.example.test"], "domain": null, "security": "ldaps"}]
+```
+
+every `ldap` profile, ordered by name; **never** the username, the password or a `*_set` flag. An older client
+ignores the key.
+
+**Deprecated:** `source: "winrm_credential"` (a domain controller typed in the wizard with a WinRM credential). It
+keeps working unchanged in 1.11 (and is still the default when `source` is omitted); the wizard offers it last as
+"Other". The removal, if any, is a later decision.
+
+### Credentials in one list (Settings › Connection profiles)
+
+No API change. The Settings tab lists, in one table: the connection profiles (`GET /api/connection-profiles`), the
+shared logins (`GET /api/credential-accounts`, kind "Shared login" in the UI) and, while the LDAP kind is offered
+and Active Directory sign-in is configured, the sign-in directory as a read-only row (from `GET /api/settings`
+`ldap.servers` / `ldap.domain`; edited only in Settings › Active Directory). Shared logins are still created,
+edited and deleted through `/api/credential-accounts` (unchanged contract: write-only password, `password_set`
+only, `409 account_in_use`). The "LDAP (Exchange)" kind is labelled "LDAP": one kind for every LDAP directory.
+
+### The device form by kind (UI only)
+
+No API change. While infrastructure is in use the device form offers the infrastructure credential sections
+for the kind chosen in its Kind field (`frontend/src/lib/credentialKinds.ts`): none = a network device → HTTPS
+API; server / vm → WinRM, SQL Server, LDAP, PowerShell, HTTPS API; hypervisor → vSphere, HTTPS API; storage →
+storage API, HTTPS API; bmc → HTTPS API; service → all. A section whose credential is set on the device
+(`GET /api/devices/{id}/node-credentials`, `mode` other than `inherit`) is always shown; "Show all connection
+types" shows the rest. SNMP and SSH stay on every kind; the group form shows every section. A hidden section
+sends nothing (an untouched section never does).
