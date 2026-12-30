@@ -55,11 +55,22 @@ API tokens are still refused on the connection, traffic-source and test paths (s
 ## New, OFF by default
 
 - **Cloud devices** (`cloud_inventory_devices_enabled`, Settings › Cloud › Cloud devices): cloud machines and
-  gateways in the device list, joined to an existing device only when both an address and the name match one
+  gateways (instances; NAT and transit gateways and site-to-site VPN connections as routers) in the device list, joined to an existing device only when both an address and the name match one
   device; other matches wait for an admin. No sensor is ever added; a resource that disappears pauses its device.
 - **Raw flow records** (`flow_records_enabled`, Settings › Flows): the on-prem flow search finds every NetFlow,
   IPFIX and sFlow record, not only the per-minute top conversations; kept `flow_records_retention_hours` (24) and
   at most `flow_records_max_per_day` (10 000 000) per day. About 100 bytes of disk per record.
+
+## Inventory IAM policy: one more read-only action
+
+The inventory now also reads site-to-site **VPN connections**, with `ec2:DescribeVpnConnections`. Add this action to
+the policy of the identity that reads each inventory account (the expected policy under Settings › Cloud › AWS
+inventory › *Expected IAM policy*, and `GET /api/cloud/policy`, already list it). It is read-only, like every
+inventory action. Until it is added nothing breaks: the rest of the inventory keeps refreshing, the account shows
+`ec2:DescribeVpnConnections: UnauthorizedOperation` among its region errors and the account Test lists it as a missing
+permission. The answer of this call also contains the tunnels' pre-shared keys and the customer gateway
+configuration: NetworkMonitor drops them while reading and never stores, logs or shows them. If your security policy
+does not allow the reading identity to see them, leave the action out; you lose only the VPN connections.
 
 ## Downgrade to 1.10
 
@@ -67,7 +78,8 @@ API tokens are still refused on the connection, traffic-source and test paths (s
 the two 1.10 address tables are rebuilt with their rows. It is **refused** while a cloud device is linked or a raw
 flow record is stored, because going back would lose them; set `NETMON_FORCE_DOWNGRADE=1` to go back anyway. The
 devices created for cloud resources then stay as ordinary devices; the raw records and the cloud-device links are
-dropped.
+dropped. Stored VPN connections stay in the 1.10 inventory table, which 1.10 does not refresh (it leaves types it
+does not know alone); they go when their account is deleted.
 
 ---
 
@@ -101,14 +113,26 @@ dropped.
 
 ## חדש, כבוי כברירת מחדל
 
-- **התקני ענן** (`cloud_inventory_devices_enabled`): מכונות ושערים בענן ברשימת ההתקנים, מצורפים להתקן קיים רק כשגם
+- **התקני ענן** (`cloud_inventory_devices_enabled`): מכונות ושערים בענן (מופעים; שערי NAT ו-Transit וחיבורי VPN אתר
+  לאתר כנתבים) ברשימת ההתקנים, מצורפים להתקן קיים רק כשגם
   כתובת וגם השם תואמים להתקן אחד; התאמות אחרות ממתינות למנהל. לעולם לא נוסף חיישן; משאב שנעלם משהה את ההתקן שלו.
 - **רשומות זרימה גולמיות** (`flow_records_enabled`, הגדרות › זרימות): החיפוש בזרימות מקומיות מוצא כל רשומת NetFlow‏,
   IPFIX ו-sFlow, לא רק את השיחות המובילות בכל דקה; נשמרות `flow_records_retention_hours` ‏(24) שעות, ולכל היותר
   `flow_records_max_per_day` ‏(10,000,000) ביום. כ-100 בתים בדיסק לרשומה.
 
+## מדיניות ה-IAM של המלאי: פעולת קריאה אחת נוספת
+
+המלאי קורא עכשיו גם **חיבורי VPN אתר לאתר**, באמצעות `ec2:DescribeVpnConnections`. יש להוסיף את הפעולה הזו למדיניות
+של הזהות שקוראת כל חשבון מלאי (המדיניות הצפויה בהגדרות › ענן › מלאי AWS › *מדיניות IAM צפויה*, וגם
+`GET /api/cloud/policy`, כבר כוללות אותה). זו פעולת קריאה בלבד, כמו כל פעולות המלאי. עד שהיא נוספת דבר אינו נשבר: שאר
+המלאי ממשיך להתרענן, החשבון מציג `ec2:DescribeVpnConnections: UnauthorizedOperation` בין שגיאות האזור, והבדיקה של
+החשבון מציגה אותה כהרשאה חסרה. התשובה של הקריאה הזו כוללת גם את המפתחות המשותפים מראש (pre-shared keys) של המנהרות
+ואת תצורת ה-customer gateway: ‏NetworkMonitor משמיט אותם בזמן הקריאה ולעולם אינו שומר, רושם ביומן או מציג אותם. אם
+מדיניות האבטחה שלכם אינה מתירה לזהות הקוראת לראות אותם, השאירו את הפעולה בחוץ; תאבדו רק את חיבורי ה-VPN.
+
 ## חזרה ל-1.10
 
 `netmon migrate --to 0054` מבטל את 0055 בדיוק: שמות הטבלאות, העמודות וההגדרות חוזרים, ושתי טבלאות הכתובות של 1.10
 נבנות מחדש עם השורות שלהן. החזרה **נדחית** כל עוד התקן ענן מקושר או רשומת זרימה גולמית שמורה, כי החזרה תאבד אותם;
-כדי לחזור בכל זאת יש להגדיר `NETMON_FORCE_DOWNGRADE=1`. ההתקנים שנוצרו למשאבי ענן נשארים אז התקנים רגילים.
+כדי לחזור בכל זאת יש להגדיר `NETMON_FORCE_DOWNGRADE=1`. ההתקנים שנוצרו למשאבי ענן נשארים אז התקנים רגילים. חיבורי VPN שמורים נשארים בטבלת המלאי של 1.10, שאינה מרעננת אותם (היא משאירה סוגים שאינה מכירה כמות
+שהם); הם נמחקים כשהחשבון שלהם נמחק.

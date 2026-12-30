@@ -1,6 +1,6 @@
 // [1.11 stage I, H12] Settings → Cloud → *Cloud devices* (shown while `cloud_inventory` is ON):
 // the setting `cloud_inventory_devices_enabled` (OFF by default: the device list as in 1.10) and
-// the matches waiting for approval. Machines (instances) and gateways (NAT, transit) join an
+// the matches waiting for approval. Machines (instances) and gateways (NAT, transit, VPN) join an
 // existing device by themselves only when both the address and the name match one device; any
 // other match waits here: *Same device* joins it to the chosen candidate, *Separate device* gives
 // the cloud resource a device of its own. No sensor is ever created for a cloud device.

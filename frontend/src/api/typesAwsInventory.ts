@@ -131,6 +131,7 @@ export const AWS_RESOURCE_TYPES = [
   'peering',
   'tgw',
   'tgw_attachment',
+  'vpn_connection',
   'eni',
   'instance',
   'security_group',

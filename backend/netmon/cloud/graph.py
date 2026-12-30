@@ -49,6 +49,7 @@ KIND_OF: dict[str, str] = {
     "tgw": "gateway",
     "tgw_attachment": "gateway",
     "peering": "gateway",
+    "vpn_connection": "gateway",  # [1.11] listed and searched; not drawn on the map
     "internet": "internet",
     "external": "external",
 }

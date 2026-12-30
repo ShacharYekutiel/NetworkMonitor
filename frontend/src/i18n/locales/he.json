@@ -952,7 +952,7 @@
       "provider": "ספק הענן",
       "resource_type": "סוג המשאב",
       "account_id": "חשבון (ב־AWS: ‏12 ספרות)",
-      "resource_id": "מזהה המשאב (tgw-attach-…‏, i-…‏, nat-…)",
+      "resource_id": "מזהה המשאב (tgw-attach-…‏, i-…‏, nat-…‏, vpn-…)",
       "location": "מיקום / אזור (רשות)"
     },
     "tcp_port": {
@@ -1061,7 +1061,8 @@
         "tgw_attachment": "חיבור Transit Gateway",
         "tgw": "Transit Gateway",
         "nat_gateway": "שער NAT",
-        "instance": "מופע (מכונה)"
+        "instance": "מופע (מכונה)",
+        "vpn_connection": "חיבור VPN (אתר לאתר)"
       }
     }
   },
@@ -8240,6 +8241,7 @@
       "peering": "VPC peering",
       "tgw": "Transit gateway",
       "tgw_attachment": "חיבור TGW",
+      "vpn_connection": "חיבור VPN אתר לאתר",
       "eni": "ממשק רשת (ENI)",
       "instance": "מכונת EC2",
       "security_group": "Security group",
@@ -8693,7 +8695,7 @@
   },
   "cloudDevices": {
     "title": "התקני ענן",
-    "intro": "מכונות ענן (מופעים) ושערים (NAT, Transit) ברשימת ההתקנים. משאב ענן מצטרף בעצמו להתקן קיים רק כשגם הכתובת וגם השם שלו תואמים להתקן אחד זה; כל התאמה אחרת ממתינה כאן להחלטתך. לעולם לא נוסף חיישן להתקן ענן.",
+    "intro": "מכונות ענן (מופעים) ושערים (NAT, Transit, VPN) ברשימת ההתקנים. משאב ענן מצטרף בעצמו להתקן קיים רק כשגם הכתובת וגם השם שלו תואמים להתקן אחד זה; כל התאמה אחרת ממתינה כאן להחלטתך. לעולם לא נוסף חיישן להתקן ענן.",
     "settingLabel": "להוסיף מכונות ושערים בענן לרשימת ההתקנים",
     "pendingTitle": "התאמות לאישור ({{n}})",
     "total": "{{n}} משאבי ענן מקושרים לרשימת ההתקנים",
@@ -8716,7 +8718,8 @@
     "type": {
       "instance": "מופע (מכונה)",
       "nat_gateway": "שער NAT",
-      "tgw": "Transit Gateway"
+      "tgw": "Transit Gateway",
+      "vpn_connection": "חיבור VPN"
     }
   }
 }

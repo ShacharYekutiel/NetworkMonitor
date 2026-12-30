@@ -9564,14 +9564,17 @@ Settings (`GET` / `PUT /api/settings`, admin):
 
 Setting `cloud_inventory_devices_enabled` (bool, default `false`, admin). While ON and `cloud_inventory` is ON,
 each inventory refresh of an account links its machines and gateways to the device list: an instance → a device
-of kind `vm`; a NAT gateway or a transit gateway → kind `router`; networks, subnets, interfaces and security groups
-stay in the map and search only. A new device goes to the top-level group "Cloud" (created on first need) with
-the resource's first address as host. **No sensor is created** and nothing is polled because of it. A resource
+of kind `vm`; a NAT gateway, a transit gateway or ([1.11] H12) a site-to-site VPN connection (`type`
+`vpn_connection`) → kind `router`; networks, subnets, interfaces and security groups stay in the map and search
+only. The addresses matched and shown (`ips`) are an instance's private addresses, a NAT gateway's private and
+public addresses, a VPN connection's tunnel outside addresses; a transit gateway has none. A new device goes to
+the top-level group "Cloud" (created on first need) with the resource's first address as host (else its id). **No sensor is created** and nothing is polled because of it. A resource
 joins an existing device by itself only when exactly one device matches both an address (host or a learned
 source address) and the name, and no other device matches either; any other match waits as `pending`
 (`reason` `ip_only`: one address match and no name match; `ambiguous`: anything else). A resource that is no longer
-listed pauses its device (`enabled = false`) with one event; when it comes back the link is restored, the device
-stays paused for an admin to resume. Nothing is deleted.
+listed pauses its device (`enabled = false`) with one event (a VPN connection that AWS still lists with state
+`deleted` counts as no longer listed); when it comes back the link is restored, the device stays paused for an
+admin to resume. Nothing is deleted.
 
 `GET /api/cloud/devices?link=created|joined|pending&page=&page_size=` (admin; gate `cloud_inventory`):
 
@@ -9595,5 +9598,31 @@ Resource and change rows add `provider`, `network` and `location`; `vpc_id` and 
 the same values in 1.11. Graph nodes add the generic `kind` (`account` / `network` / `subnet` / `interface` /
 `instance` / `gateway` / `internet` / `external`). Connection, account and traffic-source answers are unchanged
 (their tables gain a `provider` column, always `aws` in 1.11, not in the answer). The sensor type `aws_tgw_attachment` is now `cloud_resource_state` (config `provider` = `aws`,
-`resource_type` = `tgw_attachment` | `tgw` | `nat_gateway` | `instance`, `account_id`, `resource_id`,
-`location` optional; channel `available`); it exists only while `cloud_inventory` is ON, as in 1.10.
+`resource_type` = `tgw_attachment` | `tgw` | `nat_gateway` | `instance` | `vpn_connection` ([1.11]), `account_id`,
+`resource_id`, `location` optional; channel `available`); it exists only while `cloud_inventory` is ON, as in 1.10.
+Nothing creates such a sensor by itself; an admin adds it to a device. For a `vpn_connection` the status follows the
+connection's state (`available` = up) and the message adds the tunnels that are up (`… : available (tunnels up: 1
+of 2)`); the tunnels' UP / DOWN alone does not change the status.
+
+### VPN connections in the inventory ([1.11], H12)
+
+The inventory reads site-to-site VPN connections with `ec2:DescribeVpnConnections` (read-only; the call takes no
+`MaxResults` / `NextToken`, so it is sent once per region and is never truncated by `cloud_inventory_max_pages`).
+New resource type `vpn_connection` in `/api/cloud/resources`, `/changes` and the account status `counts`
+(`type` filter included): `parent_id` = its transit gateway, else its virtual private gateway; `network` /
+`vpc_id` `null`; `state` = the connection's state (`pending` / `available` / `deleting` / `deleted`); `data`:
+
+```json
+{"vpn_type": "ipsec.1", "category": "VPN", "customer_gateway_id": "cgw-…", "vpn_gateway_id": "vgw-…",
+ "transit_gateway_id": null, "static_routes_only": false, "outside_ip_type": "PublicIpv4",
+ "tunnels": [{"outside_ip": "198.51.100.10", "status": "UP"}, {"outside_ip": "198.51.100.20", "status": "DOWN"}]}
+```
+
+A tunnel's change of status is an `updated` change with `tunnels` keyed by `outside_ip` (`{"added": […],
+"removed": […]}`). The answer of `DescribeVpnConnections` also carries the tunnels' pre-shared keys and the customer
+gateway configuration: they are dropped while reading and never stored, logged or answered. The call refused alone
+is reported like every inventory call, by its name (`status.regions.<region>.errors` =
+`{"ec2:DescribeVpnConnections": "UnauthorizedOperation"}`; the account Test warns `missing:ec2:DescribeVpnConnections`);
+the other types are refreshed and the stored VPN rows stay unchanged. The rendered inventory policy (`GET` /
+`POST /api/cloud/policy` `for: inventory`) lists the action. VPN connections are not drawn on the map
+(graph node kind `gateway` reserved); they are listed and searched.
