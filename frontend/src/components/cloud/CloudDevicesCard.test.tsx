@@ -143,7 +143,9 @@ describe('[1.11 stage I, H12] Cloud devices card', () => {
     expect(row.textContent).toContain('Several devices match');
     expect(row.textContent).toContain('10.0.1.10');
     expect(screen.getByText('Matches to approve (1)')).toBeTruthy();
-    expect(screen.getByTestId('cloud-devices-total').textContent).toContain('3');
+    expect(screen.getByTestId('cloud-devices-total').textContent).toContain(
+      '2 cloud resources linked',
+    );
     fireEvent.change(screen.getByTestId('cloud-device-pick-7'), { target: { value: '12' } });
     fireEvent.click(screen.getByTestId('cloud-device-approve-7'));
     await waitFor(() =>

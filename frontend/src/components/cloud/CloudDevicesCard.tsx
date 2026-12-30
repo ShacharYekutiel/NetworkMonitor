@@ -152,7 +152,7 @@ export function CloudDevicesCard({ settings }: { settings: Settings }) {
                 className="m-0 px-[22px] pb-2 text-xs text-ink-muted"
                 data-testid="cloud-devices-total"
               >
-                {t('cloudDevices.total', { n: all.data.total })}
+                {t('cloudDevices.total', { n: Math.max(0, all.data.total - all.data.pending) })}
               </p>
             )}
             {q.isLoading && <Loading />}
