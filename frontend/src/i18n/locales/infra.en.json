@@ -3217,7 +3217,7 @@
       "psrp": "Exchange PowerShell"
     },
     "unknown": "Unknown",
-    "snmp": "SNMP",
+    "snmp": "SNMP (monitoring)",
     "ssh": "SSH (configuration backup)",
     "colG": {
       "lastCheck": "Last check",

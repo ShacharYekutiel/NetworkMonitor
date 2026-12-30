@@ -321,7 +321,7 @@ function LdapProfilePick({
   const cur = profiles.find((p) => p.id === value);
   return (
     <div className="grid gap-2" data-testid="ad-ldap-profile">
-      <Field label={ti('s3.ad.ls.profilePick')} required>
+      <Field label={ti('s3.ad.ls.profilePick')} required help="help.adImport.ldapProfile">
         <Select
           value={value === null ? '' : String(value)}
           onChange={(e) => onChange(Number(e.target.value))}

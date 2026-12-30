@@ -15,6 +15,7 @@ import type { ProfileKind } from '../../api/infra';
 import { sshFormErrors, sshFormFrom, sshFormToInput, type SshForm } from '../../lib/configBackup';
 import { snmpFormFrom, snmpFormToInput, type SnmpFormState } from '../../lib/snmp';
 import { ModeRadios } from '../CredentialModePicker';
+import { HelpTip } from '../HelpTip';
 import { SnmpFields } from '../SnmpEditor';
 import { SshFields } from '../configbackup/SshEditor';
 import { useToast } from '../toast';
@@ -197,14 +198,22 @@ export function ProfileForm({
               />
             )}
             {!profile && onPickAccount && (
-              <button
-                type="button"
-                className="mt-1.5 text-start text-[13px] text-accent-ink hover:underline"
-                onClick={onPickAccount}
-                data-testid="profile-add-account"
-              >
-                {t('profiles.unified.addAccount')}
-              </button>
+              <div className="mt-1.5 flex items-start gap-1">
+                <button
+                  type="button"
+                  id="profile-add-account"
+                  className="text-start text-[13px] text-accent-ink hover:underline"
+                  onClick={onPickAccount}
+                  data-testid="profile-add-account"
+                >
+                  {t('profiles.unified.addAccount')}
+                </button>
+                <HelpTip
+                  helpKey="help.profile.account"
+                  fieldId="profile-add-account"
+                  label={t('profiles.kind.account')}
+                />
+              </div>
             )}
           </FieldGroup>
           <Field

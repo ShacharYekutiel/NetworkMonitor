@@ -390,7 +390,8 @@
   "profile": {
     "name": "A name for the connection profile, shown where groups and devices choose it. Unique, required.",
     "kind": "What the profile holds: SNMP credentials or SSH credentials (more kinds appear with other features). Fixed once the profile is saved.",
-    "description": "A free note, for example which devices or which site the profile is for; shown under the profile where it is chosen. Optional."
+    "description": "A free note, for example which devices or which site the profile is for; shown under the profile where it is chosen. Optional.",
+    "account": "A link to a new shared login: one user name and password that WinRM, LDAP, SQL Server and PowerShell profiles can sign in with; a change applies to every profile that uses it."
   },
   "sensor": {
     "type": "What the sensor checks: reachability (ping), a TCP port, a web page (HTTP), a DNS answer, or values read by SNMP (interfaces, memory, disks, any OID). The types offered depend on the device.",
@@ -494,5 +495,8 @@
   },
   "protections": {
     "endException": "In 1.10 this area had its protection turned off, and the upgrade kept that. Ending the exception applies the protection to the area from now on. It cannot be created again."
+  },
+  "adImport": {
+    "ldapProfile": "The LDAP connection to read the directory through: one of Settings › Connection profiles, kind LDAP. Its own servers, encryption and account are used; its password goes only to those servers. Nothing is typed here."
   }
 }
