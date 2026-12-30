@@ -3209,7 +3209,42 @@
       "ldap": "LDAP",
       "psrp": "Exchange PowerShell"
     },
-    "unknown": "Unknown"
+    "unknown": "Unknown",
+    "snmp": "SNMP",
+    "ssh": "SSH (configuration backup)",
+    "colG": {
+      "lastCheck": "Last check",
+      "sensors": "SNMP sensors",
+      "upSince": "Answering since",
+      "failures": "Failures in a row",
+      "result": "Last result"
+    },
+    "cred": {
+      "profile": "Profile: {{name}}",
+      "device": "Set on the device",
+      "group": "From group {{group}}",
+      "default": "Built-in default",
+      "none": "None"
+    },
+    "result": {
+      "ok": "Backed up",
+      "unchanged": "Unchanged",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
+    },
+    "sshError": {
+      "connect_timeout": "No answer (timeout)",
+      "connect_refused": "Connection refused",
+      "auth_failed": "Sign-in refused",
+      "host_key_changed": "Host key changed",
+      "prompt_timeout": "No prompt",
+      "command_error": "Command failed",
+      "too_large": "Configuration too large",
+      "no_driver": "No driver for this device",
+      "no_credentials": "No SSH credentials",
+      "cancelled": "Cancelled",
+      "internal": "Internal error"
+    }
   },
   "tsync": {
     "title": "Keep templates in sync",

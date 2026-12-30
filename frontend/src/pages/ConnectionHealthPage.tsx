@@ -3,6 +3,9 @@
 // accounts, the infrastructure collectors per device and source, and credentials paused after failed
 // sign-ins — with the last Test / success, the error and a certificate's expiry where it is known.
 // Read only: nothing is tested from this page (each card's own Test stays where it is).
+// [1.11 stage G] also every device's SNMP connection (from its SNMP sensors' stored status) and the
+// SSH login of the configuration backup (while config backup is ON), with the credential in effect
+// by name only.
 import { Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -11,7 +14,10 @@ import {
   qkch,
   type ChAwsAccount,
   type ChAwsConnection,
+  type ChCredentialOrigin,
   type ChInfra,
+  type ChSnmp,
+  type ChSsh,
   type ChPaused,
   type Health,
 } from '../api/connHealth';
@@ -234,6 +240,128 @@ function Infra({ rows }: { rows: ChInfra[] }) {
   );
 }
 
+/** [1.11 stage G] the credential in effect, by name only */
+function OriginCell({ c }: { c: ChCredentialOrigin }) {
+  const ti = useInfraT();
+  if (!c) return <>—</>;
+  if (c.kind === 'profile') return <>{ti('connHealth.cred.profile', { name: c.name ?? '' })}</>;
+  if (c.kind === 'group') return <>{ti('connHealth.cred.group', { group: c.group_name ?? '' })}</>;
+  return <>{ti(`connHealth.cred.${c.kind}`)}</>;
+}
+
+function DeviceCell({ id, name, host }: { id: number; name: string; host: string }) {
+  return (
+    <td className={td}>
+      <Link to={`/devices/${id}`} className="font-medium text-ink hover:underline">
+        <bdi dir="auto">{name}</bdi>
+      </Link>
+      <div className="num text-xs text-ink-muted">
+        <bdi dir="ltr">{host}</bdi>
+      </div>
+    </td>
+  );
+}
+
+function Snmp({ rows }: { rows: ChSnmp[] }) {
+  const ti = useInfraT();
+  if (!rows.length) return null;
+  return (
+    <Card title={ti('connHealth.snmp')} bodyClassName="p-0">
+      <div data-testid="ch-snmp">
+        <Table
+          head={[
+            ti('connHealth.col.device'),
+            ti('connHealth.col.state'),
+            ti('connHealth.colG.lastCheck'),
+            ti('connHealth.colG.upSince'),
+            ti('connHealth.col.error'),
+            ti('connHealth.col.credential'),
+            ti('connHealth.colG.sensors'),
+          ]}
+        >
+          {rows.map((r) => (
+            <tr key={r.device_id} data-testid={`ch-snmp-${r.device_id}`}>
+              <DeviceCell id={r.device_id} name={r.device_name} host={r.host} />
+              <td className={td}>
+                <HealthTag h={r.health} />
+              </td>
+              <td className={td}>
+                <When at={r.last_check_at} />
+              </td>
+              <td className={td}>
+                <When at={r.up_since} />
+              </td>
+              <td className={cx(td, 'max-w-[28rem] whitespace-normal text-xs')}>
+                <bdi dir="auto">{r.error ?? '—'}</bdi>
+              </td>
+              <td className={td}>
+                <OriginCell c={r.credential} />
+              </td>
+              <td className={cx(td, 'num')}>{r.sensors}</td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+    </Card>
+  );
+}
+
+function Ssh({ rows }: { rows: ChSsh[] }) {
+  const ti = useInfraT();
+  if (!rows.length) return null;
+  return (
+    <Card title={ti('connHealth.ssh')} bodyClassName="p-0">
+      <div data-testid="ch-ssh">
+        <Table
+          head={[
+            ti('connHealth.col.device'),
+            ti('connHealth.col.state'),
+            ti('connHealth.colG.result'),
+            ti('connHealth.col.lastSuccess'),
+            ti('connHealth.col.lastAttempt'),
+            ti('connHealth.col.error'),
+            ti('connHealth.col.credential'),
+          ]}
+        >
+          {rows.map((r) => (
+            <tr key={r.device_id} data-testid={`ch-ssh-${r.device_id}`}>
+              <DeviceCell id={r.device_id} name={r.device_name} host={r.host} />
+              <td className={td}>
+                <HealthTag h={r.health} />
+                {r.consecutive_failures > 1 && (
+                  <div className="text-xs text-status-down">
+                    {ti('connHealth.colG.failures')}:{' '}
+                    <span className="num">{r.consecutive_failures}</span>
+                  </div>
+                )}
+              </td>
+              <td className={td}>
+                {r.last_result ? ti(`connHealth.result.${r.last_result}`) : '—'}
+              </td>
+              <td className={td}>
+                <When at={r.last_success_at} />
+              </td>
+              <td className={td}>
+                <When at={r.last_attempt_at} />
+              </td>
+              <td className={cx(td, 'max-w-[28rem] whitespace-normal text-xs')}>
+                {r.error_code ? (
+                  ti(`connHealth.sshError.${r.error_code}`, { defaultValue: r.error_code })
+                ) : (
+                  <bdi dir="auto">{r.error ?? '—'}</bdi>
+                )}
+              </td>
+              <td className={td}>
+                <OriginCell c={r.credential} />
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </div>
+    </Card>
+  );
+}
+
 function Paused({ rows }: { rows: ChPaused[] }) {
   const ti = useInfraT();
   if (!rows.length) return null;
@@ -273,7 +401,9 @@ export function ConnectionHealthPage() {
     (d.aws_connections.length > 0 ||
       (d.aws_accounts?.length ?? 0) > 0 ||
       (d.infra?.length ?? 0) > 0 ||
-      (d.paused_credentials?.length ?? 0) > 0);
+      (d.paused_credentials?.length ?? 0) > 0 ||
+      (d.snmp?.length ?? 0) > 0 ||
+      (d.ssh?.length ?? 0) > 0);
   return (
     <div className="space-y-4" data-testid="connection-health">
       <PageHeader
@@ -297,6 +427,8 @@ export function ConnectionHealthPage() {
           {d.aws_accounts && <AwsAccounts rows={d.aws_accounts} />}
           {d.infra && <Infra rows={d.infra} />}
           {d.paused_credentials && <Paused rows={d.paused_credentials} />}
+          {d.snmp && <Snmp rows={d.snmp} />}
+          {d.ssh && <Ssh rows={d.ssh} />}
           <p className="m-0 mx-1 text-xs text-ink-subtle">{ti('connHealth.passwordUnknown')}</p>
         </>
       )}

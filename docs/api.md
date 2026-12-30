@@ -3979,6 +3979,9 @@ of a monitored system here (each card keeps its own Test).
       "failed_targets"} ] }
 ```
 
+**[1.11 stage G]** The answer also carries `snmp` (always) and `ssh` (while `config_backup` is ON), and `summary`
+counts their rows — see § [1.11 stage G] "Connection health for SNMP and SSH".
+
 - `health`: `ok` | `failing` | `paused` | `disabled` | `unknown` (never tested / never run). AWS connection:
   from its last Test (an expired Roles Anywhere certificate is `failing`); inventory account: disabled, the
   last refresh's error code, or a refresh; infrastructure: the collector's state (`ok` → ok, `failed` →
@@ -9335,3 +9338,41 @@ What the device page shows: a tab or a row only when the device has matching dat
 ### Upgrade report
 
 `GET /api/upgrade-report` gains `area_holds` `{count, items}` (each `{kind: "link", link_id, device_id, device_name, template_id, area}` or `{kind: "sensor", sensor_id, sensor_name, device_id, device_name}`) and `cmdlets_accepted` `{count, items: [{device_id, sensor_id}]}`; `protection_exceptions` now lists `{key, area, from_key}`.
+
+## [1.11 stage G] More unification
+
+Design: docs/design-1.11.md §7 row G and §11. No migration, no data change: every part is a read path or UI over
+the existing tables; nothing stops or starts on upgrade and every credential keeps working unchanged. No answer
+carries a credential value: secrets stay write-only (`null` + `*_set`), as before.
+
+### Connection health for SNMP and SSH
+
+`GET /api/connection-health` (unchanged gate: viewer; `409 feature_disabled` while infrastructure is not in use and
+`aws_inventory` is OFF) gains two parts, read from stored data only — nothing is sent to a device:
+
+```json
+"snmp": [ {"device_id", "device_name", "host", "health", "sensors", "last_check_at", "up_since", "error",
+           "credential": {"kind": "profile" | "device" | "group" | "default", "name", "group_name"}} ],
+"ssh":  [ {"device_id", "device_name", "host", "health", "last_attempt_at",
+           "last_result": "ok" | "unchanged" | "failed" | "cancelled" | null, "error_code", "error",
+           "last_success_at", "consecutive_failures",
+           "credential": {"kind": "profile" | "device" | "group" | "none", "name", "group_name"}} ]
+```
+
+- `snmp`: one row per device with at least one SNMP sensor (`snmp_system`, `snmp_cpu`, `snmp_memory`,
+  `snmp_interface`, `snmp_custom`, `snmp_disk`, `snmp_walk_count`), by device name. `health`: the device's
+  `snmp_system` sensor decides when it has one (`up` / `warning` → `ok`, `down` → `failing`, `unknown` /
+  `unreachable` → `unknown`) — a down interface is not a failed connection; otherwise `ok` when any SNMP sensor is
+  up or warning, `failing` when they are down, else `unknown`. A disabled device, or only paused / disabled SNMP
+  sensors → `disabled`. `last_check_at` the newest check; `up_since` (only while `ok`) the oldest status change of an
+  answering sensor; `error` (only while `failing`) the stored status message of a down SNMP sensor (`snmp_system`
+  first), at most 300 characters.
+- `ssh`: one row per `config_backup_status` row (a device the backup has handled), only while `config_backup` is
+  ON. `health`: a disabled device or `config_backup: off` → `disabled`; never attempted → `unknown`; `ok` /
+  `unchanged` → `ok`; `failed` → `failing`; `cancelled` → `unknown`. `error_code` (`backup_error`, e.g.
+  `auth_failed`) and `error` (the stored message, never a secret, ≤ 300) only while `failing`.
+- `credential` is the credential in effect **by name only** (from the [profiles] resolution, as `CredentialOrigin`):
+  a profile (`name`), the device's own (`device`), a group's own (`group`, `group_name`), SNMP's built-in default
+  (`default`) or no SSH credential (`none`). Never a community, key, username or password.
+- `summary` counts the `snmp` and `ssh` rows with the other parts.
+

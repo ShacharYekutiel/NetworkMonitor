@@ -3267,7 +3267,42 @@
       "ldap": "ספריית LDAP",
       "psrp": "PowerShell של Exchange"
     },
-    "unknown": "לא ידוע"
+    "unknown": "לא ידוע",
+    "snmp": "SNMP",
+    "ssh": "SSH (גיבוי תצורה)",
+    "colG": {
+      "lastCheck": "בדיקה אחרונה",
+      "sensors": "חיישני SNMP",
+      "upSince": "עונה מאז",
+      "failures": "כשלונות ברצף",
+      "result": "תוצאה אחרונה"
+    },
+    "cred": {
+      "profile": "פרופיל: {{name}}",
+      "device": "מוגדר בהתקן",
+      "group": "מהקבוצה {{group}}",
+      "default": "ברירת המחדל המובנית",
+      "none": "אין"
+    },
+    "result": {
+      "ok": "גובה",
+      "unchanged": "ללא שינוי",
+      "failed": "נכשל",
+      "cancelled": "בוטל"
+    },
+    "sshError": {
+      "connect_timeout": "אין תשובה (פג הזמן)",
+      "connect_refused": "החיבור נדחה",
+      "auth_failed": "ההתחברות נדחתה",
+      "host_key_changed": "מפתח השרת השתנה",
+      "prompt_timeout": "לא התקבלה שורת פקודה",
+      "command_error": "הפקודה נכשלה",
+      "too_large": "התצורה גדולה מדי",
+      "no_driver": "אין מנהל התקן להתקן זה",
+      "no_credentials": "אין פרטי התחברות SSH",
+      "cancelled": "בוטל",
+      "internal": "שגיאה פנימית"
+    }
   },
   "tsync": {
     "title": "סנכרון תבניות",
