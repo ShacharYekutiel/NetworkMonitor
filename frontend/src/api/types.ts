@@ -2357,6 +2357,20 @@ export type DevicePorts = {
   settings: { interval_min: number; uplink_mac_threshold: number };
   health: HealthItem[];
   ports: Port[];
+  /** [1.11] settings kept for ports absent from the inventory now (they follow the port back by name) */
+  remembered?: RememberedPort[];
+};
+
+/** [1.11] What is kept for a port not seen since an earlier inventory run. */
+export type RememberedPort = {
+  name: string;
+  /** the ifIndex they are kept at; null = applied to no port until it is back */
+  if_index: number | null;
+  last_seen: string | null;
+  connected_kind: string | null;
+  important: boolean | null;
+  links: number;
+  conditions: number;
 };
 
 export type MacLocation = {

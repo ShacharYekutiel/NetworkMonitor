@@ -13,7 +13,7 @@ from netmon.api.deps import DB, RT, Admin, Audit, Viewer
 from netmon.api.errors import ApiError, not_found
 from netmon.models import Device, Sensor
 from netmon.operations.kinds import existing as ops_hooks
-from netmon.ports import mark_sensor, read
+from netmon.ports import mark_sensor, read, renumber
 from netmon.ports.eligibility import load_flags
 from netmon.ports.importance import device_importance
 from netmon.ports.scheduler import RefreshRunningError
@@ -32,7 +32,7 @@ from netmon.schemas.ports import (
 from netmon.services import audit
 from netmon.services import settings as settings_svc
 from netmon.services.sensors import lock_device_roots
-from netmon.services.serialize import sensor_out
+from netmon.services.serialize import iso, sensor_out
 from netmon.services.status import load_inventory
 from netmon.util.disposition import attachment
 
@@ -148,6 +148,11 @@ async def device_ports(
         "settings": {"interval_min": interval, "uplink_mac_threshold": ctx.threshold},
         "health": await read.device_health(session, device_id),
         "ports": ports,
+        # [1.11] settings kept for ports absent now (netmon.ports.renumber.remembered)
+        "remembered": [
+            {**x, "last_seen": iso(x["last_seen"])}
+            for x in await renumber.remembered(session, device_id)
+        ],
     }
 
 
@@ -404,11 +409,20 @@ async def put_connected_kind(
         await session.execute(
             text(
                 "INSERT INTO port_kind_overrides (device_id, if_index, kind, updated_at, "
-                "updated_by) VALUES (:d, :i, :k, now(), :u) ON CONFLICT (device_id, if_index) "
-                "DO UPDATE SET kind = EXCLUDED.kind, updated_at = EXCLUDED.updated_at, "
-                "updated_by = EXCLUDED.updated_by"
+                "updated_by, if_name, if_last_seen) VALUES (:d, :i, :k, now(), :u, :n, NULL) "
+                "ON CONFLICT (device_id, if_index) DO UPDATE SET kind = EXCLUDED.kind, "
+                "updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by, "
+                "if_name = EXCLUDED.if_name, if_last_seen = NULL"
             ),
-            {"d": device_id, "i": if_index, "k": body.kind, "u": user.id},
+            # [1.11] the port's name: the choice follows the port when it is back after an
+            # inventory run without it (netmon.ports.renumber)
+            {
+                "d": device_id,
+                "i": if_index,
+                "k": body.kind,
+                "u": user.id,
+                "n": (port.name or None),
+            },  # fmt: skip
         )
     if old != body.kind:
         await audit.record(
@@ -533,12 +547,19 @@ async def put_port_importance(
             await session.execute(
                 text(
                     "INSERT INTO port_importance_overrides (device_id, if_index, important, "
-                    "updated_at, updated_by) VALUES (:d, :i, :v, now(), :u) "
-                    "ON CONFLICT (device_id, if_index) DO UPDATE SET "
+                    "updated_at, updated_by, if_name, if_last_seen) VALUES (:d, :i, :v, now(), "
+                    ":u, :n, NULL) ON CONFLICT (device_id, if_index) DO UPDATE SET "
                     "important = EXCLUDED.important, updated_at = EXCLUDED.updated_at, "
-                    "updated_by = EXCLUDED.updated_by"
+                    "updated_by = EXCLUDED.updated_by, if_name = EXCLUDED.if_name, "
+                    "if_last_seen = NULL"
                 ),
-                {"d": device_id, "i": if_index, "v": body.important, "u": user.id},
+                {
+                    "d": device_id,
+                    "i": if_index,
+                    "v": body.important,
+                    "u": user.id,
+                    "n": (port.name or None),
+                },  # fmt: skip [1.11] as the connected kind
             )
         after = await mark_sensor.apply(session, ctx, d, eff)
         if old != body.important:

@@ -813,7 +813,12 @@ Repository additions: `backend/netmon/ports/`, `backend/netmon/data/oui.tsv.gz`,
      failing → the run **failed** (`error` set, snapshot untouched);
   2. ARP effective → walks #12 / #12b;
   3. one DB transaction: `switch_ports` upsert/delete, `port_macs` and `arp_entries` present/first/last-seen
-     rules, `switch_ports.mac_count`, `port_inventory_status`;
+     rules, `switch_ports.mac_count`, `port_inventory_status`; [1.10 fix] the port settings of renumbered ports
+     follow them by name (`ports.renumber.port_moves` / `apply_moves`); [1.11] then the settings remembered for
+     ports absent from the previous run and back under another ifIndex (`remembered_moves`, a unique name
+     only; a displaced row of another named port is parked, never deleted), then the names and
+     `if_last_seen` of the device's rows (`refresh_names`; data-model § "[1.11] Port settings remembered by
+     name");
   4. reverse DNS for new/expired IPs (outside the transaction, ≤ 256 per pass);
   5. broadcast `ports.updated {device_id, ok, collected_at}`.
   A timeout or SNMP auth failure → `ok: false`, `error` = `Timeout` / the SNMP message.
@@ -825,6 +830,25 @@ Repository additions: `backend/netmon/ports/`, `backend/netmon/data/oui.tsv.gz`,
 - **Load:** ≈ 15 walks per switch every 10 min, sequential per device, 4 devices in parallel, bulk walks (25 per
   PDU). A 48-port switch with 1000 MACs is ≈ 150 PDUs per run. SNMP traffic goes only to monitored devices that
   are eligible.
+
+### 11.2a [1.11 NET-259] Table sensors find their row when polled
+- **In the poll:** `services.sensors.build_context` attaches a `RowGuard` (`services.row_follow.guard_for`) to
+  an `snmp_custom` sensor of a device template that reads a labelled `snmp_table` row (none when
+  `template_row_follow_s = 0`). `checks.snmp_custom` puts the label column(s) at the row's index into the same
+  GET (not on SNMPv1). Another row's label → `CheckResult(status_override = "unknown", row_drift = guard)`,
+  no values; row gone (value and label missing) → today's result plus `row_drift`.
+- **Processor:** a result whose `polled_oid` is no longer the sensor's `config.oid` (re-pointed while the
+  check was in flight) is discarded before anything is written; a result with `row_drift` calls
+  `rt.row_follow.request(device, template, column)` after the broadcast.
+- **`RowFollower`** (runtime component, started after the template sync): an in-memory dedupe and rate limit
+  per (device, template, column) (`template_row_follow_s`), an `asyncio.Semaphore(template_row_follow_concurrency)`;
+  each task runs `row_follow.follow`: one walk (`templates.apply.plan_table_rows`, the device lock of the
+  apply), `template_sync.follow_rows`, `templates.apply._write_rows` in one transaction, one event and one
+  audit entry, then the scheduler is told (re-pointed sensors run soon, paused ones are removed). Shutdown
+  cancels the tasks (their transaction is not committed). Nothing is kept between restarts: the next drift
+  asks again.
+- **Load:** one or two more varbinds in a GET the sensor already sends; a walk of one column only after a
+  drift, at most once per `template_row_follow_s` per table and device.
 
 ### 11.3 Template library [2b-2]
 - Startup (before the discovery scheduler): create `${NETMON_DATA_DIR}/templates/` if missing, load built-in +

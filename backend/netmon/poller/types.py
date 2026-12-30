@@ -27,6 +27,8 @@ class CheckContext:
     timeout_s: float = 60.0
     now: float | None = None  # epoch override for tests
     lang: str = "en"  # [1.3.1] language of named value-map texts (server default_language)
+    # [1.11 NET-259] a template table sensor's drift check (services.row_follow.RowGuard)
+    row_guard: Any = None
 
 
 @dataclass
@@ -42,6 +44,11 @@ class CheckResult:
     status_override: str | None = None
     # [1.11] snmp_interface re-point: the device's ifIndex -> (ifName, ifDescr) it walked
     if_names: dict[int, tuple[str, str]] | None = None
+    # [1.11 NET-259] the row guard of a template table sensor whose row moved or is gone at its
+    # index (services.row_follow: a walk of its table is asked for), and the oid the check read
+    # (a result of an oid the sensor no longer has is not stored: poller.processor)
+    row_drift: Any = None
+    polled_oid: str | None = None
 
 
 @dataclass
@@ -64,6 +71,8 @@ class EvaluatedResult:
     new_state: dict[str, Any] | None = None
     config_update: dict[str, Any] | None = None
     if_names: dict[int, tuple[str, str]] | None = None  # [1.11] CheckResult.if_names
+    row_drift: Any = None  # [1.11 NET-259] CheckResult.row_drift
+    polled_oid: str | None = None  # [1.11 NET-259] CheckResult.polled_oid
 
 
 def channel_status(value: float | None, t: dict[str, float | None]) -> str:
@@ -118,11 +127,15 @@ def evaluate(
             result.new_state,
             result.config_update,
             result.if_names,
+            result.row_drift,
+            result.polled_oid,
         )
     statuses = [c.status for c in chans if c.status != "unknown"]
     if result.status_override in ("up", "warning", "down"):
         statuses.append(result.status_override)
     status = worst(statuses, default="up")
+    if result.status_override == "unknown":  # [1.11 NET-259] no value of its own this poll
+        status = "unknown"
     message = result.message
     if status in ("down", "warning"):
         breaches = [
@@ -142,4 +155,6 @@ def evaluate(
         result.new_state,
         result.config_update,
         result.if_names,
+        result.row_drift,
+        result.polled_oid,
     )

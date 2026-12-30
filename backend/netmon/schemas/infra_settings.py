@@ -231,6 +231,8 @@ class InfraSettingsPut(BaseModel):
     template_sync_max_new: int | None = _limit("template_sync_max_new")
     template_sync_event_min: int | None = _limit("template_sync_event_min")
     discovery_keep_days_max: int | None = _limit("discovery_keep_days_max")  # [1.11 stage C]
+    template_row_follow_s: int | None = _limit("template_row_follow_s")  # [1.11 NET-259]
+    template_row_follow_concurrency: int | None = _limit("template_row_follow_concurrency")
     infra_each_member_requests_max: int | None = _limit("infra_each_member_requests_max")
     infra_sharepoint_app_pool_sensor_max: int | None = _limit(
         "infra_sharepoint_app_pool_sensor_max"

@@ -114,6 +114,7 @@ class Runtime:
         self.flowlogs: Any = None  # [1.10.0] part 2 (netmon.aws.flowlogs.service)
         self.cloud: Any = None  # [1.10] AWS inventory (netmon.cloud.inventory)
         self.template_sync: Any = None  # [idea-S5] netmon.services.template_sync
+        self.row_follow: Any = None  # [1.11 NET-259] netmon.services.row_follow
         self.ai_features: Any = None  # [3b] netmon.assistant.features.component.AiFeatures
         self.infra_collector: Any = None  # [infra-F0] netmon.infra.collector.runtime
         self.infra_load: Any = None  # [infra-F0] F0-09 netmon.infra.load.LoadMonitor
@@ -331,6 +332,11 @@ class Runtime:
 
         self.template_sync = TemplateSyncRunner(self)
         self.features.register(self.template_sync)
+        # [1.11 NET-259] template table sensors find their row by name when polled
+        from netmon.services.row_follow import RowFollower
+
+        self.row_follow = RowFollower(self)
+        self.features.register(self.row_follow)
         # [3] config backup runner, new-device detector
         from netmon.configbackup.runner import ConfigBackupRunner
         from netmon.newdev.service import NewDeviceDetector

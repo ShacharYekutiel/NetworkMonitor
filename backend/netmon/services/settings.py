@@ -467,8 +467,16 @@ SYNC_LIMITS: dict[str, tuple[int, int, int]] = {
     "template_sync_event_min": (1, 1, 100_000),
     # [1.11 stage C, D3/H3] the bound of a discovery rule's opt-in `keep_days` (0 = keep forever)
     "discovery_keep_days_max": (365, 1, 3650),
+    # [1.11 NET-259] a template table sensor finds its row by name when polled (0 = off)
+    "template_row_follow_s": (120, 0, 86_400),
+    "template_row_follow_concurrency": (2, 1, 64),
 }
 SYNC_REASONS: dict[str, str] = {
+    "template_row_follow_s": "seconds at least between two reads of a template table whose "
+    "sensor saw another row's label at its index (the row is then found by name); 0 = off: "
+    "the stored index is read until the next apply or sync",
+    "template_row_follow_concurrency": "template tables read at the same time to find moved "
+    "rows by name",
     "template_sync_interval_min": "minutes between two syncs of a device template kept in sync",
     "template_sync_max_new": "sensors one sync may add to a device for one template; more are "
     "listed, not added; 0 = no limit",
