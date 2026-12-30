@@ -299,7 +299,7 @@ export function ConnectionProfilesTab() {
     {
       id: 'kind',
       label: t('profiles.kindLabel'),
-      width: 120, // [infra-F0] fits "HTTPS API" / "API ב-HTTPS" (was 90: the http_api kind was cut)
+      width: 140, // [infra-F0] fits "HTTPS API" / "API ב-HTTPS"; [1.11 stage G] and "Shared login" / "התחברות משותפת"
       cell: (r) => t(`profiles.kind.${r.kind}`),
     },
     {
@@ -313,7 +313,16 @@ export function ConnectionProfilesTab() {
         ) : r.type === 'account' ? (
           <AccountUsedBy uses={r.account.used_by} />
         ) : (
-          <span>{t('profiles.unified.signinUse')}</span>
+          <div>
+            <span>{t('profiles.unified.signinUse')}</span>
+            <Link
+              to="/settings?tab=ldap"
+              className="mt-0.5 block text-[13px] text-accent-ink hover:underline"
+              data-testid="signin-open"
+            >
+              {t('profiles.unified.signinOpen')}
+            </Link>
+          </div>
         ),
     },
     {
@@ -321,7 +330,8 @@ export function ConnectionProfilesTab() {
       label: t('profiles.devicesAffected'),
       numeric: true,
       width: 150,
-      cell: (r) => (r.type === 'profile' ? r.profile.usage.devices_effective : '—'),
+      cell: (r) =>
+        r.type === 'profile' ? r.profile.usage.devices_effective : r.type === 'account' ? '—' : '',
     },
     {
       id: 'actions',
@@ -368,17 +378,7 @@ export function ConnectionProfilesTab() {
               <TrashIcon size={14} />
             </Button>
           </div>
-        ) : (
-          <div className="flex items-center justify-end gap-1">
-            <Link
-              to="/settings?tab=ldap"
-              className="text-[13px] text-accent-ink hover:underline"
-              data-testid="signin-open"
-            >
-              {t('profiles.unified.signinOpen')}
-            </Link>
-          </div>
-        ),
+        ) : null,
     },
   ];
   const layout = useDataTable('connection-profiles', cols);
