@@ -26,6 +26,7 @@ from tests.conftest import make_device, requires_db
 FEATURES = (
     "infra_virtualization", "infra_storage", "infra_servers", "infra_applications",
     "infra_mgmt_cmdlets",  # [infra-S6] the psrp kind
+    "server_collectors", "ipmi",  # [1.11 stage E] the ipmi kind
 )  # fmt: skip
 
 
@@ -135,6 +136,8 @@ BODIES: dict[str, Callable[[str], list[dict[str, Any]]]] = {
             "keytab": _keytab("CORP.EXAMPLE"),
         }
     ],  # fmt: skip
+    # IPMI 2.0: a password of at most 20 bytes, so a shorter unique mark
+    "ipmi": lambda kind: [{"username": "monitor", "password": f"s3sec-{secrets.token_hex(7)}"}],
 }
 
 
@@ -156,6 +159,7 @@ def test_every_kind_declares_its_secret_fields() -> None:
         "db": cr.DB_FIELDS,  # [infra-S5]
         "ldap": cr.LDAP_FIELDS,  # [infra-S6]
         "psrp": cr.PSRP_FIELDS,  # [infra-S6]
+        "ipmi": cr.IPMI_FIELDS,  # [1.11 stage E]
     }
     # the sealed form of every node-table kind covers exactly its declared fields
     for kind, fields in secretbox.NODE_TABLE_FIELDS.items():

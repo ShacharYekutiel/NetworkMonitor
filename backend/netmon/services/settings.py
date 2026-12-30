@@ -215,8 +215,28 @@ SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_ad_import_max": (5000, 1, 1_000_000),  # lead: the minimum is the admin's choice
     "infra_param_list_max_items": (64, 1, 10_000),  # [infra-S3] S3-12 (IT.8.5a)
     "infra_cluster_node_retry_s": (300, 60, 86_400),  # [infra-S4] S4-05 (IT.9.1)
+    # [1.11 stage E] the server and hardware collectors (docs/design-1.11.md §13.5)
+    "infra_ssh_connect_timeout_s": (15, 1, 600),
+    "infra_ssh_command_timeout_s": (30, 1, 3600),
+    "infra_redfish_timeout_s": (15, 1, 600),
+    "infra_redfish_max_members": (256, 1, 100_000),
+    "infra_ipmi_timeout_s": (10, 1, 600),
+    "infra_ipmi_retries": (1, 0, 10),
+    "infra_ipmi_max_processes": (4, 1, 256),
 }
 SERVERS_REASONS: dict[str, str] = {
+    # [1.11 stage E]
+    "infra_ssh_connect_timeout_s": "time to open the SSH connection of the Linux collector and "
+    "sign in",
+    "infra_ssh_command_timeout_s": "time one read command of the Linux collector may run; a slow "
+    "file system (df) on a busy server needs more",
+    "infra_redfish_timeout_s": "time the BMC may take for one Redfish answer; BMCs are slow "
+    "web servers",
+    "infra_redfish_max_members": "members of one Redfish collection that are read (systems, "
+    "chassis, sensors); more are counted, never read silently",
+    "infra_ipmi_timeout_s": "seconds ipmitool waits for the BMC's answer (-N)",
+    "infra_ipmi_retries": "times ipmitool repeats an unanswered request (-R); IPMI runs over UDP",
+    "infra_ipmi_max_processes": "ipmitool processes at a time for the whole installation",
     "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
     "message encryption, never Basic or certificate over HTTP (protection, ON)",
     "infra_ntlm_allowed": "NTLM is weaker than Kerberos; ON allows auth ntlm (protection, OFF)",

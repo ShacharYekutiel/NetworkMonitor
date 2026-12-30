@@ -47,6 +47,7 @@ from typing import Any
 
 from sqlalchemy import text as sa_text
 
+from netmon.infra import collectors
 from netmon.infra.bindings import resolve
 from netmon.infra.bindings.service import (
     PAUSED_MESSAGE,
@@ -66,6 +67,7 @@ from netmon.infra.collector.interface import (
 from netmon.infra.collector.sessions import SessionPool, utc_iso
 from netmon.infra.collector.writer import ResultWriter, Target, WriteItem, apply_batch
 from netmon.infra.kinds import synthetic
+from netmon.services.features import COLLECTOR_FEATURES
 from netmon.templates.schema2 import QUERY_TIMEOUT_DEFAULT_S
 
 log = logging.getLogger("netmon.infra.collector")
@@ -159,6 +161,14 @@ SOURCE_CTX_KEYS = {
     "winrm_perf_timeout_s": "infra_winrm_perf_timeout_s",  # [win-preview]
     "winrm_https_only": "infra_winrm_https_only",
     "winrm_ntlm_allowed": "infra_ntlm_allowed",
+    # [1.11 stage E] the server and hardware collectors
+    "ssh_connect_timeout_s": "infra_ssh_connect_timeout_s",
+    "ssh_command_timeout_s": "infra_ssh_command_timeout_s",
+    "redfish_timeout_s": "infra_redfish_timeout_s",
+    "redfish_max_members": "infra_redfish_max_members",
+    "ipmi_timeout_s": "infra_ipmi_timeout_s",
+    "ipmi_retries": "infra_ipmi_retries",
+    "ipmi_max_processes": "infra_ipmi_max_processes",
 }
 # [infra-S5] S5-08 the SQL Server session limits (architecture § IT.10.11), read with them
 SQL_CTX_KEYS = {
@@ -449,7 +459,8 @@ def plan_detached(s: Any, device: DeviceRef) -> Unit | None:
 class InfraCollector:
     """Runtime component (features manager): runs while at least one infra area is ON."""
 
-    features: tuple[str, ...] = ()  # [1.11 stage D] no area toggle any more
+    # [1.11 stage D] no area toggle any more; [1.11 stage E] the collector switches re-plan
+    features: tuple[str, ...] = ("server_collectors", *COLLECTOR_FEATURES)
 
     def __init__(self, rt: Any, clock: Callable[[], float] = time.monotonic) -> None:
         self.rt = rt
@@ -801,6 +812,15 @@ class InfraCollector:
                     source_bindings.setdefault((b.device_id, src), set()).add(b.id)
                 if b.state != "active":  # IT-X8: paused -> its sensors read unknown
                     msg = holds.HELD_MESSAGE if b.id in held else PAUSED_MESSAGE
+                    feature_off_sensors += [
+                        (s.id, msg) for s in by_binding.get(b.id, []) if s.enabled
+                    ]
+                    continue
+                coll = collectors.collector_of(b.resolved)
+                if not collectors.on(self.rt, coll):
+                    # [1.11 stage E] its collector switch is OFF: no job; its sensors (and the
+                    # collection-status sensor of a source nothing else collects) read unknown
+                    msg = collectors.off_message(str(coll))
                     feature_off_sensors += [
                         (s.id, msg) for s in by_binding.get(b.id, []) if s.enabled
                     ]
@@ -1429,12 +1449,14 @@ class InfraCollector:
 
             # QA D2: the version probe authenticates like the collection (handle, back-off)
             handles, blocked = await cr.runner_credentials(session, d, resolve.sources(snap))
+            facts = await cr.runner_facts(session, d, resolve.sources(snap))  # [1.11 stage E]
             runner = pv.Runner(
                 DeviceRef(d.id, d.name, d.host, d.infra_kind),
                 self.exec_ctx(),
                 credentials=handles,
                 open_credential=self.open_credential,
                 blocked=blocked,
+                facts=facts,
             )
             await session.rollback()
             deadline = asyncio.get_running_loop().time() + pv.PREVIEW_DEADLINE_S
@@ -1755,6 +1777,14 @@ class InfraCollector:
                 previous_facts={"privileges": facts},
                 deadline_s=max(job.deadline_s, PRIVILEGE_CHECK_DEADLINE_S),
             )
+        if gk[1] == "ssh":  # [1.11 stage E] the device's pinned SSH host key (config backup's)
+            from netmon.infra import credentials as cr
+
+            async with self.rt.sessionmaker() as session:
+                pinned = await cr.ssh_host_key(session, gk[0])
+            job = dataclasses.replace(
+                job, previous_facts={**(job.previous_facts or {}), "ssh_host_key": pinned}
+            )
         if gk[1] == PSRP_SOURCE:  # [infra-S6] S6-09 the member servers (NL-1), in order
             servers = await self._psrp_servers(gk[0])
             job = dataclasses.replace(
@@ -1766,6 +1796,10 @@ class InfraCollector:
         result = CollectResult.from_dict(dataclasses.asdict(result))
         if gk[1] == PSRP_SOURCE:  # [infra-S6] S6-09 the retry clock and its display copy
             await self._psrp_failures(gk[0], (result.facts or {}).get("psrp") or {})
+        if gk[1] == "ssh":  # [1.11 stage E] first use: pin; a different key: mark it changed
+            from netmon.infra import sshkeys
+
+            await sshkeys.apply_fact(self.rt, gk[0], (result.facts or {}).get("ssh_host_key"))
         self.jobs_run += 1
         self.queries_run += len(job.queries)
         by_key = {(u.binding_id, u.query.query_id): u for u in to_run}

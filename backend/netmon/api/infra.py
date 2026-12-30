@@ -177,7 +177,8 @@ async def _after_change(
 async def _list(rt: Any, session: Any, node_type: str, node_id: int) -> dict[str, Any]:
     require_infra(rt)
     node = await _node(session, node_type, node_id)
-    return {"items": [await _state(session, node_type, node, k) for k in cp.NODE_KINDS]}
+    kinds = [k for k in cp.NODE_KINDS if cr.kind_listed(rt, k)]  # [1.11 stage E] ipmi: its switch
+    return {"items": [await _state(session, node_type, node, k) for k in kinds]}
 
 
 @router.get("/api/groups/{group_id}/node-credentials")

@@ -445,6 +445,25 @@ def _psrp_spec() -> KindSpec:
     )
 
 
+def _ipmi_spec() -> KindSpec:
+    """[1.11 stage E] kind `ipmi`: as `db` (node table, sealing, write-only `password`); the
+    data-specific parts dispatch on the input model / the stored `cipher_suite`."""
+    from netmon.infra import credentials as cr
+
+    def model() -> type[BaseModel]:
+        return cr.IpmiIn
+
+    return KindSpec(
+        **{
+            **_http_api_spec().__dict__,
+            "kind": "ipmi",
+            "input_model": model,
+            "strip": lambda pending: secretbox.strip_fields(pending, cr.IPMI_FIELDS),
+            "secret_fields": cr.IPMI_FIELDS,
+        }
+    )
+
+
 NODE_KINDS: dict[str, KindSpec] = {
     "http_api": _http_api_spec(),
     "vsphere": _vsphere_spec(),  # [infra-S1]
@@ -453,6 +472,7 @@ NODE_KINDS: dict[str, KindSpec] = {
     "db": _db_spec(),  # [infra-S5]
     "ldap": _ldap_spec(),  # [infra-S6]
     "psrp": _psrp_spec(),  # [infra-S6]
+    "ipmi": _ipmi_spec(),  # [1.11 stage E]
 }
 ALL_KINDS: dict[str, KindSpec] = {**KINDS, **NODE_KINDS}
 

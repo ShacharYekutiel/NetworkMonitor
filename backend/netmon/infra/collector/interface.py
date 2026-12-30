@@ -387,6 +387,14 @@ class ExecCtx:
     psrp_operation_timeout_s: float = 60.0  # infra_psrp_operation_timeout_s
     psrp_max_objects: int = 5000  # infra_psrp_max_objects (clamped to query_max_rows)
     exchange_psrp_https_only: bool = True  # infra_exchange_psrp_https_only (protection)
+    # [1.11 stage E] the server and hardware collectors (data-model § [1.11 stage E])
+    ssh_connect_timeout_s: float = 15.0  # infra_ssh_connect_timeout_s
+    ssh_command_timeout_s: float = 30.0  # infra_ssh_command_timeout_s
+    redfish_timeout_s: float = 15.0  # infra_redfish_timeout_s
+    redfish_max_members: int = 256  # infra_redfish_max_members
+    ipmi_timeout_s: int = 10  # infra_ipmi_timeout_s
+    ipmi_retries: int = 1  # infra_ipmi_retries
+    ipmi_max_processes: int = 4  # infra_ipmi_max_processes
 
 
 class SourceSession(Protocol):
