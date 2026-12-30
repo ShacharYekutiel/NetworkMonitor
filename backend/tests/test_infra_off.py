@@ -369,6 +369,13 @@ NEW_SETTINGS: dict[str, Any] = {
     "aws_stream_first_event_timeout_s": 60,
     "aws_stream_idle_timeout_s": 30,
     "aws_metadata_timeout_s": 2,
+    # [1.11 stage I] H12: cloud machines / gateways in the device list, OFF by default
+    "cloud_inventory_devices_enabled": False,
+    # [1.11 stage I] H11: NetFlow / IPFIX / sFlow raw records for the search, OFF by default, with
+    # their retention and daily size cap at the code defaults
+    "flow_records_enabled": False,
+    "flow_records_retention_hours": 24,
+    "flow_records_max_per_day": 10_000_000,
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],
