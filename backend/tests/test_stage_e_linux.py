@@ -314,10 +314,15 @@ async def test_credential_host_key_pin_and_change(rt: Any, admin: Any) -> None:
     `ssh_host_keys`, a different key turns the pin `changed` with one system event."""
     from sqlalchemy import text
 
+    from netmon.configbackup import credentials as ssh_credentials
     from netmon.infra import credentials as cr
     from netmon.infra import sshkeys
     from netmon.models import Device
 
+    # the [3] SSH secrets are opened with the key the runtime configured at start (a module
+    # global, one runtime per process in production); a runtime built by an earlier test in the
+    # same process may have left its own key there, so this test's runtime configures it again
+    ssh_credentials.configure(rt.secret_key)
     pw = secrets.token_urlsafe(10)
     d = await make_device(
         admin, name="linux-pin", ssh_credentials={"username": "monitor", "password": pw}
