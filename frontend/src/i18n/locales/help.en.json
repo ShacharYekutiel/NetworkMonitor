@@ -268,7 +268,7 @@
     "search": "Finds the resources whose name, AWS id or CIDR contains this text.",
     "includeDeleted": "Also list resources already deleted in AWS that are still kept (Keep deleted resources in the inventory limits); they are marked deleted.",
     "kind": "Show only the creations, updates or deletions seen between two refreshes. They are kept as long as Change history in the inventory limits sets.",
-    "devicesEnabled": "Off by default: the device list is as before. On: after each inventory refresh, instances become VM devices and NAT / transit gateways router devices, in the group “Cloud”; one joins an existing device by itself only when exactly one device has both its address and its name, otherwise the match waits in this card. A resource that disappears pauses its device with one event: nothing is deleted and no sensor is ever added."
+    "devicesEnabled": "Off by default: the device list is as before. On: after each inventory refresh, instances become VM devices and NAT / transit gateways and site-to-site VPN connections router devices (a VPN connection by its tunnels' outside addresses), in the group “Cloud”; one joins an existing device by itself only when exactly one device has both its address and its name, otherwise the match waits in this card. A resource that disappears pauses its device with one event: nothing is deleted and no sensor is ever added."
   },
   "group": {
     "name": "The group's name in the tree, the maps and the notifications. Required.",
@@ -470,9 +470,9 @@
     },
     "cloud_resource_state": {
       "provider": "The cloud the resource is in. AWS is the first provider; the sensor reads the state saved by the last inventory refresh and never calls the cloud itself.",
-      "resource_type": "What kind of resource is watched. The sensor is up while the resource is in its normal state (an attachment or gateway available, an instance running) and down otherwise.",
+      "resource_type": "What kind of resource is watched. The sensor is up while the resource is in its normal state (an attachment, gateway or VPN connection available, an instance running) and down otherwise. For a VPN connection the message also counts its tunnels that are up; the status follows the connection's own state.",
       "account_id": "The account the resource belongs to, as added under Settings → Cloud (AWS: the 12-digit account ID).",
-      "resource_id": "The resource's ID as the provider shows it, for example tgw-attach-…, tgw-…, nat-… or i-….",
+      "resource_id": "The resource's ID as the provider shows it, for example tgw-attach-…, tgw-…, nat-…, vpn-… or i-….",
       "location": "The region the resource is in. Optional: leave it empty when the ID is unique in the account."
     }
   },

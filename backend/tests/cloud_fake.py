@@ -5,7 +5,9 @@ STS GetCallerIdentity), served through `netmon.aws.transport.set_transport_facto
 `World` holds, per region, the items of each registry call (dicts in the shapes of the EC2 XML;
 a list value is rendered as `<item>` children). `modes` per action: `denied` (403
 UnauthorizedOperation with a message that must never be stored), `throttle`, `broken` (not XML),
-`pages` (answer in pages of that size)."""
+`pages` (answer in pages of that size). A call the registry marks not paginated
+(DescribeVpnConnections) answers every item at once and refuses MaxResults / NextToken with
+`UnknownParameter`, as AWS does."""
 
 from __future__ import annotations
 
@@ -38,6 +40,53 @@ def to_xml(obj: Any) -> str:
 
 def tags(**kv: str) -> list[dict[str, str]]:
     return [{"key": k, "value": v} for k, v in kv.items()]
+
+
+# [1.11] what DescribeVpnConnections also answers and the product must never keep: the tunnels'
+# pre-shared keys (in the options and in the customer gateway configuration document)
+VPN_SECRET = "PSK-NEVER-STORED-0123456789"
+
+
+def vpn_item(
+    vpn_id: str,
+    name: str | None,
+    tunnels: list[tuple[str, str]],
+    *,
+    state: str = "available",
+    tgw: str | None = None,
+) -> dict[str, Any]:
+    """One DescribeVpnConnections item in the EC2 XML's shape: `tunnels` = (outside ip, status);
+    attached to a virtual private gateway, or to the transit gateway `tgw`."""
+    conf = (
+        "<vpn_connection><ipsec_tunnel><ike><pre_shared_key>"
+        f"{VPN_SECRET}</pre_shared_key></ike></ipsec_tunnel></vpn_connection>"
+    )
+    return {
+        "vpnConnectionId": vpn_id,
+        "state": state,
+        "customerGatewayConfiguration": conf,
+        "type": "ipsec.1",
+        "customerGatewayId": "cgw-1",
+        "vpnGatewayId": None if tgw else "vgw-1",
+        "transitGatewayId": tgw,
+        "category": "VPN",
+        "tagSet": tags(Name=name) if name else None,
+        "options": {
+            "staticRoutesOnly": False,
+            "outsideIpAddressType": "PublicIpv4",
+            "tunnelOptionSet": [
+                {"outsideIpAddress": ip, "tunnelInsideCidr": "169.254.10.0/30",
+                 "preSharedKey": VPN_SECRET}
+                for ip, _ in tunnels
+            ],
+        },
+        "routes": [],
+        "vgwTelemetry": [
+            {"outsideIpAddress": ip, "status": st, "lastStatusChange": "2026-12-30T10:00:00Z",
+             "statusMessage": "2 BGP ROUTES", "acceptedRouteCount": 2}
+            for ip, st in tunnels
+        ],
+    }  # fmt: skip
 
 
 def base_world() -> dict[str, list[dict[str, Any]]]:
@@ -74,6 +123,7 @@ def base_world() -> dict[str, list[dict[str, Any]]]:
         "peering": [],
         "tgw": [],
         "tgw_attachment": [],
+        "vpn_connection": [],
         "eni": [{"networkInterfaceId": "eni-1", "subnetId": "subnet-1", "vpcId": "vpc-1",
                  "availabilityZone": "eu-west-1a", "description": "web-1 primary",
                  "interfaceType": "interface", "requesterManaged": False, "status": "in-use",
@@ -151,6 +201,15 @@ class Fake:
         if spec is None:
             return self._err(400, "InvalidAction")
         items = copy.deepcopy(self.world(region).get(spec.type, []))
+        if not spec.paginated:
+            # as AWS: a call without pagination refuses MaxResults / NextToken, answers all
+            if "MaxResults" in form or "NextToken" in form:
+                return self._err(400, "UnknownParameter")
+            body = to_xml(items)
+            path = spec.item_path[0]
+            return httpx.Response(200, text=(
+                f"<{action}Response {NS}><requestId>r</requestId><{path}>{body}</{path}>"
+                f"</{action}Response>"))  # fmt: skip
         start = int(form.get("NextToken") or 0)
         size = self.page_size or max(len(items), 1)
         page = items[start : start + size]

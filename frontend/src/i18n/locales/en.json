@@ -935,7 +935,7 @@
       "provider": "Cloud provider",
       "resource_type": "Resource type",
       "account_id": "Account (AWS: 12 digits)",
-      "resource_id": "Resource ID (tgw-attach-…, i-…, nat-…)",
+      "resource_id": "Resource ID (tgw-attach-…, i-…, nat-…, vpn-…)",
       "location": "Location / region (optional)"
     },
     "tcp_port": {
@@ -1044,7 +1044,8 @@
         "tgw_attachment": "Transit gateway attachment",
         "tgw": "Transit gateway",
         "nat_gateway": "NAT gateway",
-        "instance": "Instance (machine)"
+        "instance": "Instance (machine)",
+        "vpn_connection": "VPN connection (site-to-site)"
       }
     }
   },
@@ -8058,6 +8059,7 @@
       "peering": "VPC peering",
       "tgw": "Transit gateway",
       "tgw_attachment": "TGW attachment",
+      "vpn_connection": "Site-to-site VPN",
       "eni": "Network interface (ENI)",
       "instance": "EC2 instance",
       "security_group": "Security group",
@@ -8492,7 +8494,7 @@
   },
   "cloudDevices": {
     "title": "Cloud devices",
-    "intro": "Cloud machines (instances) and gateways (NAT, transit) in the device list. A cloud resource joins an existing device by itself only when both its address and its name match that one device; any other match waits below for your decision. No sensor is ever added to a cloud device.",
+    "intro": "Cloud machines (instances) and gateways (NAT, transit, site-to-site VPN) in the device list. A cloud resource joins an existing device by itself only when both its address and its name match that one device; any other match waits below for your decision. No sensor is ever added to a cloud device.",
     "settingLabel": "Add cloud machines and gateways to the device list",
     "pendingTitle": "Matches to approve ({{n}})",
     "total": "{{n}} cloud resources linked to the device list",
@@ -8515,7 +8517,8 @@
     "type": {
       "instance": "Instance (machine)",
       "nat_gateway": "NAT gateway",
-      "tgw": "Transit gateway"
+      "tgw": "Transit gateway",
+      "vpn_connection": "VPN connection"
     }
   }
 }

@@ -31,10 +31,12 @@ UP_STATES: dict[str, dict[str, tuple[str, str]]] = {
         "tgw": ("available", "ec2:DescribeTransitGateways"),
         "nat_gateway": ("available", "ec2:DescribeNatGateways"),
         "instance": ("running", "ec2:DescribeInstances"),
+        # [1.11] the connection's state; its tunnels' UP / DOWN is shown in the message only
+        "vpn_connection": ("available", "ec2:DescribeVpnConnections"),
     }
 }
 NAMES = {"tgw_attachment": "attachment", "tgw": "transit gateway", "nat_gateway": "NAT gateway",
-         "instance": "instance"}  # fmt: skip
+         "instance": "instance", "vpn_connection": "VPN connection"}  # fmt: skip
 _rt: Any = None
 
 
@@ -66,7 +68,7 @@ async def run(ctx: CheckContext) -> CheckResult:
     rid = str(ctx.config.get("resource_id") or "")
     location = ctx.config.get("location") or None
     q = (
-        "SELECT location, name, state, deleted_at FROM cloud_resources WHERE provider = :p "
+        "SELECT location, name, state, data, deleted_at FROM cloud_resources WHERE provider = :p "
         "AND type = :t AND account_id = :a AND resource_id = :r"
         + (" AND location = :g" if location else "")
         + " ORDER BY deleted_at NULLS FIRST, last_seen DESC LIMIT 1"
@@ -92,6 +94,8 @@ async def run(ctx: CheckContext) -> CheckResult:
     reg = ((status or {}).get("regions") or {}).get(row["location"]) or {}
     stale = action in (reg.get("errors") or {}) or rtype in (reg.get("truncated") or [])
     msg = f"{label}: {state}"
+    if rtype == "vpn_connection":
+        msg += _tunnels(row["data"])
     if stale:
         msg += (
             f" (may be out of date: the last inventory refresh could not read "
@@ -102,3 +106,13 @@ async def run(ctx: CheckContext) -> CheckResult:
     return CheckResult(
         True, msg, values={"available": 1.0}, status_override="warning" if stale else None
     )
+
+
+def _tunnels(data: Any) -> str:
+    """[1.11] " (tunnels up: n of m)" of a VPN connection; empty when no tunnel is known."""
+    d = data if isinstance(data, dict) else (json.loads(data) if data else {})
+    tunnels = [t for t in (d or {}).get("tunnels") or [] if isinstance(t, dict)]
+    if not tunnels:
+        return ""
+    up = sum(1 for t in tunnels if str(t.get("status") or "").upper() == "UP")
+    return f" (tunnels up: {up} of {len(tunnels)})"

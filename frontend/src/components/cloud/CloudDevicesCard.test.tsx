@@ -197,3 +197,51 @@ describe('[1.11 stage I, H12] Cloud devices card', () => {
     expect(await screen.findByText('כמה התקנים תואמים')).toBeTruthy();
   });
 });
+
+describe('[1.11] a site-to-site VPN connection in the Cloud devices card', () => {
+  const vpnRow: CloudDevice = {
+    ...pendingRow,
+    id: 8,
+    type: 'vpn_connection',
+    kind: 'router',
+    resource_id: 'vpn-0a1b2c3d4e5f60718',
+    name: 'to-branch',
+    ips: ['198.51.100.10', '198.51.100.20'],
+    reason: 'ip_only',
+    candidates: [{ id: 21, name: 'edge-fw' }],
+  };
+  const vpnRoutes = (lang: 'en' | 'he') =>
+    routes((m, url) => {
+      if (m === 'GET' && url.startsWith('/api/auth/me'))
+        return { status: 200, body: { user: { ...adminUser, language: lang } } };
+      if (m === 'GET' && url.startsWith('/api/cloud/devices'))
+        return { status: 200, body: page([vpnRow]) };
+      return undefined;
+    });
+
+  it('en: the type, both tunnel addresses and the reason', async () => {
+    mockAwsFetch(vpnRoutes('en'));
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const row = await screen.findByTestId('cloud-device-pending-8');
+    expect(row.textContent).toContain('VPN connection');
+    expect(row.textContent).toContain('198.51.100.10, 198.51.100.20');
+    expect(row.textContent).toContain('Only the address matches');
+    expect(row.textContent).toContain('vpn-0a1b2c3d4e5f60718');
+  });
+
+  it('he: the type is translated', async () => {
+    mockAwsFetch(vpnRoutes('he'));
+    await i18n.changeLanguage('he');
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const row = await screen.findByTestId('cloud-device-pending-8');
+    expect(row.textContent).toContain('חיבור VPN');
+  });
+});

@@ -3,7 +3,7 @@ for the E2E spec tests/e2e/specs/i60-aws-inventory.spec.ts. A port of the backen
 (backend/tests/cloud_fake.py: same world, same XML shapes) onto the shared mock app.
 
 Wiring: `mock_ec2_flowlogs.make_handler` (the shared `POST /` EC2 route) hands every action of `ACTIONS`
-(DescribeRegions + the 14 registry calls of netmon.cloud.project.TYPES) to `handle` after verifying SigV4
+(DescribeRegions + the 15 registry calls of netmon.cloud.project.TYPES) to `handle` after verifying SigV4
 (service `ec2`) exactly as it does for DescribeFlowLogs, and records it as op `ec2_inventory` with `action`,
 `region` (the signature's scope) and `sig`. Any other EC2 action stays `ec2_forbidden`.
 
@@ -14,6 +14,7 @@ Model (`state.ec2inv`, `default_config()`):
      "modes": {action: "denied" | "throttle" | "broken"},            # 403 UnauthorizedOperation /
                                                                      # 503 RequestLimitExceeded / 200 not XML
      "page_size": 0,                                                 # 0 = one page; else NextToken paging
+                                                                     # (not DescribeVpnConnections: never paged)
      "account": "111122223333"}            # the account the mock STS reports for the static access key
 
 HTTP control (tests that run the mock as a process): `$BEDROCK_URL/_inventory`, registered next to
@@ -57,6 +58,7 @@ TYPES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("peering", "DescribeVpcPeeringConnections", ("vpcPeeringConnectionSet",)),
     ("tgw", "DescribeTransitGateways", ("transitGatewaySet",)),
     ("tgw_attachment", "DescribeTransitGatewayAttachments", ("transitGatewayAttachments",)),
+    ("vpn_connection", "DescribeVpnConnections", ("vpnConnectionSet",)),  # [1.11]
     ("eni", "DescribeNetworkInterfaces", ("networkInterfaceSet",)),
     ("instance", "DescribeInstances", ("reservationSet", "*", "instancesSet")),
     ("security_group", "DescribeSecurityGroups", ("securityGroupInfo",)),
@@ -64,6 +66,8 @@ TYPES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("network_acl", "DescribeNetworkAcls", ("networkAclSet",)),
 )
 BY_ACTION = {a: (t, p) for t, a, p in TYPES}
+# [1.11] calls AWS does not paginate: they answer every item at once and refuse MaxResults / NextToken
+NOT_PAGINATED = frozenset({"DescribeVpnConnections"})
 ACTIONS = frozenset({"DescribeRegions", *BY_ACTION})
 
 
@@ -114,6 +118,7 @@ def base_world() -> dict[str, list[dict[str, Any]]]:
         "peering": [],
         "tgw": [],
         "tgw_attachment": [],
+        "vpn_connection": [],
         "eni": [{"networkInterfaceId": "eni-1", "subnetId": "subnet-1", "vpcId": "vpc-1",
                  "availabilityZone": "eu-west-1a", "description": "web-1 primary",
                  "interfaceType": "interface", "requesterManaged": False, "status": "in-use",
@@ -177,6 +182,13 @@ def handle(cfg: dict[str, Any], form: dict[str, str], region: str | None) -> tup
         return _err(400, "InvalidAction", "not an inventory action")
     rtype, path = BY_ACTION[action]
     items = copy.deepcopy(((cfg.get("regions") or {}).get(region or "") or {}).get(rtype) or [])
+    if action in NOT_PAGINATED:
+        if "MaxResults" in form or "NextToken" in form:
+            return _err(400, "UnknownParameter", "The parameter MaxResults is not recognized")
+        return 200, (
+            f"<{action}Response {NS}><requestId>r</requestId><{path[0]}>{to_xml(items)}</{path[0]}>"
+            f"</{action}Response>"
+        )
     start = int(form.get("NextToken") or 0)
     size = int(cfg.get("page_size") or 0) or max(len(items), 1)
     page = items[start : start + size]

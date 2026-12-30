@@ -385,6 +385,46 @@ def _tgw_attachment(it: Item, keep: set[str]) -> Row:
     )
 
 
+def _vpn_tunnels(it: Item) -> list[dict[str, Any]]:
+    """The tunnels of a VPN connection: outside address and status (UP / DOWN) from the
+    telemetry, else the address from the tunnel options. Nothing else of a tunnel is kept: the
+    options also carry the pre-shared keys, and `customerGatewayConfiguration` the whole
+    configuration with them; neither is ever read into the projection."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for t in _list(it.get("vgwTelemetry")):
+        ip = t.get("outsideIpAddress") if isinstance(t, dict) else None
+        if ip and ip not in seen:
+            seen.add(ip)
+            out.append({"outside_ip": ip, "status": clean_text(t.get("status"), 16)})
+    for t in _list(_get(it, "options", "tunnelOptionSet")):
+        ip = t.get("outsideIpAddress") if isinstance(t, dict) else None
+        if ip and ip not in seen:
+            seen.add(ip)
+            out.append({"outside_ip": ip, "status": None})
+    return out
+
+
+def _vpn(it: Item, keep: set[str]) -> Row:
+    """[1.11] A site-to-site VPN connection (`ec2:DescribeVpnConnections`). Parent: its transit
+    gateway, else its virtual private gateway. Kept: ids, type, category, routing options and
+    the tunnels' outside addresses with their status; never the configuration or a key."""
+    opts = it.get("options") if isinstance(it.get("options"), dict) else {}
+    data = {
+        "vpn_type": it.get("type"),
+        "category": it.get("category"),
+        "customer_gateway_id": it.get("customerGatewayId"),
+        "vpn_gateway_id": it.get("vpnGatewayId") or None,
+        "transit_gateway_id": it.get("transitGatewayId") or None,
+        "static_routes_only": _bool(opts.get("staticRoutesOnly")),
+        "outside_ip_type": opts.get("outsideIpAddressType") or None,
+        "tunnels": _vpn_tunnels(it),
+    }
+    parent = data["transit_gateway_id"] or data["vpn_gateway_id"]
+    return _row("vpn_connection", it, "vpnConnectionId", parent, None, (), it.get("state"),
+                data, keep)  # fmt: skip
+
+
 def _eni(it: Item, keep: set[str]) -> Row:
     privs = []
     publics = []
@@ -595,7 +635,7 @@ class TypeSpec:
     item_path: tuple[str, ...]  # XML path from the response root to the item list
     project: Callable[[Item, set[str]], Row] | None  # None: auxiliary call merged by `link`
     page_size: int  # MaxResults at the API maximum for this call (None-able calls use 1000)
-    paginated: bool = True
+    paginated: bool = True  # False: the call takes no MaxResults / NextToken (sent bare, once)
 
 
 TYPES: tuple[TypeSpec, ...] = (
@@ -621,6 +661,15 @@ TYPES: tuple[TypeSpec, ...] = (
         ("transitGatewayAttachments",),
         _tgw_attachment,
         1000,
+    ),
+    # [1.11] not paginated by AWS (no MaxResults / NextToken): one call answers every connection
+    TypeSpec(
+        "vpn_connection",
+        "ec2:DescribeVpnConnections",
+        ("vpnConnectionSet",),
+        _vpn,
+        0,
+        paginated=False,
     ),
     TypeSpec("eni", "ec2:DescribeNetworkInterfaces", ("networkInterfaceSet",), _eni, 1000),
     TypeSpec(
@@ -728,6 +777,7 @@ LIST_KEYS: dict[tuple[str, str], Callable[[dict[str, Any]], Any]] = {
     ("security_group", "rules"): lambda e: e.get("rule_id"),
     ("route_table", "routes"): lambda e: e.get("dest"),
     ("network_acl", "entries"): lambda e: (bool(e.get("egress")), e.get("rule_no")),
+    ("vpn_connection", "tunnels"): lambda e: e.get("outside_ip"),
 }
 
 

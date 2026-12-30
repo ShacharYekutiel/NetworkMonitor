@@ -212,7 +212,7 @@ SENSOR_TYPES: dict[str, SensorTypeDef] = {
                 "resource_type",
                 "enum",
                 default="tgw_attachment",
-                options=["tgw_attachment", "tgw", "nat_gateway", "instance"],
+                options=["tgw_attachment", "tgw", "nat_gateway", "instance", "vpn_connection"],
             ),
             ConfigField("account_id", "str", required=True),
             ConfigField("resource_id", "str", required=True),
