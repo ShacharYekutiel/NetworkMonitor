@@ -20,15 +20,18 @@ from netmon.aws import transport as tp
 from netmon.aws.credentials import CachingProvider, Credentials
 from netmon.aws.errors import AssistantError, hint, hints_for, make
 from netmon.aws.sts import StsClient, account_of, role_arn_of_session, session_name
+from netmon.cloud import texts
 
 TEST_BUDGET_S = 45.0
 
 
 def step(
     name: str, hop: int | None, ok: bool, detail: str, t0: float, code: str | None = None,
-    hints: list[dict[str, Any]] | None = None,
+    hints: list[dict[str, Any]] | None = None, l10n: dict[str, str] | None = None,
 ) -> dict[str, Any]:  # fmt: skip
-    return {
+    """One Test step. [1.11 cloud fixes] E: `l10n` = the detail in en / he (`netmon.cloud.texts`
+    DETAILS; its `en` is `detail`) → `detail_l10n`, only on steps that have one."""
+    out = {
         "step": name,
         "hop": hop,
         "ok": ok,
@@ -37,6 +40,14 @@ def step(
         "error_code": code,
         "hints": hints or [],
     }
+    if l10n is not None:
+        out["detail_l10n"] = {"en": detail[:500], "he": str(l10n.get("he") or "")[:500]}
+    return out
+
+
+def _step_l10n(name: str, hop: int | None, t0: float, line: dict[str, str]) -> dict[str, Any]:
+    """A successful step whose detail is a `texts.DETAILS` line."""
+    return step(name, hop, True, line["en"], t0, l10n=line)
 
 
 class FixedProvider:
@@ -139,7 +150,10 @@ async def run_chain(
         run.steps.append(step("config", None, False, detail, t0, "validation_error"))
         run.error = {"code": "validation_error", "message": f"Settings incomplete: {detail}"}
         return run
-    run.steps.append(step("config", None, True, f"auth {v['auth_mode']}, region {v['region']}", t0))
+    run.steps.append(
+        _step_l10n("config", None, t0, texts.detail("config", auth=v["auth_mode"],
+                                                    region=v["region"]))
+    )  # fmt: skip
     http = tp.make_client(v)
     try:
         await _steps(v, hop_accesses, run, http, secret_key, consumer)
@@ -177,20 +191,20 @@ async def _steps(
         )
         run.fail(st, err)
         return
-    parts = [f"source {creds.source}"]
+    parts = [texts.detail("part_source", v=creds.source)]
     if creds.expiration:
-        parts.append(f"expires {iso(creds.expiration)}")
+        parts.append(texts.detail("part_expires", v=iso(creds.expiration)))
     d = creds.detail or {}
     if d.get("subject_arn"):
-        parts.append(f"subject {d['subject_arn']}")
+        parts.append(texts.detail("part_subject", v=d["subject_arn"]))
     if d.get("role_arn"):
-        parts.append(f"role {d['role_arn']}")
+        parts.append(texts.detail("part_role", v=d["role_arn"]))
     if d.get("role"):
-        parts.append(f"role {d['role']}")
+        parts.append(texts.detail("part_role", v=d["role"]))
     if d.get("source_identity"):
-        parts.append(f"source identity {d['source_identity']}")
+        parts.append(texts.detail("part_source_identity", v=d["source_identity"]))
         ctx["source_identity"] = d["source_identity"]
-    run.steps.append(step("credentials", 0, True, ", ".join(parts), t0))
+    run.steps.append(_step_l10n("credentials", 0, t0, texts.join(parts)))
     if d.get("role_arn"):
         ctx["from_arn"] = d["role_arn"]
     # 3. identity
@@ -200,14 +214,14 @@ async def _steps(
     except AssistantError as err:
         if err.code == "aws_network" and not hop_accesses:
             run.warnings.append("sts_unreachable")
+            line = texts.detail("sts_unreachable", error=err.message)
             run.steps.append(
                 step(
-                    "identity", 0, True,
-                    f"warning: STS unreachable ({err.message}); not needed for direct access",
-                    t0, None,
+                    "identity", 0, True, line["en"], t0, None,
                     hints_for(
                         "identity", err, {**ctx, "host": tp.host_of(sts_url), "service": "sts"}
                     ),
+                    l10n=line,
                 )
             )  # fmt: skip
         else:
@@ -227,8 +241,9 @@ async def _steps(
         if used and account_of(used) and ident.get("account") != account_of(used):
             run.warnings.append("account_mismatch")
         run.steps.append(
-            step("identity", 0, True, f"account {ident.get('account')}, arn {ident.get('arn')}", t0)
-        )
+            _step_l10n("identity", 0, t0, texts.detail("identity", account=ident.get("account"),
+                                                       arn=ident.get("arn")))
+        )  # fmt: skip
     run.creds = creds
     # 4./5. hop(s)
     for access in hop_accesses:
@@ -273,13 +288,15 @@ async def _hop(
         run.fail(st, err)
         return False
     d = creds.detail or {}
-    parts = [f"role {access['role_arn']}"]
+    parts = [texts.detail("part_role", v=access["role_arn"])]
     if creds.expiration:
         secs = int((creds.expiration - _now()).total_seconds())
-        parts.append(f"expires {iso(creds.expiration)} ({max(secs, 0) // 60} min)")
+        parts.append(
+            texts.detail("part_expires_min", v=iso(creds.expiration), n=max(secs, 0) // 60)
+        )
     if d.get("source_identity"):
-        parts.append(f"source identity {d['source_identity']}")
-    run.steps.append(step("hop", 1, True, ", ".join(parts), t0))
+        parts.append(texts.detail("part_source_identity", v=d["source_identity"]))
+    run.steps.append(_step_l10n("hop", 1, t0, texts.join(parts)))
     t0 = time.monotonic()
     try:
         ident = await sts.get_caller_identity(creds)
@@ -295,8 +312,9 @@ async def _hop(
     if want and ident.get("account") != want:
         run.warnings.append("account_mismatch")
     run.steps.append(
-        step("hop_identity", 1, True, f"account {ident.get('account')}, arn {ident.get('arn')}", t0)
-    )
+        _step_l10n("hop_identity", 1, t0, texts.detail("identity", account=ident.get("account"),
+                                                       arn=ident.get("arn")))
+    )  # fmt: skip
     run.creds = creds
     return True
 

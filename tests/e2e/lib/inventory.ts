@@ -134,6 +134,12 @@ export async function refreshAndWait(api: Api, accountId = INV_ACCOUNT): Promise
     }, { timeout: 90_000, intervals: [500, 1000], message: 'no refresh running before refresh now' })
     .toBe(true);
   const before = (await accountStatus(api, accountId)).last_refresh ?? null;
+  // [1.11 cloud fixes] the collector now runs a request at once: wait until the clock is past the
+  // previous refresh's second (last_refresh has whole seconds), so this one can never look the same
+  if (before) {
+    const after = Date.parse(before) + 1100;
+    while (Date.now() < after) await new Promise((res) => setTimeout(res, 100));
+  }
   const r = await raw(api, 'POST', '/api/cloud/refresh', { account_id: accountId });
   expect(r.status, r.text).toBe(202);
   expect(r.body.started).toBe(true);

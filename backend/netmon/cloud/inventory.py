@@ -378,6 +378,7 @@ class InventoryCollector:
         self.http: dict[tuple[Any, ...], httpx.AsyncClient] = {}
         self.autorun = True  # tests: False = only `refresh_account` calls refresh
         self.last_purge = 0.0
+        self._wake = asyncio.Event()  # [1.11 cloud fixes] C: a request starts the pass at once
 
     # ------------------------------------------------------------ component
     async def start(self, snapshot: dict[str, bool]) -> None:
@@ -437,6 +438,7 @@ class InventoryCollector:
     # ------------------------------------------------------------ loop
     async def _loop(self) -> None:
         while self.on:
+            self._wake.clear()  # a request from now on wakes the wait below
             try:
                 if self.autorun or self.requested:
                     await self.tick()
@@ -444,11 +446,14 @@ class InventoryCollector:
                 raise
             except Exception:  # noqa: BLE001
                 log.exception("AWS inventory pass failed")
-            await asyncio.sleep(TICK_S)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._wake.wait(), TICK_S)
 
     def request(self, acct_id: int) -> None:
-        """An admin's "refresh now": runs at the next tick, before the due accounts."""
+        """An admin's "refresh now": runs at once (the loop is woken; after a running refresh),
+        before the due accounts."""
         self.requested.add(acct_id)
+        self._wake.set()
 
     async def tick(self) -> None:
         now = self.rt.clock.now()

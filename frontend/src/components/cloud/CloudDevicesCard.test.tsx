@@ -245,3 +245,150 @@ describe('[1.11] a site-to-site VPN connection in the Cloud devices card', () =>
     expect(row.textContent).toContain('חיבור VPN');
   });
 });
+
+describe('[1.11 cloud fixes] Cloud devices card', () => {
+  it('B: a name-only match (one candidate) says "Only the name matches", not "Several"', async () => {
+    const one: CloudDevice = { ...pendingRow, id: 8, candidates: [{ id: 11, name: 'web-1' }] };
+    mockAwsFetch(
+      routes((m, url) =>
+        m === 'GET' && url.startsWith('/api/cloud/devices?link=pending')
+          ? { status: 200, body: page([pendingRow, one]) }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const row = await screen.findByTestId('cloud-device-pending-8');
+    expect(row.querySelector('[data-reason]')!.getAttribute('data-reason')).toBe('name_only');
+    expect(row.textContent).toContain('Only the name matches');
+    expect(row.textContent).not.toContain('Several devices match');
+    const two = screen.getByTestId('cloud-device-pending-7');
+    expect(two.textContent).toContain('Several devices match');
+  });
+
+  it('C: while the inventory refreshes the card says so, then when the next refresh is due', async () => {
+    let busy = true;
+    const acct = (b: boolean) => ({
+      id: 1,
+      account_id: '111122223333',
+      name: 'Prod',
+      enabled: true,
+      running: b,
+      queued: false,
+      last_refresh: '2026-12-31T10:00:00Z',
+      next_refresh: '2026-12-31T10:15:00Z',
+      status: {},
+    });
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'GET' && url === '/api/cloud/status'
+          ? { status: 200, body: { running: busy, counts: {}, accounts: [acct(busy)] } }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const line = await screen.findByTestId('cloud-devices-refresh');
+    expect(line.getAttribute('data-state')).toBe('refreshing');
+    expect(line.textContent).toContain('Refreshing the inventory');
+    busy = false;
+    const n = calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length;
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('cloud-devices-refresh').getAttribute('data-state')).toBe('idle'),
+      { timeout: 15_000 },
+    );
+    expect(screen.getByTestId('cloud-devices-refresh').textContent).toContain(
+      'Next inventory refresh',
+    );
+    // the refresh ended: the lists are read again
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length).toBeGreaterThan(n),
+    );
+  }, 20_000);
+
+  it('C: a refresh that began and ended between two status reads still rereads the lists', async () => {
+    let last = '2026-12-31T10:00:00Z';
+    const acct = () => ({
+      id: 1,
+      account_id: '111122223333',
+      name: 'Prod',
+      enabled: true,
+      running: false,
+      queued: false,
+      last_refresh: last,
+      next_refresh: '2026-12-31T10:15:00Z',
+      status: {},
+    });
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'GET' && url === '/api/cloud/status'
+          ? { status: 200, body: { running: false, counts: {}, accounts: [acct()] } }
+          : m === 'PUT' && url === '/api/settings'
+            ? { status: 200, body: settings({ cloud_inventory_devices_enabled: true }) }
+            : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const line = await screen.findByTestId('cloud-devices-refresh');
+    expect(line.getAttribute('data-state')).toBe('idle');
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length).toBeGreaterThan(0),
+    );
+    const n = calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length;
+    // the refresh ran and ended unseen; Save rereads the status (never busy in between)
+    last = '2026-12-31T10:00:07Z';
+    fireEvent.click(
+      within(screen.getByTestId('cloud-devices-card')).getByRole('button', { name: 'Save' }),
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length).toBeGreaterThan(n),
+    );
+  });
+
+  it('C: the setting OFF → no refresh line', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings()} />
+      </Wrap>,
+    );
+    await screen.findByTestId('cloud-device-pending-7');
+    expect(screen.queryByTestId('cloud-devices-refresh')).toBeNull();
+  });
+
+  it('he: the new reason and the refresh line are translated', async () => {
+    const one: CloudDevice = { ...pendingRow, id: 8, candidates: [{ id: 11, name: 'web-1' }] };
+    mockAwsFetch(
+      routes((m, url) => {
+        if (m === 'GET' && url.startsWith('/api/auth/me'))
+          return { status: 200, body: { user: { ...adminUser, language: 'he' } } };
+        if (m === 'GET' && url.startsWith('/api/cloud/devices?link=pending'))
+          return { status: 200, body: page([one]) };
+        if (m === 'GET' && url === '/api/cloud/status')
+          return { status: 200, body: { running: true, counts: {}, accounts: [] } };
+        return undefined;
+      }),
+    );
+    await i18n.changeLanguage('he');
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    expect(await screen.findByText('רק השם תואם')).toBeTruthy();
+    expect((await screen.findByTestId('cloud-devices-refresh')).textContent).toContain(
+      'המלאי מתרענן',
+    );
+  });
+});

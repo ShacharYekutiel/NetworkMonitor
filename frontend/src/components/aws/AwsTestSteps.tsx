@@ -18,6 +18,8 @@ export type ChainStep = {
   ms: number;
   error_code: string | null;
   hints?: AwsHint[];
+  /** [1.11 cloud fixes] E: the server's detail line in en / he (a successful step only) */
+  detail_l10n?: { en: string; he: string };
 };
 
 function stepLabel(t: TFunction, s: ChainStep): string {
@@ -43,8 +45,9 @@ export function AwsTestSteps({
   /** [1.10] a Test's own explanation of an error code (null = the shared `errors.<code>`) */
   errorText?: (code: string) => string | null;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const errText = useAssistantErrorText();
+  const he = i18n.language.startsWith('he');
   return (
     <ol className="space-y-1" data-testid="test-steps">
       {steps.map((s, i) => (
@@ -78,10 +81,14 @@ export function AwsTestSteps({
             )}
             <span className="text-ink-subtle">{s.ms} ms</span>
           </div>
-          <p dir="auto" className="ps-5 text-ink-muted">
+          {/* the server's Hebrew wording reads right to left even when it starts with a call name */}
+          <p
+            dir={!s.error_code && he && s.detail_l10n ? 'rtl' : 'auto'}
+            className="ps-5 text-ink-muted"
+          >
             {s.error_code
               ? (errorText?.(s.error_code) ?? errText({ code: s.error_code, message: s.detail }))
-              : s.detail}
+              : (s.detail_l10n?.[he ? 'he' : 'en'] ?? s.detail)}
           </p>
           {s.error_code && s.detail && (
             <bdi

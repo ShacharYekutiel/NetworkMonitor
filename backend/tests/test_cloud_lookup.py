@@ -218,3 +218,57 @@ async def test_by_name_case_insensitive_all_matches():
 async def test_enis_of():
     lk = MemoryLookup(SEARCH_ROWS)
     assert await lk.enis_of(["i-1", "i-2", "i-none"]) == {"i-1": ["eni-web"], "i-2": ["eni-w2"]}
+
+
+# [1.11 cloud fixes] E: a NAT gateway's interface is named by its NAT gateway
+NAT_ROWS = [
+    eni(
+        "eni-nat",
+        name="Interface for NAT Gateway nat-0abc",  # no Name tag: AWS's description
+        data={
+            "owner_kind": "nat_gateway",
+            "owner_id": "nat-0abc",
+            "description": "Interface for NAT Gateway nat-0abc",
+            "private_ips": [{"ip": "10.0.0.5", "primary": True}],
+        },
+    ),
+    eni(
+        "eni-nat-tagged",
+        name="my-own-tag",
+        data={
+            "owner_kind": "nat_gateway",
+            "owner_id": "nat-0abc",
+            "description": "Interface for NAT Gateway nat-0abc",
+            "private_ips": [{"ip": "10.0.0.6", "primary": True}],
+        },
+    ),
+    eni(
+        "eni-orphan",
+        name="Interface for NAT Gateway nat-gone",
+        data={
+            "owner_kind": "nat_gateway",
+            "owner_id": "nat-gone",
+            "description": "Interface for NAT Gateway nat-gone",
+            "private_ips": [{"ip": "10.0.0.7", "primary": True}],
+        },
+    ),
+    Res(None, A, "eu-west-1", "nat_gateway", "nat-0abc", "subnet-1", "vpc-1", "egress",
+        "available", {}),
+]  # fmt: skip
+
+
+async def test_an_eni_is_named_by_the_resource_that_owns_it():
+    lk = MemoryLookup(ROWS + NAT_ROWS)
+    got = await lk.resolve_ips(["10.0.0.5", "10.0.0.6", "10.0.0.7"])
+    assert got["10.0.0.5"].name == "egress"  # the NAT gateway's name, not AWS's description
+    assert got["10.0.0.6"].name == "my-own-tag"  # its own Name tag wins
+    assert got["10.0.0.7"].name == "Interface for NAT Gateway nat-gone"  # owner not known
+    enis = await lk.resolve_enis(["eni-nat"])
+    assert enis["eni-nat"].name == "egress"
+    names = await lk.names(["eni-nat", "eni-nat-tagged", "eni-web", "eni-alb"])
+    # an instance's ENI keeps its own (absent) name in `names`; an ELB's is its own name
+    assert names == {
+        "eni-nat": "egress",
+        "eni-nat-tagged": "my-own-tag",
+        "eni-alb": "ELB app/web/1",
+    }

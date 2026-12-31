@@ -187,9 +187,28 @@ class MemoryLookup:
     def available(self) -> bool:
         return bool(self._rows)
 
+    def label(self, eni: Res, *, instance: bool = True) -> str | None:
+        """The name an ENI is shown by: its instance's name; else ([1.11 cloud fixes] E) the
+        name of the resource that owns it (a NAT gateway, a VPC endpoint, a transit gateway …
+        in the inventory) when the ENI has no Name tag of its own (its stored name is then AWS's
+        description, e.g. "Interface for NAT Gateway nat-…"); else the ENI's own name.
+        `instance=False` (`names`): an instance's ENI keeps its own name (the instance is named
+        on its own)."""
+        inst = self._inst.get(eni.data.get("instance_id") or "") if instance else None
+        if inst is not None and inst.name:
+            return inst.name
+        owner = (
+            self._by_id.get(str(eni.data.get("owner_id") or ""))
+            if eni.data.get("owner_kind") != "ec2_instance"  # an instance: by `instance_id` above
+            else None
+        )
+        own_tag = eni.name is not None and eni.name != eni.data.get("description")
+        if owner is not None and owner is not eni and owner.name and not own_tag:
+            return owner.name
+        return eni.name
+
     def _ref(self, eni: Res, ip: str | None, kind: IpKind | None) -> CloudRef:
-        inst = self._inst.get(eni.data.get("instance_id") or "")
-        name = (inst.name if inst and inst.name else None) or eni.name
+        name = self.label(eni)
         return CloudRef(
             ip=ip,
             eni_id=eni.resource_id,
@@ -245,8 +264,13 @@ class MemoryLookup:
                 out[key] = self._accounts[key]
                 continue
             r = self._by_id.get(key)
-            if r is not None and r.name:
-                out[key] = r.name
+            name = (
+                self.label(r, instance=False)
+                if r is not None and r.type == "eni"
+                else (r.name if r is not None else None)
+            )
+            if name:
+                out[key] = name
         return out
 
     # ------------------------------------------------------------ [1.10.0 search] named refs
@@ -403,6 +427,7 @@ class DbLookup:
         parsed = [_res(r) for r in rows]
         inst = sorted(
             {str(r.data.get("instance_id")) for r, _ in parsed if r.data.get("instance_id")}
+            | _owner_ids(r for r, _ in parsed)
         )
         more = sorted(set(inst) | {str(i) for i in other_ids})
         if more:
@@ -485,7 +510,22 @@ class DbLookup:
                     {"k": keys},
                 )
             ).all()
-        mem = MemoryLookup([_res(r)[0] for r in rows], account_names=accts)
+            parsed = [_res(r)[0] for r in rows]
+            owners = sorted(_owner_ids(parsed) - set(keys))
+            if owners:  # [1.11 cloud fixes] E: an ENI's owning resource names it
+                parsed += [
+                    _res(r)[0]
+                    for r in (
+                        await session.execute(
+                            text(
+                                f"SELECT {_RES_COLS} FROM cloud_resources "
+                                "WHERE resource_id = ANY(:k) AND type <> 'eni'"
+                            ),
+                            {"k": owners},
+                        )
+                    ).all()
+                ]
+        mem = MemoryLookup(parsed, account_names=accts)
         return await mem.names(keys)
 
     # ------------------------------------------------------------ [1.10.0 search]
@@ -592,6 +632,18 @@ class DbLookup:
                 )
             ).all()
         return await MemoryLookup([_res(r)[0] for r in rows]).enis_of(ids)
+
+
+def _owner_ids(rows: Iterable[Res]) -> set[str]:
+    """The owner ids of the ENIs among `rows` that are not instances (those come by
+    `instance_id`): a NAT gateway, an endpoint, a transit gateway …"""
+    return {
+        str(r.data.get("owner_id"))
+        for r in rows
+        if r.type == "eni"
+        and r.data.get("owner_id")
+        and r.data.get("owner_kind") not in (None, "ec2_instance")
+    }
 
 
 def for_runtime(rt: Any) -> Lookup:

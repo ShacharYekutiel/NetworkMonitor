@@ -22,7 +22,7 @@ from netmon.aws import transport as tp
 from netmon.aws.errors import AssistantError, map_exception, network_hints
 from netmon.aws.sts import role_arn_of_session
 from netmon.cloud import accounts as accts
-from netmon.cloud import aws_send, ec2api, project
+from netmon.cloud import aws_send, ec2api, project, texts
 from netmon.cloud.inventory import INVENTORY_OPERATIONS
 
 PROBE_RESULTS = 5  # MaxResults of a permission probe (the smallest every Describe call accepts)
@@ -61,6 +61,12 @@ class Run:
 
     def ok(self, name: str, hop: int | None, detail: str, t0: float, hints: Any = None) -> None:
         self.steps.append(awstest.step(name, hop, True, detail, t0, None, hints))
+
+    def ok_l10n(
+        self, name: str, hop: int | None, line: dict[str, str], t0: float, hints: Any = None
+    ) -> None:
+        """[1.11 cloud fixes] E: a successful step whose detail has its Hebrew."""
+        self.steps.append(awstest.step(name, hop, True, line["en"], t0, None, hints, l10n=line))
 
     def fail(
         self, name: str, hop: int | None, code: str, detail: str, t0: float, hints: Any = None
@@ -118,7 +124,7 @@ async def run_test(
         return _result(run, None, None, [])
     access = conns.normalize_access(acct.get("access"))
     account_id = str(acct["account_id"])
-    run.ok("config", None, f"account {account_id}", t0)
+    run.ok_l10n("config", None, texts.detail("account", account=account_id), t0)
     chain = await awstest.run_chain(
         view,
         [access],
@@ -143,7 +149,7 @@ async def run_test(
             [hint("account_mismatch", got=got, account=account_id)],
         )  # fmt: skip
         return _result(run, chain.identity, chain.hop_identity, [])
-    run.ok("account", hop, f"account {account_id}", t0)
+    run.ok_l10n("account", hop, texts.detail("account", account=account_id), t0)
 
     from netmon.aws.credentials import CachingProvider
 
@@ -176,7 +182,9 @@ async def run_test(
                     [hint("regions_not_enabled", regions=", ".join(off))],
                 )  # fmt: skip
                 return _result(run, chain.identity, chain.hop_identity, regions)
-        run.ok("regions", hop, f"{len(regions)} regions: {', '.join(regions[:8])}", t0)
+        run.ok_l10n(
+            "regions", hop, texts.detail("regions", n=len(regions), list=", ".join(regions[:8])), t0
+        )
         if not regions:
             return _result(run, chain.identity, chain.hop_identity, regions)
         # the account is readable in the first region
@@ -191,7 +199,7 @@ async def run_test(
             await _ec2_failed(run, f"ec2:{first}", hop, "ec2:DescribeVpcs", exc, url, view, t0,
                               role_arn, region=first)  # fmt: skip
             return _result(run, chain.identity, chain.hop_identity, regions)
-        run.ok(f"ec2:{first}", hop, "DescribeVpcs answered", t0)
+        run.ok_l10n(f"ec2:{first}", hop, texts.detail("vpcs_answered"), t0)
         # one small call per inventory action (refused = a warning, never a failure)
         t0 = time.monotonic()
         hints: list[dict[str, Any]] = []
@@ -210,12 +218,12 @@ async def run_test(
                 # another error (throttling, a transient fault) is not a missing permission
             except Exception:  # noqa: BLE001 — a network fault already showed in ec2:<region>
                 continue
-        detail = (
-            f"all {len(project.TYPES)} inventory calls allowed"
+        line = (
+            texts.detail("all_allowed", n=len(project.TYPES))
             if not run.missing
-            else f"warning: {len(run.missing)} calls refused"
+            else texts.detail("some_refused", n=len(run.missing))
         )
-        run.ok("permissions", hop, detail, t0, hints or None)
+        run.ok_l10n("permissions", hop, line, t0, hints or None)
     finally:
         with contextlib.suppress(Exception):
             await http.aclose()

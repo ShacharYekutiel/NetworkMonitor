@@ -611,15 +611,15 @@ class FlowLogCollector:
 
         if old == new:
             return
-        if new in ("warning", "error"):
-            what = (
-                f"error {code}"
-                if new == "error"
-                else ", ".join(r for r in reasons if r != "describe_denied")
-            )
-            msg = f"Flow-log source '{src['name']}' is in {new} ({what})."
+        from netmon.cloud import texts  # [1.11 cloud fixes] E: en / he read back at read time
+
+        if new == "error":
+            msg = texts.render("flow_source_error", name=src["name"], code=code)["en"]
+        elif new == "warning":
+            what = ", ".join(r for r in reasons if r != "describe_denied")
+            msg = texts.render("flow_source_warning", name=src["name"], reasons=what)["en"]
         elif new == "ok" and old in ("warning", "error"):
-            msg = f"Flow-log source '{src['name']}' is ok again."
+            msg = texts.render("flow_source_ok", name=src["name"])["en"]
         else:
             return
         log.warning("%s", msg) if new != "ok" else log.info("%s", msg)

@@ -179,6 +179,8 @@ export type AwsTestStep = {
   ms: number;
   error_code: string | null;
   hints: AwsHint[];
+  /** [1.11 cloud fixes] E: the detail line in en / he (successful steps the server words) */
+  detail_l10n?: { en: string; he: string };
 };
 export type AwsIdentity = { account: string | null; arn: string | null; user_id?: string | null };
 export type AwsTestResult = {

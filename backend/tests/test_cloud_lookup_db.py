@@ -173,3 +173,42 @@ async def test_search_methods_read_the_stored_inventory(rt: Runtime) -> None:
         assert await lk.enis_of(["i-1", "i-2", "i-x"]) == {"i-1": ["eni-web"], "i-2": ["eni-w2"]}
     finally:
         await rt.features.apply({"cloud_inventory": False})
+
+
+@requires_db
+async def test_a_nat_interface_is_named_by_its_nat_gateway(rt: Runtime) -> None:
+    """[1.11 cloud fixes] E: the stored lookup loads the ENI's owner for its name."""
+    await _seed(rt)
+    desc = "Interface for NAT Gateway nat-1"
+    async with rt.sessionmaker() as s:
+        for t, rid, name, data in (
+            ("nat_gateway", "nat-1", "egress", {}),
+            ("eni", "eni-nat", desc, {"owner_kind": "nat_gateway", "owner_id": "nat-1",
+                                      "description": desc,
+                                      "private_ips": [{"ip": "10.0.0.5", "primary": True}]}),
+        ):  # fmt: skip
+            await s.execute(
+                text(
+                    "INSERT INTO cloud_resources (account_id, location, type, resource_id, "
+                    "parent_id, network, name, data) VALUES (:a, 'eu-west-1', :t, :r, "
+                    "'subnet-1', 'vpc-1', :n, CAST(:d AS jsonb))"
+                ),
+                {"a": A, "t": t, "r": rid, "n": name, "d": json.dumps(data)},
+            )
+        await s.execute(
+            text(
+                "INSERT INTO cloud_addresses (ip, interface_id, origin, account_id, location, "
+                "network, kind) VALUES ('10.0.0.5', 'eni-nat', 'inventory', :a, 'eu-west-1', "
+                "'vpc-1', 'private')"
+            ),
+            {"a": A},
+        )
+        await s.commit()
+    await rt.features.apply({"cloud_inventory": True})
+    try:
+        lk = for_runtime(rt)
+        assert (await lk.names(["eni-nat"])) == {"eni-nat": "egress"}
+        assert (await lk.resolve_enis(["eni-nat"]))["eni-nat"].name == "egress"
+        assert (await lk.resolve_ips(["10.0.0.5"]))["10.0.0.5"].name == "egress"
+    finally:
+        await rt.features.apply({"cloud_inventory": False})
