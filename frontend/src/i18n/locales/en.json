@@ -7294,7 +7294,9 @@
       "exposureOnHint": "Adds the Internet exposure tab to Flows › AWS. It reads only the stored records; nothing is asked of AWS.",
       "exposurePorts": "Sensitive ports",
       "exposurePortsHint": "Rows on these ports (TCP, UDP, SCTP) are marked sensitive and listed first. Separate them with commas.",
-      "exposurePortsInvalid": "Each value must be a port 1–65535, without repeats, at most {{max}} ports."
+      "exposurePortsInvalid": "Each value must be a port 1–65535, without repeats, at most {{max}} ports.",
+      "exposureRollup": "Merge blocked scans into one row per ENI",
+      "exposureRollupHint": "Rejected-only ports of one ENI and protocol become one row with the port range once there are enough of them, so a port scan does not fill the row limit. Accepted traffic and sensitive ports stay one row per port. Off by default; while it is off the view, its API and its CSV are as before."
     },
     "limit": {
       "cloud_traffic_poll_s": {
@@ -7476,6 +7478,10 @@
       "cloud_traffic_exposure_top_sources": {
         "label": "Top sources per exposure row",
         "reason": "Public source addresses listed per row; the rest are counted as \"and K more\", never dropped silently."
+      },
+      "cloud_traffic_exposure_rollup_min_ports": {
+        "label": "Ports before blocked scans are merged",
+        "reason": "Rejected-only ports of one ENI and protocol needed before they become one row; a few closed ports stay visible port by port."
       }
     },
     "page": {
@@ -7836,7 +7842,10 @@
       "legendPublic": "Public sources",
       "legendSensitive": "Sensitive ports first",
       "legendSearch": "Exact search filter",
+      "legendRollup": "Blocked scans merged (from {{n}} rejected-only ports)",
       "sensitive": "Sensitive",
+      "rollupTag": "Blocked scan",
+      "rollupPorts": "({{n}} ports)",
       "col": {
         "sources": "Public sources",
         "bytes": "Bytes",

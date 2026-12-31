@@ -306,6 +306,63 @@ describe('[1.10.0] Settings → AWS → VPC Flow Logs', () => {
   });
 });
 
+describe('[1.11 exposure rollup] the blocked-scan rollup settings', () => {
+  it('OFF by default; the toggle and the minimum ports are saved as changed', async () => {
+    const calls = mockAwsFetch(
+      routes((m, url, body) =>
+        m === 'PUT' && url === '/api/settings'
+          ? { status: 200, body: { ...settings(), ...(body as object) } }
+          : undefined,
+      ),
+    );
+    render(
+      <Wrap>
+        <FlowLogSourcesCard settings={settings()} />
+      </Wrap>,
+    );
+    const limits = await screen.findByTestId('flowlog-limits');
+    const box = within(screen.getByTestId('exposure-rollup')).getByRole('checkbox');
+    expect((box as HTMLInputElement).checked).toBe(false);
+    const min = within(limits).getByTestId(
+      'limit-cloud_traffic_exposure_rollup_min_ports',
+    ) as HTMLInputElement;
+    expect(min.value).toBe('10');
+    expect(limits.textContent).toContain('Range 2–65,535 · default 10');
+    expect(limits.textContent).toContain('Merge blocked scans into one row per ENI');
+    fireEvent.click(box);
+    fireEvent.change(min, { target: { value: '25' } });
+    fireEvent.submit(limits);
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+    expect(calls.find((c) => c.method === 'PUT')?.body).toEqual({
+      cloud_traffic_exposure_rollup_min_ports: 25,
+      cloud_traffic_exposure_reject_rollup: true,
+    });
+  });
+
+  it('a stored ON value shows checked; a minimum of 1 is refused', async () => {
+    mockAwsFetch(routes());
+    render(
+      <Wrap>
+        <FlowLogSourcesCard
+          settings={settings({
+            cloud_traffic_exposure_reject_rollup: true,
+            cloud_traffic_exposure_rollup_min_ports: 40,
+          })}
+        />
+      </Wrap>,
+    );
+    const limits = await screen.findByTestId('flowlog-limits');
+    const box = within(screen.getByTestId('exposure-rollup')).getByRole('checkbox');
+    expect((box as HTMLInputElement).checked).toBe(true);
+    const min = within(limits).getByTestId(
+      'limit-cloud_traffic_exposure_rollup_min_ports',
+    ) as HTMLInputElement;
+    expect(min.value).toBe('40');
+    fireEvent.change(min, { target: { value: '1' } });
+    expect(min.getAttribute('aria-invalid')).toBe('true');
+  });
+});
+
 describe('[help] VPC Flow Logs card: limits and Discover have their (i) help', () => {
   it('the limits (with a CIDR block row) and the Discover dialog', async () => {
     mockAwsFetch(routes());
@@ -321,7 +378,8 @@ describe('[help] VPC Flow Logs card: limits and Discover have their (i) help', (
     // require test + 23 limits + 6 record store + 15 search limits ([1.10.0] + filter errors,
     // candidates, suggestions) + the two inputs of a CIDR row
     // + [exposure] the toggle, the sensitive ports and the top-sources number
-    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 50, covered: 50 });
+    // + [1.11 exposure rollup] its toggle and its minimum ports
+    expect(expectEveryFieldHasHelp(limits)).toEqual({ fields: 52, covered: 52 });
     fireEvent.click(await screen.findByTestId('flowlog-discover-open'));
     const run = await screen.findByTestId('discover-run');
     const dialog = run.closest('[role="dialog"]') as HTMLElement;

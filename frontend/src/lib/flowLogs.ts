@@ -404,6 +404,8 @@ export const FLOWLOG_SEARCH_LIMITS: FlowLogLimitDef[] = [
  * sensitive ports are in the same group of the form). */
 export const FLOWLOG_EXPOSURE_LIMITS: FlowLogLimitDef[] = [
   { key: 'cloud_traffic_exposure_top_sources', min: 1, max: 50, def: 5 },
+  // [1.11 exposure rollup] rejected-only ports before they are merged (with its toggle)
+  { key: 'cloud_traffic_exposure_rollup_min_ports', min: 2, max: 65_535, def: 10 },
 ];
 /** data-model "[exposure] Settings keys": the default sensitive ports */
 export const EXPOSURE_SENSITIVE_PORTS = [

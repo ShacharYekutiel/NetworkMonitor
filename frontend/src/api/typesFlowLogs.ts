@@ -788,7 +788,12 @@ export type ExposureItem = {
   search_q: string | null;
   /** why there is no search_q: an ENI id that is not id-shaped, or a filter limit code */
   search_q_reason: string | null;
+  /** [1.11 exposure rollup] present only while `cloud_traffic_exposure_reject_rollup` is ON:
+   * null on a per-port row; on a merged row of rejected-only ports, the range (`port` =
+   * `port_from`) and how many ports it merges */
+  rollup?: ExposureRollup | null;
 };
+export type ExposureRollup = { port_from: number; port_to: number; ports: number };
 export type Exposure = FlowRecordsMeta & {
   since: string;
   until: string;
@@ -805,6 +810,8 @@ export type Exposure = FlowRecordsMeta & {
   names: FlowNames;
   untrusted_fields: string[];
   degraded: FlowDegraded[];
+  /** [1.11 exposure rollup] present only while the rollup is ON */
+  reject_rollup?: { min_ports: number; setting: string; min_ports_setting: string };
 };
 
 // --- [1.10.0 search, on-prem] device scope (docs/api.md "[1.10.0 search] On-prem flows") ---------

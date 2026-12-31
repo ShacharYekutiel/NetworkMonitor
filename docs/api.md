@@ -8901,6 +8901,34 @@ pages. Permission any role; feature `aws_flow_logs`; the setting checked at star
 `aws_flowlogs_exposure_sensitive_ports` (int[] of 1–65535, ≤ 1024, no repeats; default in data-model),
 `aws_flowlogs_exposure_top_sources` (1–50, default 5); `422` otherwise. **Audit:** `flow_exposure.export`.
 
+### [1.11 exposure rollup] Blocked scans as one row
+<a id="aws-flow-exposure-rollup-1-11"></a>
+
+Settings (admin, `GET/PUT /api/settings`; data-model § [1.11 exposure rollup]):
+`cloud_traffic_exposure_reject_rollup` (bool, default `false`) and `cloud_traffic_exposure_rollup_min_ports`
+(2–65535, default 10); `422` otherwise. **While the toggle is OFF the answer, the CSV and the estimate are today's,
+byte for byte** (no `rollup`, no `reject_rollup`, the same header). While it is ON:
+
+- The per-port groups are computed as before. For each (ENI, protocol) with protocol TCP / UDP / SCTP, the ports
+  where **every** matched record is a REJECT and the port is **not** sensitive are "rejected-only"; when there are at
+  least `cloud_traffic_exposure_rollup_min_ports` of them they become **one row** (else they stay rows per port).
+  Ports with any ACCEPT record and sensitive ports always keep a row of their own. The `action` choice and `filter`
+  apply first (e.g. with `action=reject` every non-sensitive port is rejected-only).
+- The merged row is an `ExposureItem` with `port` = the lowest merged port, `sensitive: false`, the sums of
+  `records` / `packets` / `bytes` (all in `reject`; `accept` is 0), `public_sources` = the distinct public sources
+  across the merged ports (counted over the records, not added up), `first_seen` / `last_seen` over them, and its
+  top sources across them. Order and keyset as before (the lowest port of a merge has no row of its own).
+- Every item gains `rollup: null | {port_from: number; port_to: number; ports: number}` (the range and how many
+  ports it merges); `Exposure` gains `reject_rollup: {min_ports, setting: "cloud_traffic_exposure_reject_rollup",
+  min_ports_setting: "cloud_traffic_exposure_rollup_min_ports"}`.
+- The merged row's `search_q`: `eni = … AND protocol = … AND dst_port = <from>-<to> AND NOT dst_port IN (<the ports
+  of that range that kept rows of their own, consecutive ones as a-b ranges>) AND <base> [AND (<filter>)]` — the
+  records search with the same range returns exactly its records; `null` with the reason when it passes a filter
+  limit (as for any row).
+- CSV (direct and `export.flow_exposure_csv`, same bytes): the header gains a last column `rollup_ports`; a merged
+  row's `port` is `<from>-<to>` and `rollup_ports` its port count (empty on the other rows). The estimate counts the
+  merged rows.
+
 **URL of the Flows page:** `tab=exposure` (cloud scope, only while the setting is ON; otherwise the Top tab) with the
 page's `range` / `since` / `until`. "Open in search" sets `q=<search_q>`, `action=all`, `range=custom` with the
 answer's `since` / `until`, and the Top tab.

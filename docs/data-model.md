@@ -10575,6 +10575,26 @@ timeout and concurrency are the search guard's (`aws_flowlogs_search_timeout_ms`
   `aws_flowlogs_filter_max_chars`; **[1.10.0]** no longer cut at 1000 characters), `since`, `until`,
   `action`, `rows`, `mode` (`direct` | `background`), `truncated`. Never row content.
 
+## [1.11 exposure rollup] Blocked scans as one row
+<a id="aws-flow-exposure-rollup-1-11"></a>
+
+API: [api.md § 1.11 exposure rollup](api.md#aws-flow-exposure-rollup-1-11). **No migration, no new table**: two
+settings keys (code defaults in `netmon.aws.flowlogs.settings`), read per request; the rows are computed from the same
+matched records.
+
+| Key | Type | Default | Range | Reason |
+|---|---|---|---|---|
+| `cloud_traffic_exposure_reject_rollup` | bool | `false` | — | the exposure view merges the rejected-only ports of one ENI and protocol into one row (port range and port count) once there are `cloud_traffic_exposure_rollup_min_ports` of them, so a blocked port scan does not fill the row cap (`cloud_traffic_search_page_max`); accepted traffic and sensitive ports stay per port. OFF by default: with it OFF the view, its API and its CSV stay as before. Shown on Settings › Cloud › VPC Flow Logs › Limits ("Internet exposure"). |
+| `cloud_traffic_exposure_rollup_min_ports` | int | 10 | 2–65535 | rejected-only ports of one ENI and protocol before they are merged: a client that hits a few closed ports stays visible port by port, a port scan touches many ports. |
+
+- **Rejected-only port**: a group `(ENI id, protocol, dst_port)` of § [exposure] What counts whose records are all
+  `action = 2`, protocol 6 / 17 / 132, not sensitive. **Merge**: per `(ENI id, protocol)` with at least the minimum of
+  them; one row with `port` = min, `port_to` = max, `ports` = count, sums of `packets` / `bytes` / records,
+  `count(DISTINCT src_ip)` over the merged records, `min(start_ts)`, `max(end_ts)`. Other groups unchanged.
+- **Order / keyset**: as § [exposure] (sensitive, sources desc, bytes desc, ENI, protocol, port); a merged row's key
+  is its lowest port, which no other row has.
+- **CSV** while ON: the columns of § [exposure] plus `rollup_ports` at the end; a merged row's `port` is `from-to`.
+
 # **[1.10.0]** Poll robustness (owner item ש7)
 <a id="poll-robustness-settings"></a>
 

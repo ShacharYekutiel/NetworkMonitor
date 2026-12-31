@@ -327,3 +327,73 @@ describe('[exposure] the sensitive ports field', () => {
     expect(parsePortList('ssh')).toBeNull();
   });
 });
+
+describe('[1.11 exposure rollup] blocked scans merged into one row', () => {
+  const rollQ =
+    `eni = ${ENI_A} AND protocol = tcp AND dst_port = 1000-1099 AND NOT dst_port IN (1050) ` +
+    `AND ${BASE}`;
+  const rolled = () =>
+    exposure({
+      reject_rollup: {
+        min_ports: 10,
+        setting: 'cloud_traffic_exposure_reject_rollup',
+        min_ports_setting: 'cloud_traffic_exposure_rollup_min_ports',
+      },
+      items: [
+        item({ rollup: null }),
+        item({
+          port: 1000,
+          sensitive: false,
+          public_sources: 2,
+          records: 109,
+          packets: 109,
+          bytes: 4360,
+          accept: { packets: 0, bytes: 0 },
+          reject: { packets: 109, bytes: 4360 },
+          top_sources: [{ ip: '203.0.113.99', packets: 99, bytes: 3960, action_mix: 'reject' }],
+          more_sources: 1,
+          search_q: rollQ,
+          rollup: { port_from: 1000, port_to: 1099, ports: 99 },
+        }),
+      ],
+    });
+
+  it('OFF (no rollup in the answer): every row is per port, no rollup legend', async () => {
+    setup();
+    page('/flows?scope=cloud&tab=exposure');
+    const rows = await screen.findAllByTestId('exposure-row');
+    expect(rows.map((r) => r.getAttribute('data-rollup'))).toEqual([null, null]);
+    expect(screen.queryByTestId('exposure-rollup')).toBeNull();
+    expect(screen.queryByTestId('exposure-legend-rollup')).toBeNull();
+  });
+
+  it('ON: the merged row shows the range, the port count, its tag and (i)', async () => {
+    setup({ answer: rolled() });
+    page('/flows?scope=cloud&tab=exposure');
+    const rows = await screen.findAllByTestId('exposure-row');
+    expect(rows.map((r) => r.getAttribute('data-rollup'))).toEqual([null, '99']);
+    expect(within(rows[0]).getByTestId('exposure-port').textContent).toBe('3389/tcp');
+    const roll = within(rows[1]).getByTestId('exposure-rollup');
+    expect(within(roll).getByTestId('exposure-port').textContent).toBe('1000–1099/tcp (99 ports)');
+    expect(roll.textContent).toContain('Blocked scan');
+    expect(within(roll).getByRole('button', { name: /Blocked scan/ })).toBeInTheDocument();
+    expect(within(rows[1]).getByTestId('exposure-reject').textContent).toContain('109 packets');
+    expect(screen.getByTestId('exposure-legend-rollup').textContent).toContain(
+      'Blocked scans merged (from 10 rejected-only ports)',
+    );
+    // Open in search: the rollup's own exact filter
+    fireEvent.click(within(rows[1]).getByTestId('exposure-open'));
+    await waitFor(() => expect(where).not.toContain('tab=exposure'));
+    expect(new URLSearchParams(where.split('?')[1]).get('q')).toBe(rollQ);
+  });
+
+  it('Hebrew: the merged row reads RTL, the range stays LTR', async () => {
+    setup({ answer: rolled(), lang: 'he' });
+    page('/flows?scope=cloud&tab=exposure');
+    const rows = await screen.findAllByTestId('exposure-row');
+    const port = within(rows[1]).getByTestId('exposure-port');
+    expect(port.textContent).toBe('1000–1099/tcp (99 פורטים)');
+    expect(port.querySelector('bdi')?.getAttribute('dir')).toBe('ltr');
+    expect(within(rows[1]).getByTestId('exposure-rollup').textContent).toContain('סריקה חסומה');
+  });
+});

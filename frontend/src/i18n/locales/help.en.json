@@ -238,7 +238,9 @@
     "cloud_traffic_lookup_max": "The most suggestions one autocomplete list may ask for. Default {{default}}, {{min}}–{{max}}.",
     "flows_exposure_enabled": "Adds the Internet exposure tab to Flows › AWS: which ENIs public addresses reached, on which port. It reads only the records stored for search; nothing is asked of AWS. Off by default; while it is off the page and its API are as before.",
     "cloud_traffic_exposure_sensitive_ports": "Exposure rows on these ports (TCP, UDP or SCTP) are marked sensitive and listed first. The defaults are remote shells and desktops, file sharing, databases, caches, search engines and container APIs.",
-    "cloud_traffic_exposure_top_sources": "How many public source addresses each exposure row lists; the rest are counted as \"and K more\". Default {{default}}, {{min}}–{{max}}."
+    "cloud_traffic_exposure_top_sources": "How many public source addresses each exposure row lists; the rest are counted as \"and K more\". Default {{default}}, {{min}}–{{max}}.",
+    "cloud_traffic_exposure_reject_rollup": "Merges the ports of one ENI and protocol where every record was rejected into one row with the port range and the port count, once there are at least as many as the next setting, so a blocked port scan does not fill the row limit. Accepted traffic and sensitive ports always keep a row per port; the CSV export follows the same setting. Off by default; while it is off the view, its API and its CSV are as before.",
+    "cloud_traffic_exposure_rollup_min_ports": "How many rejected-only ports one ENI and protocol need before they are merged into one row. Fewer stay one row per port. Default {{default}}, {{min}}–{{max}}."
   },
   "awsFlowDiscover": {
     "region": "The region whose flow logs are listed (read-only, DescribeFlowLogs). Empty: the connection's region.",
@@ -493,7 +495,8 @@
     "title": "Inbound flow-log records from public addresses, per ENI, protocol and destination port, from the stored records of the range. Each row counts the distinct public sources and the accepted and rejected packets, records AWS delivered late included. It shows connection attempts on the cloud side only, not whether a service answered or was exploited.",
     "public": "A source is public unless it is private (RFC 1918, CGNAT, IPv6 unique-local), link-local, loopback, multicast or unspecified, or inside the named CIDR blocks of Settings › AWS › VPC Flow Logs. Traffic through a load balancer may show the balancer's address instead of the client.",
     "sensitive": "Rows on the sensitive ports of the setting (remote access, file sharing, databases) come first, marked with a sign and the word. Then the rows with the most public sources, then the most bytes.",
-    "search": "Open in search puts the row's exact filter in the search bar with the same range, so the records table shows exactly the records counted here. Save filter keeps it in your saved filters."
+    "search": "Open in search puts the row's exact filter in the search bar with the same range, so the records table shows exactly the records counted here. Save filter keeps it in your saved filters.",
+    "rollup": "The ports of this ENI and protocol where every record was rejected (a blocked scan), merged: the lowest and highest port and how many, with the packets, bytes and records added up and the distinct public sources across them. Ports with accepted traffic and sensitive ports keep rows of their own and are not counted here. Open in search shows exactly its records."
   },
   "discovery": {
     "on": "On: the rule checks the device on a schedule and adds sensors for new objects. Objects no longer found are paused and kept.",
