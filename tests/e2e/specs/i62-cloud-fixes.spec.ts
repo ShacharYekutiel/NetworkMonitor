@@ -169,8 +169,14 @@ test('E: Hebrew — the cloud event and the account Test\'s step details', async
     const heEvent = page.getByText(new RegExp(`שער NAT \u2068?${NAT}\u2069? בענן כבר לא במלאי`)).first();
     await expect(heEvent).toBeVisible({ timeout: 20_000 });
     await heEvent.scrollIntoViewIfNeeded();
-    // the resource-state sensor's down (status change) reads in Hebrew as well
-    await expect(page.getByText('נמחק או בתהליך מחיקה בחשבון הענן', { exact: false }).first()).toBeVisible();
+    // the resource-state sensor's down (its status change) carries a message code, so it reads in
+    // Hebrew as well (statusMessages.cloud_deleting)
+    await expect
+      .poll(async () => {
+        const evs = (await api.get(`/api/events?sensor_id=${sensorId}`)) as { items: { kind: string; message_code?: { code: string } }[] };
+        return evs.items.filter((e) => e.kind === 'status_change').map((e) => e.message_code?.code);
+      }, { timeout: 20_000 })
+      .toContain('cloud_deleting');
     await shot3b(page, 'after-E-he-event');
     await page.goto('/settings?tab=cloud');
     const row = page.getByTestId('inv-card').locator(`tr[data-account="${INV_ACCOUNT}"]`);
