@@ -316,7 +316,9 @@ async def test_refresh_now_api_and_viewer(rt: Runtime, lab: Any, viewer: httpx.A
     r = await c.post("/api/cloud/refresh", json=one)
     assert r.status_code == 202 and r.json() == {"started": True}
     s = (await viewer.get("/api/cloud/status")).json()
-    assert next(x for x in s["accounts"] if x["id"] == acct["id"])["queued"] is True
+    a = next(x for x in s["accounts"] if x["id"] == acct["id"])
+    # queued, or already taken by the woken loop ([1.11 cloud fixes] C)
+    assert a["queued"] or a["running"] or a["last_refresh"]
     # [1.11 cloud fixes] C: the request wakes the loop, which runs it at once (autorun off:
     # nothing else); no wait for its 30 s tick
     for _ in range(200):
