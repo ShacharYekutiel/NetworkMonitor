@@ -13,6 +13,8 @@ tests/
 │   ├── lib/lab2b.ts     Phase 2b-1: test clock, backend restart, lab component control, toggle targets
 │   ├── lib/lab2b2.ts    Phase 2b-2: port lab setup (idempotent), refresh waits, search, user template dir, i18n
 │   └── specs/           01-… 37-… (run in file order, one worker)
+├── upgrade/             [1.11 F] upgrade_110.py: 1.10.0 with data -> 1.11 in place, refusals, forced downgrade
+│                        (see upgrade/README.md)
 └── sim/
     ├── lab.sh                Phase 2a lab launcher (start/stop/status/env)
     ├── snmp_agent.py         snmpsim launcher (--host/--port/--data; prints READY)
