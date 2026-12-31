@@ -336,7 +336,9 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
         expect(o.risk.digest, 'the digest sent is the one stored').toBe(body.digest);
         break;
       }
-      await expect(acc.getByTestId('ex-accept-changed')).toBeVisible();
+      // the marker is an empty span inside the warning banner (shown only when `changed`): attached,
+      // as i15's vs-bind-priv-changed; an empty element is never "visible" to Playwright
+      await expect(acc.getByTestId('ex-accept-changed')).toBeAttached();
       await expect(acc.getByTestId('ex-accept-do')).toBeDisabled();
       await acc.getByRole('checkbox').check();
     }
