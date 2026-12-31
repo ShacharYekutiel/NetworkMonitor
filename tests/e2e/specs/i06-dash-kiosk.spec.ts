@@ -152,6 +152,8 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
       const dlg = page.getByRole('dialog');
       await expect(dlg.getByTestId('kiosk-rotation')).toBeVisible();
       const add = dlg.getByTestId('rotation-add');
+      // the dashboards list loads after the dialog opens: wait for it before reading the options
+      await expect(add.locator('option', { hasText: 'qa-i06 B' })).toBeAttached();
       const offered = await add.locator('option').allTextContents();
       expect(offered).toContain('qa-i06 A');
       expect(offered).toContain('qa-i06 B');
