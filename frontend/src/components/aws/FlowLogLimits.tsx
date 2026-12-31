@@ -26,6 +26,8 @@ type LimitsForm = {
   /** [1.10.0 search, exposure] the view's toggle and its sensitive ports (as typed) */
   exposureOn: boolean;
   ports: string;
+  /** [1.11 exposure rollup] blocked scans merged per ENI and protocol (OFF by default) */
+  rollupOn: boolean;
 };
 
 const V4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\/(\d{1,2})$/;
@@ -57,6 +59,7 @@ function toForm(s: Settings, defs: FlowLogLimitDef[]): LimitsForm {
     nums,
     requireTest: rt === undefined ? true : rt === true,
     exposureOn: settingValue(s, 'flows_exposure_enabled') === true,
+    rollupOn: settingValue(s, 'cloud_traffic_exposure_reject_rollup') === true,
     ports: (Array.isArray(ports) ? (ports as number[]) : EXPOSURE_SENSITIVE_PORTS).join(', '),
     blocks: Array.isArray(blocks)
       ? (blocks as Block[]).map((b) => ({ name: b.name ?? '', cidr: b.cidr ?? '' }))
@@ -123,6 +126,7 @@ export function FlowLogLimits({
             ? {
                 flows_exposure_enabled: x.exposureOn,
                 cloud_traffic_exposure_sensitive_ports: parsePortList(x.ports) ?? [],
+                cloud_traffic_exposure_reject_rollup: x.rollupOn,
               }
             : {}),
         }) as unknown as SettingsInput,
@@ -191,6 +195,15 @@ export function FlowLogLimits({
                   data-testid="exposure-ports"
                 />
               </Field>
+              <div data-testid="exposure-rollup">
+                <Checkbox
+                  label={t('awsFlow.limits.exposureRollup')}
+                  checked={v.rollupOn}
+                  onChange={(c) => set((x) => ({ ...x, rollupOn: c }))}
+                  help="help.awsFlowLimits.cloud_traffic_exposure_reject_rollup"
+                />
+              </div>
+              <p className="text-xs text-ink-muted">{t('awsFlow.limits.exposureRollupHint')}</p>
             </div>
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

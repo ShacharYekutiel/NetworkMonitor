@@ -256,6 +256,15 @@ LIMITS: dict[str, tuple[int, int, int, str]] = {
         'public source addresses listed per exposure row (the rest are counted as "and K '
         'more", never dropped silently); each is a row of the answer and the CSV',
     ),
+    # [1.11 exposure rollup] blocked scans: one row per ENI and protocol (with the toggle below)
+    "cloud_traffic_exposure_rollup_min_ports": (
+        10,
+        2,
+        65_535,
+        "rejected-only ports of one ENI and protocol before they are merged into one row: a "
+        "client that hits a few closed ports stays visible port by port, a port scan touches "
+        "many ports and would otherwise fill the row cap (cloud_traffic_search_page_max)",
+    ),
     # [1.10.0] former constants of the filter language and the name lookup (no hidden ceilings)
     "cloud_traffic_filter_errors_max": (
         20,
@@ -300,6 +309,13 @@ EXTRA_REASONS = {
         "rows on these ports (TCP / UDP / SCTP) are marked sensitive and listed first: remote "
         "administration, file sharing and databases should not be reachable from the Internet"
     ),
+    "cloud_traffic_exposure_reject_rollup": (
+        "the exposure view merges the rejected-only ports of one ENI and protocol into one row "
+        "(port range and port count) once there are cloud_traffic_exposure_rollup_min_ports of "
+        "them, so a blocked port scan does not fill the row cap; accepted traffic and sensitive "
+        "ports stay per port. OFF by default: with it OFF the view, its API and its CSV stay as "
+        "before"
+    ),
 }
 
 DEFAULTS: dict[str, Any] = {
@@ -309,6 +325,8 @@ DEFAULTS: dict[str, Any] = {
     # [1.10.0 search, exposure] the view's toggle (OFF by default) and its sensitive ports
     "flows_exposure_enabled": False,
     "cloud_traffic_exposure_sensitive_ports": list(EXPOSURE_SENSITIVE_PORTS),
+    # [1.11 exposure rollup] blocked scans merged per ENI and protocol, OFF by default
+    "cloud_traffic_exposure_reject_rollup": False,
 }
 KEYS = tuple(DEFAULTS)
 
@@ -411,6 +429,11 @@ class FlowLogSettingsMixin(BaseModel):
         default=None, max_length=MAX_SENSITIVE_PORTS
     )
     cloud_traffic_exposure_top_sources: int | None = _bounded("cloud_traffic_exposure_top_sources")
+    # [1.11 exposure rollup]
+    cloud_traffic_exposure_reject_rollup: bool | None = None
+    cloud_traffic_exposure_rollup_min_ports: int | None = _bounded(
+        "cloud_traffic_exposure_rollup_min_ports"
+    )
     # [1.10.0] former constants
     cloud_traffic_filter_errors_max: int | None = _bounded("cloud_traffic_filter_errors_max")
     cloud_traffic_filter_candidates_max: int | None = _bounded(

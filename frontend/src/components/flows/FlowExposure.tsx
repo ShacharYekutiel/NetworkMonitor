@@ -5,6 +5,9 @@
 // last seen and the top sources ("and K more"). "Open in search" puts the row's exact filter in the
 // search (Top tab, same range); "Save filter" saves it with the saved-filters dialog. Rendered only
 // while `flows_exposure_enabled` is ON (FlowsPage leaves the tab out otherwise: no request).
+// [1.11 exposure rollup] While `cloud_traffic_exposure_reject_rollup` is ON a row may merge the
+// rejected-only ports of one ENI and protocol (a blocked scan): the range and the port count with
+// a tag and its (i); OFF: the answer has no `rollup` and every row is as before.
 import { useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
@@ -12,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
 import type { ExposureAction, ExposureItem } from '../../api/types';
 import { useAuth } from '../../hooks/auth';
-import { formatDateTime } from '../../lib/format';
+import { formatDateTime, formatNumber } from '../../lib/format';
 import { formatBytes, formatCount } from '../../lib/flows';
 import type { FlowUrl } from '../../lib/flowFilter';
 import { HelpTip } from '../HelpTip';
@@ -38,6 +41,7 @@ function Row({ it, onOpen }: { it: ExposureItem; onOpen: (q: string) => void }) 
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const proto = it.protocol_name ?? String(it.protocol);
+  const roll = it.rollup ?? null;
   const listId = `exposure-top-${it.target.eni}-${it.protocol}-${it.port}`;
   const noQ = it.search_q
     ? undefined
@@ -50,6 +54,7 @@ function Row({ it, onOpen }: { it: ExposureItem; onOpen: (q: string) => void }) 
       data-port={it.port}
       data-protocol={it.protocol}
       data-sensitive={it.sensitive}
+      data-rollup={roll ? roll.ports : undefined}
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         {it.sensitive && <SensitiveTag />}
@@ -63,11 +68,28 @@ function Row({ it, onOpen }: { it: ExposureItem; onOpen: (q: string) => void }) 
             {it.target.eni}
           </bdi>
         </span>
-        <span className={cx(TAG, TAG_TONE.neutral)} data-testid="exposure-port">
-          <bdi dir="ltr">
-            {it.port}/{proto}
-          </bdi>
-        </span>
+        {roll ? (
+          <span className="inline-flex items-center gap-1" data-testid="exposure-rollup">
+            <span className={cx(TAG, TAG_TONE.neutral)} data-testid="exposure-port">
+              <bdi dir="ltr">
+                {roll.port_from}–{roll.port_to}/{proto}
+              </bdi>{' '}
+              {t('awsFlow.exposure.rollupPorts', { n: formatNumber(roll.ports, 0) })}
+            </span>
+            <span className={cx(TAG, TAG_TONE.neutral)}>{t('awsFlow.exposure.rollupTag')}</span>
+            <HelpTip
+              helpKey="help.flowsExposure.rollup"
+              fieldId="flow-exposure"
+              label={t('awsFlow.exposure.rollupTag')}
+            />
+          </span>
+        ) : (
+          <span className={cx(TAG, TAG_TONE.neutral)} data-testid="exposure-port">
+            <bdi dir="ltr">
+              {it.port}/{proto}
+            </bdi>
+          </span>
+        )}
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-5">
         <div>
@@ -266,6 +288,18 @@ export function FlowExposure({
               label={t('awsFlow.exposure.legendSearch')}
             />
           </span>
+          {d?.reject_rollup && (
+            <span className="inline-flex items-center gap-1" data-testid="exposure-legend-rollup">
+              {t('awsFlow.exposure.legendRollup', { n: formatCount(d.reject_rollup.min_ports) })}
+              <HelpTip
+                helpKey="help.awsFlowLimits.cloud_traffic_exposure_reject_rollup"
+                fieldId="flow-exposure"
+                label={t('awsFlow.exposure.legendRollup', {
+                  n: formatCount(d.reject_rollup.min_ports),
+                })}
+              />
+            </span>
+          )}
         </p>
         {q.isLoading && <Loading />}
         <ErrorBox error={q.error} className="m-3" />

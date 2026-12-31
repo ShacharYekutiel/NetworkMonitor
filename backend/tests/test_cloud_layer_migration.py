@@ -601,4 +601,6 @@ def test_frozen_settings_list_is_the_110_code() -> None:
     code |= {k for k in svc.DEFAULTS if k in ("cloud_change_retention_days",
                                                   "cloud_deleted_keep_days")}  # fmt: skip
     code -= {"cloud_inventory_devices_enabled"}  # [1.11 stage I] new, not renamed
+    # [1.11 exposure rollup] new keys, not renamed
+    code -= {"cloud_traffic_exposure_reject_rollup", "cloud_traffic_exposure_rollup_min_ports"}
     assert new == code
