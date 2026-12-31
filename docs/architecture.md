@@ -11518,7 +11518,7 @@ every downgrade exact, refused while 1.11-only data exists unless `NETMON_FORCE_
   `discovery`); a linked sensor carries `link_id`, `item_key` and `overrides` (`netmon/links/schema1.py`,
   `schema2.py`, `keys.py`, `thresholds.py`: a NULL threshold follows the template). `origin` is still written
   (dual-write) so a downgrade is exact. The upgrade report is `upgrade_reports` (`netmon/links/report.py`,
-  `GET /api/upgrade-report`). In the UI the object is a "template link" (stage F); the API keeps `/api/bindings`.
+  `GET /api/upgrade-report`, shown on the admin page `/upgrade-report`). In the UI the object is a "template link" (stage F); the API keeps `/api/bindings`.
 - **Device kind and the Templates tab (stage B)** — `devices.kind` / `kind_source` / `kind_detected`
   (`netmon/links/kind.py`), the per-kind sensor catalogue (`links/catalog.py`, `sensor_kinds.py`) and the device's
   links and the unlink that keeps, pauses or removes the sensors after a preview (`links/device_links.py`,

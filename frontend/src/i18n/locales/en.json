@@ -8593,6 +8593,56 @@
       "Linux over SSH": "Linux over SSH",
       "Redfish": "Redfish",
       "IPMI": "IPMI"
+    },
+    "upgrade_links": "Upgrade to {{version}}: {{total}} template links ({{device_templates}} device templates, {{service_templates}} service templates), {{standalone}} template sensors stay standalone, {{paused}} links paused. Nothing was started or stopped. Admins: see the upgrade report.",
+    "upgrade_kinds": "Upgrade to {{version}}: {{count}} devices have a device kind that could not be decided (their discovered class and their server kind disagree); they show as unknown until a kind is chosen. Nothing was started or stopped. Admins: see the upgrade report.",
+    "upgrade_protections": "Upgrade to {{version}}: the protections were merged (13 -> 8). {{count}} areas keep the setting they had because it was turned off: {{areas}}. Nothing was started or stopped. Admins: see Settings > Protections.",
+    "upgrade_holds_both": "Upgrade to {{version}}: the area switches were removed. {{links}} template links and {{sensors}} detached sensors on {{device}} collected nothing in 1.10 (their area was off) and stay paused. Resume them to collect.",
+    "upgrade_holds_links": "Upgrade to {{version}}: the area switches were removed. {{links}} template links on {{device}} collected nothing in 1.10 (their area was off) and stay paused. Resume them to collect.",
+    "upgrade_holds_sensors": "Upgrade to {{version}}: the area switches were removed. {{sensors}} detached sensors on {{device}} collected nothing in 1.10 (their area was off) and stay paused. Resume them to collect."
+  },
+  "upgradeReport": {
+    "title": "Upgrade report ({{version}})",
+    "when": "Written by the upgrade on {{at}}",
+    "intro": "What the upgrade to 1.11 did to this installation. Nothing was started or stopped: every sensor kept its state, interval and thresholds. This page only reads the report.",
+    "none": "No upgrade report: this installation was not upgraded from 1.10, or the upgrade had nothing to report.",
+    "summary": "Summary",
+    "linksCreated": "Template links created",
+    "linksCreatedValue": "{{count}} ({{device}} device templates, {{service}} service templates)",
+    "standalone": "Template sensors left standalone",
+    "pausedLinks": "Paused links",
+    "areaHolds": "Paused because their area switch was removed",
+    "discovery": "Discovery",
+    "discoveryValue": "{{rules}} rules, {{objects}} objects",
+    "notMapped": "Template syncs not carried over",
+    "ambiguousKinds": "Devices with an undecided kind",
+    "protectionExceptions": "Areas that keep a protection setting",
+    "cmdletsAccepted": "Exchange management cmdlets kept on",
+    "detachedSensor": "Detached sensor",
+    "open": "Open the upgrade report",
+    "openProtections": "Open the protections",
+    "col": {
+      "device": "Device",
+      "template": "Template",
+      "sensors": "Sensors",
+      "sensor": "Sensor",
+      "reason": "Why",
+      "what": "What",
+      "area": "Area",
+      "class": "Discovered class",
+      "serverKind": "Server kind",
+      "protection": "Protection",
+      "from": "1.10 setting"
+    },
+    "reason": {
+      "no_identity": "The template cannot tell which item the sensor is",
+      "template_missing": "The template is no longer installed",
+      "template_conflict": "The template no longer matches the device",
+      "duplicate_item": "Another sensor of the same item is in the link",
+      "detached": "Detached from its template in 1.10",
+      "link_missing": "Its template link no longer exists",
+      "paused": "Paused in 1.10",
+      "feature_off": "Its area was off in 1.10 ({{area}})"
     }
   }
 }

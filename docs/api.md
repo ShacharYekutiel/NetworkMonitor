@@ -9047,7 +9047,7 @@ The report of the upgrade to 1.11 (migration 0050). `404` when no report exists 
 | `protection_exceptions` | always empty until stage D |
 | `discovery` | `{rules, objects, sync_not_mapped}`: counts |
 
-Names and ids only; no configuration values or secrets. One `system` event (counts only) is written when there is something to report.
+Names and ids only; no configuration values or secrets. One `system` event (counts only) is written when there is something to report. [1.11 F] The UI shows the report on the admin page `/upgrade-report` (en / he; "No upgrade report" on `404`), linked from that event.
 | `device_kinds` | [1.11 stage B] `{ambiguous: {count, items}}`: devices whose two 1.10 fields contradicted each other; migration 0051 set their kind to `unknown`. Each item is `{device_id, device_name, infra_kind, device_class}` |
 
 ## [1.11 stage B] Sensor per service, one binding
@@ -9848,10 +9848,16 @@ as it is). Codes (en text = the stored text; `{x}` = a parameter):
 - `include_summary`: Template {template} on {device}: {parts}
 - `part_not_included`: {template} is no longer included: {count} sensors paused and kept
 - `part_included_again`: {template} is included again: {count} sensors resumed
+- `upgrade_links` (kind `system`): Upgrade to {version}: {total} template links ({device_templates} device templates, {service_templates} service templates), {standalone} template sensors stay standalone, {paused} links paused. Nothing was started or stopped. Admins: see the upgrade report.
+- `upgrade_kinds` (kind `system`): Upgrade to {version}: {count} devices have a device kind that could not be decided (their discovered class and their server kind disagree); they show as unknown until a kind is chosen. Nothing was started or stopped. Admins: see the upgrade report.
+- `upgrade_protections` (kind `system`): Upgrade to {version}: the protections were merged (13 -> 8). {count} areas keep the setting they had because it was turned off: {areas}. Nothing was started or stopped. Admins: see Settings > Protections.
+- `upgrade_holds_both` / `upgrade_holds_links` / `upgrade_holds_sensors` (kind `system`): Upgrade to {version}: the area switches were removed. {links} template links and {sensors} detached sensors / {links} template links / {sensors} detached sensors on {device} collected nothing in 1.10 (their area was off) and stay paused. Resume them to collect.
 
 `sync_summary`, `interfaces_summary` (kind `infra_sync`) and `include_summary` (kind `system`) carry
 `params.parts`: a list of `part_*` codes, joined with ", " (`include_summary`: "; "). A summary with any part
-that is not in the list gets no code. `resource_type` and `collector` are names the UI translates too
+that is not in the list gets no code. The `upgrade_*` codes are the upgrade's own events (migrations 0050,
+0051, 0053, written once); the UI links `upgrade_links` / `upgrade_kinds` to the upgrade report page
+(`/upgrade-report`, admins) and `upgrade_protections` to the protections on Settings › Features. `resource_type` and `collector` are names the UI translates too
 (`statusMessages.cloudNoun.*`, `statusMessages.collectorName.*`). The en / he texts are
 `frontend/src/i18n/locales/{en,he}.json` `statusMessages`; a backend test checks that the English equals the
 server's text for every code.

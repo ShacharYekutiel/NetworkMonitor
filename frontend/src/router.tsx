@@ -26,6 +26,7 @@ import { TopologyPage } from './pages/TopologyPage';
 import { FindPage } from './pages/FindPage';
 import { LogsPage } from './pages/LogsPage';
 import { AuditPage } from './pages/AuditPage';
+import { UpgradeReportPage } from './pages/UpgradeReportPage'; // [1.11 F]
 import { OperationsPage } from './pages/OperationsPage';
 import { TokensPage } from './pages/TokensPage';
 import { ConfigBackupsPage } from './pages/ConfigBackupsPage';
@@ -232,6 +233,14 @@ export function AppRoutes() {
           element={
             <AdminOnly>
               <AuditPage />
+            </AdminOnly>
+          }
+        />
+        <Route
+          path="upgrade-report"
+          element={
+            <AdminOnly>
+              <UpgradeReportPage />
             </AdminOnly>
           }
         />

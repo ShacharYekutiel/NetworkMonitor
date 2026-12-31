@@ -22,8 +22,9 @@ the template item it came from; the template owns the definition and the sensor 
 - **Thresholds follow the template.** A threshold left empty on a sensor follows the template; one you set is your
   own and survives upgrades. The same rule for both template kinds.
 - **Upgrade report.** The upgrade writes one admin event with the counts and keeps a report
-  (`GET /api/upgrade-report`): the links it created, template sensors it left standalone (with the reason), paused
-  links, protection exceptions, discovery counts and devices whose kind was ambiguous. Names and ids only.
+  (`GET /api/upgrade-report`, shown on the admin page `/upgrade-report`): the links it created, template sensors
+  it left standalone (with the reason), paused links, protection exceptions, discovery counts and devices whose
+  kind was ambiguous. Names and ids only.
 - The API keeps its names: a template link is a row of `/api/bindings` (`template_bindings`); the UI says
   "template link" everywhere (see *Names* below).
 
@@ -123,6 +124,10 @@ changes until a file does.
 - **A binding-list parameter** whose template is not offered says so by the template's name.
 - **`/api/flows/top/*` and `/api/flows/series`:** the largest `limit` is the setting `flow_top_limit_max` (default
   100, the old fixed bound; 10–5000), with its field and help on Settings › Flows.
+- **The upgrade report page** (`/upgrade-report`, admins, en / he): the links the upgrade created, sensors left
+  standalone with the reason, paused links, links paused because their area switch was removed, devices whose kind
+  was undecided, protection exceptions and discovery counts, each device linked. The upgrade's own events
+  ("Upgrade to 1.11: …") are shown in the viewer's language and link to it (or to the protections).
 - **Phones:** the Connection profiles card title no longer overlaps its Columns button at 390 px.
 - Help (i) on the IPMI test's port field and on the template's instance-list field.
 
@@ -207,7 +212,9 @@ would lose; `NETMON_FORCE_DOWNGRADE=1` goes back anyway:
 Everything outside NetworkMonitor was **simulated**: no real AWS account (the repository's fake AWS and fixtures),
 no real BMC (Redfish and IPMI simulators), no real Hyper-V host (a WinRM simulator), no real Linux server over SSH
 beyond the SSH simulator, and no real switch or access point (snmpsim and the lab simulators). The upgrade from
-1.10.0 was tested with seeded 1.10 data on TimescaleDB and plain PostgreSQL.
+1.10.0 was tested with seeded 1.10 data on TimescaleDB and plain PostgreSQL by the committed script
+`tests/upgrade/upgrade_110.py` (seeded through the 1.10.0 API; credentials checked against the simulators; the
+downgrade refusals and the forced downgrade included).
 
 ---
 
@@ -224,7 +231,7 @@ beyond the SSH simulator, and no real switch or access point (snmpsim and the la
 תבנית התקן (סכמה 1) ותבנית שירות (סכמה 2) מקושרות עכשיו להתקן באותה דרך: **קישור תבנית**, אחד לכל התקן, תבנית
 ומופע. חיישן שהגיע מתבנית זוכר את הקישור שלו; התבנית מחזיקה את ההגדרה, והחיישן שומר רק את מה ששיניתם. סף שנשאר ריק
 בחיישן הולך אחרי התבנית; סף שקבעתם נשאר שלכם גם אחרי עדכון. השדרוג כותב אירוע אחד למנהל ושומר דוח
-(`GET /api/upgrade-report`).
+(`GET /api/upgrade-report`, מוצג בדף `/upgrade-report` למנהלים).
 
 ## חיישן לכל שירות, סוג התקן אחד (שלב B)
 
@@ -273,6 +280,9 @@ beyond the SSH simulator, and no real switch or access point (snmpsim and the la
 - **שמות:** "קישור תבנית" בכל הממשק (קישור תבנית / ניתוק); כרטיס התכונות נקרא "לוחות מחוונים, ענן ואוספי שרתים".
 - **ייבוא לוח מחוונים:** "רכיב דורש תכונה כבויה (הגדרות › תכונות)", גם כשרכיב האיסוף של תבנית כבוי.
 - **`/api/flows/top/*` ו-`/api/flows/series`:** ה-`limit` המרבי הוא ההגדרה `flow_top_limit_max` ‏(ברירת מחדל 100).
+- **דף דוח השדרוג** (`/upgrade-report`, למנהלים, בעברית ובאנגלית): קישורי התבניות שהשדרוג יצר, חיישנים שנשארו
+  עצמאיים והסיבה, קישורים מושהים, קישורים שהושהו כי מתג התחום הוסר, התקנים שסוגם לא הוכרע, חריגי הגנות ומוני
+  הגילוי, וכל התקן מקושר. אירועי השדרוג ("שדרוג לגרסה 1.11: …") מוצגים בשפת המשתמש ומקשרים לדף (או להגנות).
 - **טלפון:** הכותרת של כרטיס פרופילי החיבור לא מסתירה עוד את כפתור העמודות ב-390 פיקסלים.
 
 ## הערות שדרוג
@@ -287,4 +297,6 @@ beyond the SSH simulator, and no real switch or access point (snmpsim and the la
   התקן ענן מקושר או רשומת זרימה גולמית; 0054: הגדרת פורט שנזכרת לפורט שלא נראה; 0053, ‏0051, ‏0050: מה שרק 1.11
   יצרה); ‏`NETMON_FORCE_DOWNGRADE=1` חוזר בכל זאת.
 - **מגבלות הבדיקה:** כל מה שמחוץ ל-NetworkMonitor היה **מדומה**: בלי חשבון AWS אמיתי, בלי BMC, ‏Hyper-V, מתג או
-  נקודת גישה אמיתיים. השדרוג מ-1.10.0 נבדק עם נתוני 1.10 על TimescaleDB ועל PostgreSQL רגיל.
+  נקודת גישה אמיתיים. השדרוג מ-1.10.0 נבדק עם נתוני 1.10 על TimescaleDB ועל PostgreSQL רגיל, בסקריפט
+  `tests/upgrade/upgrade_110.py` שנמצא במאגר (כולל בדיקת הפרטים המוצפנים מול הסימולטורים, הסירובים לחזור ל-1.10 והחזרה
+  הכפויה).

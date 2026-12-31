@@ -284,6 +284,73 @@ def _split_parts(
     return None
 
 
+# The upgrade's own `system` events (migrations 0050, 0051, 0053): written once, in English, by
+# the migration; their codes carry the counts and names so the events list shows them in the
+# viewer's language. `{version}` is the release ("1.11"), `{areas}` the stored area keys.
+_UP = "Upgrade to {version}: "
+_UP_V = {"version": r"[0-9.]+"}
+_UP_HOLD = (
+    " on {device} collected nothing in 1.10 (their area was off) and stay paused. Resume them "
+    "to collect."
+)
+EVENT_TEXTS: tuple[Text, ...] = (
+    Text(
+        "upgrade_links",
+        _UP + "{total} template links ({device_templates} device templates, {service_templates} "
+        "service templates), {standalone} template sensors stay standalone, {paused} links "
+        "paused. Nothing was started or stopped. Admins: see the upgrade report.",
+        ("system",),
+        {
+            **_UP_V,
+            **{
+                k: _NUM
+                for k in ("total", "device_templates", "service_templates", "standalone", "paused")
+            },
+        },
+    ),
+    Text(
+        "upgrade_kinds",
+        _UP + "{count} devices have a device kind that could not be decided (their discovered "
+        "class and their server kind disagree); they show as unknown until a kind is chosen. "
+        "Nothing was started or stopped. Admins: see the upgrade report.",
+        ("system",),
+        {**_UP_V, "count": _NUM},
+    ),
+    Text(
+        "upgrade_protections",
+        _UP + "the protections were merged (13 -> 8). {count} areas keep the setting they had "
+        "because it was turned off: {areas}. Nothing was started or stopped. Admins: see "
+        "Settings > Protections.",
+        ("system",),
+        {**_UP_V, "count": _NUM, "areas": ".+"},
+    ),
+    Text(
+        "upgrade_holds_both",
+        _UP + "the area switches were removed. {links} template links and {sensors} detached "
+        "sensors" + _UP_HOLD,
+        ("system",),
+        {**_UP_V, "links": _NUM, "sensors": _NUM},
+    ),
+    Text(
+        "upgrade_holds_links",
+        _UP + "the area switches were removed. {links} template links" + _UP_HOLD,
+        ("system",),
+        {**_UP_V, "links": _NUM},
+    ),
+    Text(
+        "upgrade_holds_sensors",
+        _UP + "the area switches were removed. {sensors} detached sensors" + _UP_HOLD,
+        ("system",),
+        {**_UP_V, "sensors": _NUM},
+    ),
+)
+
+
+@cache
+def _event_patterns() -> tuple[tuple[Text, re.Pattern[str]], ...]:
+    return tuple((t, _compile(t)) for t in EVENT_TEXTS)
+
+
 def event_code(kind: str | None, message: str | None) -> Code | None:
     """`Event.message_code` of a stored event: a sensor status change carries the sensor's
     message (any-sensor texts only: the event has no sensor type), a sync summary its parts."""
@@ -294,6 +361,9 @@ def event_code(kind: str | None, message: str | None) -> Code | None:
             if not t.types and (m := rx.match(message)) is not None:
                 return {"code": t.code, "params": _params(t, m)}
         return None
+    for t, rx in _event_patterns():
+        if kind in t.types and (m := rx.match(message)) is not None:
+            return {"code": t.code, "params": _params(t, m)}
     for s, rx, part_rx in _summary_rx():
         if kind not in s.kinds or (m := rx.match(message)) is None:
             continue
@@ -307,7 +377,7 @@ def event_code(kind: str | None, message: str | None) -> Code | None:
 def all_codes() -> dict[str, str]:
     """Every code with its English text (`{name}` parameters): the frontend's catalogue must say
     exactly this in English (tests)."""
-    out = {t.code: t.en for t in TEXTS}
+    out = {t.code: t.en for t in (*TEXTS, *EVENT_TEXTS)}
     for s in SUMMARIES:
         out[s.code] = s.head + "{parts}"
         out.update({p.code: p.en for p in s.parts})

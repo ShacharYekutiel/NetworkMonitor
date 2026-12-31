@@ -311,3 +311,79 @@ async def test_flows_limit_floor_unchanged(
 ) -> None:
     await admin.put("/api/settings", json={"feature_flows_enabled": True})
     assert (await admin.get(TOPS[0], params={"limit": limit})).status_code == 422
+
+
+class _RecordingBind:
+    """A stand-in for the migration's connection: records every `message` the event writers
+    insert (the real code path of the migrations, no database)."""
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def execute(self, _sql: object, params: object = None) -> object:
+        if isinstance(params, dict) and "m" in params:
+            self.messages.append(str(params["m"]))
+
+        class _R:
+            rowcount = 1
+
+            @staticmethod
+            def scalar() -> int:
+                return 1
+
+        return _R()
+
+
+def _migration(name: str) -> object:
+    import importlib.util
+
+    path = ROOT / "backend/netmon/migrations/versions" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"_mig_{name}", path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_upgrade_events_have_codes() -> None:
+    """[1.11 F] The upgrade's own `system` events (0050, 0051, 0053), as the migrations write
+    them, read back as a code with their counts and names (the events list shows them in the
+    viewer's language)."""
+    bind = _RecordingBind()
+    m50 = _migration("0050_template_links")
+    links = [{"schema": 1}, {"schema": 1}, {"schema": 2}]
+    m50._finish(bind, {"links_created": links, "standalone": [{}], "paused_links": []})  # type: ignore[attr-defined]
+    m51 = _migration("0051_device_kind")
+    m51._report(bind, [{"device_id": 1}, {"device_id": 2}])  # type: ignore[attr-defined]
+    m53 = _migration("0053_fewer_toggles")
+    holds = [
+        {"device_id": 1, "device_name": "sql-01", "kind": "link"},
+        {"device_id": 1, "device_name": "sql-01", "kind": "sensor"},
+        {"device_id": 2, "device_name": "vc-01", "kind": "link"},
+        {"device_id": 3, "device_name": "fs-01", "kind": "sensor"},
+    ]
+    exc = [{"area": "sql", "from_key": "infra_sql_x"}]
+    report = {"stage_d_event_ids": [], "protection_exceptions": exc, "area_holds": holds}
+    m53._events(bind, report)  # type: ignore[attr-defined]
+    got = [sc.event_code("system", m) for m in bind.messages]
+    assert [g["code"] if g else None for g in got] == [
+        "upgrade_links",
+        "upgrade_kinds",
+        "upgrade_protections",
+        "upgrade_holds_both",
+        "upgrade_holds_links",
+        "upgrade_holds_sensors",
+    ], bind.messages
+    assert got[0]["params"] == {  # type: ignore[index]
+        "version": "1.11",
+        "total": 3,
+        "device_templates": 2,
+        "service_templates": 1,
+        "standalone": 1,
+        "paused": 0,
+    }
+    assert got[1]["params"] == {"version": "1.11", "count": 2}  # type: ignore[index]
+    assert got[2]["params"]["areas"] == "sql (infra_sql_x)"  # type: ignore[index]
+    assert got[3]["params"] == {"version": "1.11", "links": 1, "sensors": 1, "device": "sql-01"}  # type: ignore[index]
+    # only as a `system` event
+    assert sc.event_code("info", bind.messages[0]) is None
