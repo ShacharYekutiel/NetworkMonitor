@@ -517,8 +517,12 @@ async def test_background_run_and_export_slots(rt: Runtime, ops: OperationsServi
 
     c = await ops.start(user_id=uid, kind="sensors.bulk_delete")
     await ops.run(c, boom)
-    await asyncio.sleep(0.1)
-    r = await row(rt, c.id)
+    # poll for the stored failure: a fixed short sleep was not always enough on a loaded CI runner
+    for _ in range(100):
+        r = await row(rt, c.id)
+        if r.state != "running":
+            break
+        await asyncio.sleep(0.05)
     assert (r.state, r.error_code, r.error) == ("failed", "internal", "RuntimeError")
 
 
