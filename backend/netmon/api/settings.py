@@ -142,6 +142,9 @@ async def put_settings(body: SettingsPut, _: Admin, rt: RT, session: DB, ctx: Au
     await flow_settings.after_put(rt, current, values)  # [3] flows
     await flowlog_settings.after_put(rt, current, values)  # [1.10.0] part 2
     await infra_settings.after_put(rt, current, values)  # [infra-F0] template re-validation
+    from netmon.cloud import devices as cloud_devices
+
+    await cloud_devices.after_put(rt, current, values)  # [1.11 cloud fixes] C: refresh now
     security_svc.apply(rt, values)  # [1.4.1] cached policy + egress filter
     rt.hub.configure(values)  # [ws-burst] open sockets follow at once
     poll_guard.configure(values)  # [1.10.0] ש7: the next check / API read follows at once

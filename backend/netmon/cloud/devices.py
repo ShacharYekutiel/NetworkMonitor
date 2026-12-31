@@ -21,9 +21,15 @@ only the stored inventory (`cloud_resources`); never a cloud call, never a senso
 - A resource no longer in the inventory (deleted, or its region / account no longer read, or in
   a state of `GONE_STATES`: an instance shutting down / terminated, a NAT gateway deleting /
   deleted / failed, a transit gateway deleting / deleted, a VPN connection deleted) →
-  `gone_at`, its device paused (`enabled` false) with one event; never deleted. When it comes
-  back, `gone_at` is cleared and one event says so; the device stays paused (nothing starts by
-  itself).
+  `gone_at` with one event; never deleted. [1.11 cloud fixes] A (a protection: always ON with
+  this setting): every enabled `cloud_resource_state` sensor that watches the resource, on any
+  device, is checked at once through the normal check path (`processor.persist`: the status
+  change event, the alert rules, the status counts) and goes down with "deleted / not found in
+  the cloud account". The linked device is paused (`enabled` false) only when it has no enabled
+  sensor: a paused device discards its checks and counts as `paused`, which would hide the
+  alert; a device with a sensor stays active so its down stands and stays visible (an admin
+  pauses or deletes it once the deletion is handled). When the resource comes back, `gone_at`
+  is cleared and one event says so; a paused device stays paused (nothing starts by itself).
 - Bounded: one batch of `BATCH` resources per statement round; 2 000 instances are a few
   queries (tested)."""
 
@@ -34,6 +40,8 @@ import logging
 from typing import Any
 
 from sqlalchemy import text
+
+from netmon.cloud import texts
 
 log = logging.getLogger("netmon.cloud.devices")
 
@@ -163,6 +171,7 @@ async def sync_account(rt: Any, provider: str, account_id: str) -> dict[str, int
     from netmon.services import events as events_svc
 
     events: list[Any] = []
+    recheck: set[int] = set()
     async with rt.sessionmaker() as s:
         live = (
             (
@@ -211,14 +220,16 @@ async def sync_account(rt: Any, provider: str, account_id: str) -> dict[str, int
                 )
                 if k["gone_at"] is not None:
                     out["back"] += 1
+                    paused = await _device_paused(s, k["device_id"])
                     events.append(
                         await events_svc.add_event(
                             s, "system",
-                            f"Cloud {r['type']} {r['resource_id']} is back in the inventory; "
-                            "its device stays paused",
+                            texts.render("back_paused" if paused else "back",
+                                         type=r["type"], id=r["resource_id"])["en"],
                             device_id=k["device_id"],
                         )
                     )  # fmt: skip
+                    recheck.update(await watching(s, provider, account_id, key))
                 continue
             by_ip, by_name = await _candidates(s, ips, name)
             both = by_ip & by_name
@@ -255,21 +266,107 @@ async def sync_account(rt: Any, provider: str, account_id: str) -> dict[str, int
                 text("UPDATE cloud_devices SET gone_at = :now WHERE id = :id"),
                 {"now": now, "id": k["id"]},
             )
-            if k["device_id"] is not None:
+            sensors = await watching(s, provider, account_id, key)
+            recheck.update(sensors)
+            # [1.11 cloud fixes] A: a device whose sensors would show the deletion stays active
+            keep = k["device_id"] is not None and await _has_sensor(s, k["device_id"])
+            if k["device_id"] is not None and not keep:
                 await s.execute(
                     text("UPDATE devices SET enabled = false WHERE id = :d"), {"d": k["device_id"]}
                 )
+            code = "gone_kept" if keep else ("gone_paused" if k["device_id"] else "gone")
             events.append(
                 await events_svc.add_event(
-                    s, "system",
-                    f"Cloud {key[1]} {key[2]} is no longer in the inventory; its device is paused",
+                    s, "system", texts.render(code, type=key[1], id=key[2])["en"],
                     device_id=k["device_id"],
                 )
             )  # fmt: skip
         await s.commit()
     if events:
         events_svc.published(rt, events)
+    if recheck:
+        await check_now(rt, sorted(recheck))
     return out
+
+
+async def watching(
+    session: Any, provider: str, account_id: str, key: tuple[str, str, str]
+) -> set[int]:
+    """[1.11 cloud fixes] A: the enabled `cloud_resource_state` sensors (any device) that watch
+    the resource `key` = (location, type, resource_id) of the account (a sensor without a
+    location watches it in any location)."""
+    location, rtype, rid = key
+    rows = await session.execute(
+        text(
+            "SELECT id FROM sensors WHERE type = 'cloud_resource_state' AND enabled "
+            "AND coalesce(nullif(config->>'provider', ''), 'aws') = :p "
+            "AND config->>'resource_type' = :t AND config->>'account_id' = :a "
+            "AND config->>'resource_id' = :r "
+            "AND coalesce(nullif(config->>'location', ''), :g) = :g"
+        ),
+        {"p": provider, "t": rtype, "a": account_id, "r": rid, "g": location},
+    )
+    return {int(x[0]) for x in rows}
+
+
+async def _has_sensor(session: Any, device_id: int) -> bool:
+    return bool(
+        (
+            await session.execute(
+                text("SELECT EXISTS (SELECT 1 FROM sensors WHERE device_id = :d AND enabled)"),
+                {"d": device_id},
+            )
+        ).scalar()
+    )
+
+
+async def _device_paused(session: Any, device_id: int | None) -> bool:
+    if device_id is None:
+        return False
+    on = (
+        await session.execute(text("SELECT enabled FROM devices WHERE id = :d"), {"d": device_id})
+    ).scalar()
+    return on is False
+
+
+async def check_now(rt: Any, sensor_ids: list[int]) -> None:
+    """Run these sensors' checks now, each as the scheduler / "Run now" does (`execute_check` +
+    `persist`: status, status-change event, alerts). A paused sensor or device is skipped; a
+    failure is logged, never raised (the refresh goes on)."""
+    from netmon.models import Device, Sensor
+    from netmon.poller.processor import execute_check, persist
+    from netmon.services.sensors import build_context, effective_paused
+
+    for sid in sensor_ids:
+        try:
+            async with rt.sessionmaker() as s:
+                sensor = await s.get(Sensor, sid)
+                device = await s.get(Device, sensor.device_id) if sensor is not None else None
+                if sensor is None or device is None or effective_paused(sensor, device):
+                    continue
+                ctx = await build_context(s, sensor, device)
+            raw, duration, checked_at = await execute_check(ctx, getattr(rt, "semaphore", None))
+            await persist(rt, sid, raw, duration, checked_at)
+        except Exception:  # noqa: BLE001
+            log.exception("Check of cloud sensor %s after an inventory change failed", sid)
+
+
+async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> list[int]:
+    """[1.11 cloud fixes] C: the setting turned ON → every enabled account is refreshed now
+    (the existing "refresh now" queue: read-only, as the timed refresh), so the machines and
+    gateways appear without waiting for the interval. Returns the accounts queued."""
+    if before.get(SETTING) or not after.get(SETTING):
+        return []
+    collector = getattr(rt, "cloud", None)
+    if collector is None or not getattr(collector, "on", False):
+        return []  # cloud_inventory OFF: nothing runs (turning it ON refreshes anyway)
+    from netmon.cloud import accounts as accts
+
+    async with rt.sessionmaker() as s:
+        ids = [int(r["id"]) for r in await accts.list_rows(s) if r["enabled"]]
+    for i in ids:
+        collector.request(i)
+    return ids
 
 
 def row_out(r: Any, devices: dict[int, str]) -> dict[str, Any]:

@@ -4,14 +4,19 @@
 // existing device by themselves only when both the address and the name match one device; any
 // other match waits here: *Same device* joins it to the chosen candidate, *Separate device* gives
 // the cloud resource a device of its own. No sensor is ever created for a cloud device.
-import { useState, type FormEvent } from 'react';
+// [1.11 cloud fixes] B: a name-only match has one candidate: "Only the name matches", not "Several
+// devices match". C: turning the setting ON refreshes the inventory at once (the server queues it);
+// the card says "Refreshing…" while it runs, else when the next refresh is due.
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { endpointsAwsInventory, qkAwsInventory } from '../../api/endpointsAwsInventory';
 import type { Settings, SettingsInput } from '../../api/types';
-import type { CloudDevice } from '../../api/typesAwsInventory';
+import type { CloudDevice, CloudInventoryStatus } from '../../api/typesAwsInventory';
 import { useAuth } from '../../hooks/auth';
+import { formatDateTime } from '../../lib/format';
 import { cardAnchor } from '../../lib/settingsIndex';
+import { INVENTORY_POLL_MS, inventoryBusy } from '../aws/AwsInventoryCard';
 import { useSettingsForm } from '../features/common';
 import { ServerChangeNotice } from '../ServerChangeNotice';
 import { useToast } from '../toast';
@@ -21,6 +26,21 @@ const PENDING_PAGE = 50;
 
 function devicesOn(s: Settings): boolean {
   return (s as unknown as Record<string, unknown>).cloud_inventory_devices_enabled === true;
+}
+
+/** The reason shown for a pending match: `ambiguous` with one candidate is a name-only match. */
+export function reasonKey(d: Pick<CloudDevice, 'reason' | 'candidates'>): string {
+  if (d.reason === 'ambiguous' && d.candidates.length === 1) return 'name_only';
+  return d.reason ?? 'ambiguous';
+}
+
+/** The earliest next timed refresh of the enabled accounts (null when none is known). */
+function nextRefresh(s: CloudInventoryStatus | undefined): string | null {
+  const all = (s?.accounts ?? [])
+    .filter((a) => a.enabled && a.next_refresh)
+    .map((a) => a.next_refresh as string)
+    .sort();
+  return all[0] ?? null;
 }
 
 function PendingRow({ d }: { d: CloudDevice }) {
@@ -53,7 +73,9 @@ function PendingRow({ d }: { d: CloudDevice }) {
       <td className={td} dir="ltr">
         {d.ips.join(', ') || '—'}
       </td>
-      <td className={td}>{t(`cloudDevices.reason.${d.reason ?? 'ambiguous'}`)}</td>
+      <td className={td} data-reason={reasonKey(d)}>
+        {t(`cloudDevices.reason.${reasonKey(d)}`)}
+      </td>
       <td className={td}>
         <label htmlFor={selectId} className="sr-only">
           {t('cloudDevices.col.candidate')}
@@ -113,9 +135,28 @@ export function CloudDevicesCard({ settings }: { settings: Settings }) {
     queryFn: () => endpointsAwsInventory.devices({ page_size: 1 }),
     enabled: isAdmin,
   });
+  const qc = useQueryClient();
+  const on = devicesOn(settings);
+  const status = useQuery({
+    queryKey: qkAwsInventory.status,
+    queryFn: endpointsAwsInventory.status,
+    enabled: on,
+    refetchInterval: (query) => (inventoryBusy(query.state.data) ? INVENTORY_POLL_MS : false),
+  });
+  const busy = on && inventoryBusy(status.data);
+  // a refresh that just ended linked new machines / matches: reread the lists
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) void qc.invalidateQueries({ queryKey: ['cloud-devices'] });
+    wasBusy.current = busy;
+  }, [busy, qc]);
+  const next = on ? nextRefresh(status.data) : null;
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    submit((v) => ({ cloud_inventory_devices_enabled: v.on }) as unknown as SettingsInput);
+    submit((v) => ({ cloud_inventory_devices_enabled: v.on }) as unknown as SettingsInput, {
+      // turned ON: the server queued a refresh of every enabled account
+      onSuccess: () => void qc.invalidateQueries({ queryKey: qkAwsInventory.status }),
+    });
   };
   const pending = q.data?.items ?? [];
   return (
@@ -133,6 +174,18 @@ export function CloudDevicesCard({ settings }: { settings: Settings }) {
               help="help.cloud.devicesEnabled"
             />
           </div>
+          {on && (busy || next) && (
+            <p
+              className="m-0 text-xs text-ink-muted"
+              data-testid="cloud-devices-refresh"
+              data-state={busy ? 'refreshing' : 'idle'}
+              aria-live="polite"
+            >
+              {busy
+                ? t('cloudDevices.refreshing')
+                : t('cloudDevices.nextRefresh', { time: formatDateTime(next) })}
+            </p>
+          )}
           <ErrorBox error={save.error} />
           {isAdmin && (
             <div className="flex justify-end">

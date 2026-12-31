@@ -12,6 +12,7 @@ import type {
   CloudChangeQuery,
   CloudDevice,
   CloudDeviceLink,
+  CloudDeviceLinkItem,
   CloudDevicePage,
   CloudGraph,
   CloudGraphQuery,
@@ -31,6 +32,7 @@ export const qkAwsInventory = {
   changes: (q: CloudChangeQuery) => ['cloud-changes', q] as const,
   policy: ['cloud-policy'] as const,
   devices: (q: object) => ['cloud-devices', q] as const,
+  deviceLinks: (deviceId: number) => ['cloud-devices', 'links', deviceId] as const,
 };
 
 const acc = (id: number) => `/cloud/accounts/${id}`;
@@ -52,6 +54,9 @@ export const endpointsAwsInventory = {
   /** [1.11 stage I, H12] the cloud machines / gateways in the device list (admin) */
   devices: (q: { link?: CloudDeviceLink; page?: number; page_size?: number }) =>
     api.get<CloudDevicePage>('/cloud/devices', q),
+  /** [1.11 cloud fixes] D: the cloud resources linked to one device (any signed-in user) */
+  deviceLinks: (deviceId: number) =>
+    api.get<{ items: CloudDeviceLinkItem[] }>(`/cloud/device-links/${deviceId}`),
   /** join a match waiting for approval to one of its candidate devices */
   approveDevice: (id: number, deviceId: number) =>
     api.post<CloudDevice>(`/cloud/devices/${id}/approve`, { device_id: deviceId }),

@@ -14,6 +14,7 @@ only: no cloud call (the repo's fake AWS is not even started here).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -309,3 +310,216 @@ def test_gone_states_are_the_aws_api_values() -> None:
         "vpn_connection": {"deleted"},
     }
     assert "stopped" not in cdev.GONE_STATES["aws"]["instance"]
+
+
+# ---------------------------------------------------------------- [1.11 cloud fixes]
+class _Sent:
+    """The alert engine's sender: records (channel, payload)."""
+
+    def __init__(self) -> None:
+        self.items: list[tuple[str, dict[str, Any]]] = []
+
+    async def __call__(self, channel, payload, smtp, lang):  # type: ignore[no-untyped-def]
+        self.items.append((channel["name"], payload))
+
+
+async def _alerting(rt: Runtime, c: httpx.AsyncClient) -> _Sent:
+    sent = _Sent()
+    rt.alerts.sender = sent
+    r = await c.post(
+        "/api/notification-channels",
+        json={"name": "ops", "type": "webhook", "config": {"url": "http://ops.invalid/"}},
+    )
+    assert r.status_code == 201, r.text
+    r = await c.post(
+        "/api/alert-rules",
+        json={"name": "All", "on_statuses": ["down", "up"], "delay_s": 0,
+              "channel_ids": [r.json()["id"]]},
+    )  # fmt: skip
+    assert r.status_code == 201, r.text
+    return sent
+
+
+async def _state_sensor(c: httpx.AsyncClient, device_id: int, rtype: str, rid: str) -> int:
+    r = await c.post(
+        "/api/sensors",
+        json={"device_id": device_id, "type": "cloud_resource_state", "name": f"{rid} state",
+              "interval_s": 300,
+              "config": {"provider": "aws", "resource_type": rtype, "account_id": ACCT,
+                         "resource_id": rid}},
+    )  # fmt: skip
+    assert r.status_code == 201, r.text
+    return int(r.json()["id"])
+
+
+async def _sensor(c: httpx.AsyncClient, sid: int) -> dict[str, Any]:
+    return (await c.get(f"/api/sensors/{sid}")).json()
+
+
+@pytest.mark.parametrize("how", ["deleted_state", "missing"])
+async def test_a_deleted_resource_raises_an_alert(
+    rt: Runtime, on: httpx.AsyncClient, how: str
+) -> None:
+    """[1.11 cloud fixes] A: a NAT gateway is deleted (AWS still lists it as `deleted`, or it is
+    gone from the inventory) → its resource-state sensor goes down at once with a clear message,
+    the alert rule fires, the status counts show it, and its device stays active (a paused device
+    would hide the down)."""
+    await on.put("/api/settings", json={cdev.SETTING: True})
+    sent = await _alerting(rt, on)
+    data = {"addresses": [{"private_ip": "10.0.0.5", "public_ip": "198.51.100.7"}]}
+    await _res(rt, [("nat_gateway", "nat-1", "egress", data)])
+    await _set_state(rt, "nat-1", "available")
+    assert (await cdev.sync_account(rt, "aws", ACCT))["created"] == 1
+    did = (await _rows(rt))["nat-1"]["device_id"]
+    sid = await _state_sensor(on, did, "nat_gateway", "nat-1")
+    r = await on.post(f"/api/sensors/{sid}/run")
+    assert r.json()["status"] == "up", r.text
+    await rt.drain()
+    sent.items.clear()
+    before = (await on.get("/api/dashboard")).json()["sensor_counts"]["down"]
+    # the deletion
+    if how == "deleted_state":
+        await _set_state(rt, "nat-1", "deleted")
+        want = "egress (nat-1): deleted (deleted or being deleted in cloud account 111122223333)"
+    else:
+        async with rt.sessionmaker() as s:
+            await s.execute(text("UPDATE cloud_resources SET deleted_at = now()"))
+            await s.commit()
+        want = "egress (nat-1) was deleted: no longer in cloud account 111122223333"
+    assert (await cdev.sync_account(rt, "aws", ACCT))["gone"] == 1
+    await rt.drain()
+    s = await _sensor(on, sid)
+    assert s["status"] == "down" and s["status_message"] == want
+    downs = [p for _, p in sent.items if p.get("new_status") == "down"]
+    assert len(downs) == 1 and downs[0]["sensor"]["id"] == sid and downs[0]["message"] == want
+    dash = (await on.get("/api/dashboard")).json()
+    assert dash["sensor_counts"]["down"] == before + 1
+    d = (await on.get(f"/api/devices/{did}")).json()
+    assert d["enabled"] is True  # kept active: its down stands and stays visible
+    async with rt.sessionmaker() as ss:
+        msgs = (
+            await ss.execute(
+                text("SELECT message FROM events WHERE kind = 'system' AND device_id = :d"),
+                {"d": did},
+            )
+        ).scalars().all()  # fmt: skip
+    assert msgs == [
+        "Cloud nat_gateway nat-1 is no longer in the inventory (deleted or not found in the "
+        "cloud account); its device stays active so that its sensors show it"
+    ]
+    # the event in Hebrew for the Hebrew UI
+    ev = [e for e in (await on.get("/api/events", params={"device_id": did})).json()["items"]
+          if e["kind"] == "system"]  # fmt: skip
+    assert ev and ev[0]["message_l10n"]["he"].startswith("שער NAT nat-1 בענן כבר לא במלאי")
+    # it comes back: the sensor recovers at once, one event
+    async with rt.sessionmaker() as ss:
+        await ss.execute(text("UPDATE cloud_resources SET deleted_at = NULL, state = 'available'"))
+        await ss.commit()
+    assert (await cdev.sync_account(rt, "aws", ACCT))["back"] == 1
+    await rt.drain()
+    assert (await _sensor(on, sid))["status"] == "up"
+
+
+async def test_a_sensor_on_another_device_goes_down_too(rt: Runtime, on: httpx.AsyncClient) -> None:
+    """The watching sensor sits on a device of its own (not the cloud device): it is checked at
+    once too; the cloud device without a sensor is paused as before."""
+    await on.put("/api/settings", json={cdev.SETTING: True})
+    await _res(rt, [("tgw", "tgw-1", "core", {})])
+    await _set_state(rt, "tgw-1", "available")
+    await cdev.sync_account(rt, "aws", ACCT)
+    cloud_dev = (await _rows(rt))["tgw-1"]["device_id"]
+    other = await make_device(on, name="core-router", host="192.0.2.1")
+    sid = await _state_sensor(on, other["id"], "tgw", "tgw-1")
+    assert (await on.post(f"/api/sensors/{sid}/run")).json()["status"] == "up"
+    await _set_state(rt, "tgw-1", "deleting")
+    assert (await cdev.sync_account(rt, "aws", ACCT))["gone"] == 1
+    await rt.drain()
+    s = await _sensor(on, sid)
+    assert s["status"] == "down" and "deleted or being deleted" in s["status_message"]
+    assert (await on.get(f"/api/devices/{cloud_dev}")).json()["enabled"] is False
+    assert (await on.get(f"/api/devices/{other['id']}")).json()["enabled"] is True
+
+
+async def test_name_only_match_has_its_one_candidate(rt: Runtime, on: httpx.AsyncClient) -> None:
+    """[1.11 cloud fixes] B: a name-only match waits with its one candidate (the UI says "Only
+    the name matches"); two name matches have two."""
+    await on.put("/api/settings", json={cdev.SETTING: True})
+    one = await make_device(on, name="solo", host="192.0.2.10")
+    await make_device(on, name="twin", host="192.0.2.11")
+    await make_device(on, name="TWIN", host="192.0.2.12")
+    await _res(rt, [
+        ("instance", "i-a", "solo", {"private_ips": ["10.1.1.1"]}),
+        ("instance", "i-b", "twin", {"private_ips": ["10.1.1.2"]}),
+    ])  # fmt: skip
+    await cdev.sync_account(rt, "aws", ACCT)
+    out = {d["resource_id"]: d for d in (await on.get("/api/cloud/devices")).json()["items"]}
+    assert out["i-a"]["reason"] == "ambiguous"
+    assert [c["id"] for c in out["i-a"]["candidates"]] == [one["id"]]
+    assert len(out["i-b"]["candidates"]) == 2
+
+
+async def test_turning_the_setting_on_refreshes_now(
+    rt: Runtime, on: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """[1.11 cloud fixes] C: OFF → ON queues a refresh of every enabled account (the "refresh
+    now" queue) and wakes the collector; ON → ON and ON → OFF queue nothing."""
+    async with rt.sessionmaker() as s:
+        for acct, en in (("111122223333", True), ("444455556666", False)):
+            await s.execute(
+                text("INSERT INTO cloud_accounts (account_id, name, regions, enabled) "
+                     "VALUES (:a, :a, :r, :e)"),
+                {"a": acct, "r": [REGION], "e": en},
+            )  # fmt: skip
+        ids = dict((await s.execute(text("SELECT account_id, id FROM cloud_accounts"))).all())
+        await s.commit()
+
+    passes: list[int] = []
+
+    async def no_pass() -> None:  # the loop wakes but must not run the queued refresh here
+        passes.append(1)
+
+    monkeypatch.setattr(rt.cloud, "tick", no_pass)
+    rt.cloud.requested.clear()
+    await asyncio.sleep(0.05)  # the loop is waiting (up to TICK_S) again
+    passes.clear()
+    assert (await on.put("/api/settings", json={cdev.SETTING: True})).status_code == 200
+    assert rt.cloud.requested == {ids["111122223333"]}
+    for _ in range(100):  # woken now, not after TICK_S (30 s)
+        if passes:
+            break
+        await asyncio.sleep(0.02)
+    assert passes
+    st = (await on.get("/api/cloud/status")).json()
+    queued = {a["account_id"]: a["queued"] for a in st["accounts"]}
+    assert queued == {"111122223333": True, "444455556666": False}
+    rt.cloud.requested.clear()
+    assert (await on.put("/api/settings", json={cdev.SETTING: True})).status_code == 200
+    assert (await on.put("/api/settings", json={cdev.SETTING: False})).status_code == 200
+    assert rt.cloud.requested == set()
+
+
+async def test_device_links_on_the_device_page(rt: Runtime, on: httpx.AsyncClient) -> None:
+    """[1.11 cloud fixes] D: GET /api/cloud/device-links/{id}: the linked resource (provider,
+    type, id, account with its name, region, last seen, gone); empty for another device."""
+    await on.put("/api/settings", json={cdev.SETTING: True})
+    async with rt.sessionmaker() as s:
+        await s.execute(
+            text("INSERT INTO cloud_accounts (account_id, name, regions) VALUES (:a, 'Prod', :r)"),
+            {"a": ACCT, "r": [REGION]},
+        )
+        await s.commit()
+    await _res(rt, [("instance", "i-l", "linked", {"private_ips": ["10.7.7.7"]})])
+    await cdev.sync_account(rt, "aws", ACCT)
+    did = (await _rows(rt))["i-l"]["device_id"]
+    items = (await on.get(f"/api/cloud/device-links/{did}")).json()["items"]
+    assert len(items) == 1
+    it = items[0]
+    assert {k: it[k] for k in ("provider", "account_id", "account_name", "location", "type",
+                               "resource_id", "name", "link", "gone")} == {
+        "provider": "aws", "account_id": ACCT, "account_name": "Prod", "location": REGION,
+        "type": "instance", "resource_id": "i-l", "name": "linked", "link": "created",
+        "gone": False,
+    }  # fmt: skip
+    assert it["last_seen"] and it["first_seen"]
+    other = await make_device(on, name="plain", host="192.0.2.99")
+    assert (await on.get(f"/api/cloud/device-links/{other['id']}")).json() == {"items": []}

@@ -7858,7 +7858,8 @@
       "noneTitle": "Nothing public in this range",
       "none": "No stored inbound record from a public address in the selected range.",
       "truncatedTitle": "Not every row is shown",
-      "truncated": "Showing the first {{n}} rows ({{setting}}). Narrow the range or the action, or raise the setting."
+      "truncated": "Showing the first {{n}} rows ({{setting}}). Narrow the range or the action, or raise the setting.",
+      "truncatedLink": "Change the limit in Settings › Cloud"
     }
   },
   "awsInventory": {
@@ -8528,13 +8529,29 @@
     },
     "reason": {
       "ip_only": "Only the address matches",
-      "ambiguous": "Several devices match"
+      "ambiguous": "Several devices match",
+      "name_only": "Only the name matches"
     },
     "type": {
       "instance": "Instance (machine)",
       "nat_gateway": "NAT gateway",
       "tgw": "Transit gateway",
       "vpn_connection": "VPN connection"
-    }
+    },
+    "refreshing": "Refreshing the inventory… new cloud machines and gateways appear here when it ends.",
+    "nextRefresh": "Next inventory refresh: {{time}}."
+  },
+  "cloudLink": {
+    "title": "Cloud resource",
+    "resource": "Resource",
+    "account": "Account / region",
+    "lastSeen": "Last seen in the inventory",
+    "how": "Linked",
+    "link": {
+      "created": "This device was added for the cloud resource",
+      "joined": "The cloud resource joined this existing device"
+    },
+    "gone": "Deleted or not found in the cloud account",
+    "open": "Open the cloud resources"
   }
 }

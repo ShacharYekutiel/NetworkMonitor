@@ -5,6 +5,7 @@ allowlist, regions removed, purge on account delete, the refresh-now / status AP
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -316,9 +317,14 @@ async def test_refresh_now_api_and_viewer(rt: Runtime, lab: Any, viewer: httpx.A
     assert r.status_code == 202 and r.json() == {"started": True}
     s = (await viewer.get("/api/cloud/status")).json()
     assert next(x for x in s["accounts"] if x["id"] == acct["id"])["queued"] is True
-    await rt.cloud.tick()  # the loop's next pass runs the request (autorun off: nothing else)
-    s = (await viewer.get("/api/cloud/status")).json()
-    a = next(x for x in s["accounts"] if x["id"] == acct["id"])
+    # [1.11 cloud fixes] C: the request wakes the loop, which runs it at once (autorun off:
+    # nothing else); no wait for its 30 s tick
+    for _ in range(200):
+        s = (await viewer.get("/api/cloud/status")).json()
+        a = next(x for x in s["accounts"] if x["id"] == acct["id"])
+        if not a["queued"] and not a["running"] and a["last_refresh"]:
+            break
+        await asyncio.sleep(0.05)
     assert a["queued"] is False and a["last_refresh"]
     r = await c.post("/api/cloud/refresh", json={"account_id": "999988887777"})
     assert r.status_code == 404

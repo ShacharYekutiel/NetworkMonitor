@@ -49,6 +49,7 @@ import { BulkNoiseModal, NoiseOverrideCard } from '../components/noise/NoiseOver
 import { DeviceIncidentBanner } from '../components/grouping/IncidentBits';
 import { GroupingCard } from '../components/grouping/GroupingOverride';
 import { LinuxHostKeyCard } from '../components/infra/server/LinuxHostKeyCard';
+import { CloudLinkCard } from '../components/cloud/CloudLinkCard';
 import { useEntityMenu } from '../components/treemenu/TreeContextMenu';
 import { l10n } from '../lib/templates';
 import { PortsTab } from '../components/ports/PortsTab';
@@ -563,6 +564,8 @@ export function DevicePage() {
       </Card>
       {/* [1.11 stage E] the pinned SSH host key for the Linux collector (config backup OFF) */}
       <LinuxHostKeyCard device={d} />
+      {/* [1.11 cloud fixes] D: the linked cloud resource (cloud_inventory ON and a link only) */}
+      <CloudLinkCard deviceId={d.id} />
       {/* [grouping] whether this device's alerts are grouped, with the values and their source */}
       <GroupingCard
         effective={d.effective_alert_grouping}

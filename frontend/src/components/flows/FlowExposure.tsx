@@ -11,6 +11,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { endpointsFlowLogs, qkFlowLogs } from '../../api/endpointsFlowLogs';
 import type { ExposureAction, ExposureItem } from '../../api/types';
+import { useAuth } from '../../hooks/auth';
 import { formatDateTime } from '../../lib/format';
 import { formatBytes, formatCount } from '../../lib/flows';
 import type { FlowUrl } from '../../lib/flowFilter';
@@ -181,6 +182,7 @@ export function FlowExposure({
   setUrl: (patch: Partial<FlowUrl>) => void;
 }) {
   const { t } = useTranslation();
+  const { isAdmin } = useAuth();
   const [action, setAction] = useState<ExposureAction>('all');
   const query = { since: range.since, until: range.until, action };
   const q = useQuery({
@@ -306,6 +308,19 @@ export function FlowExposure({
                   setting: d.row_cap_setting,
                 })}
               </span>
+              {/* [1.11 cloud fixes] E: where the cap is set (a setting, no hard ceiling) */}
+              {isAdmin && (
+                <>
+                  {' '}
+                  <Link
+                    className="font-medium text-accent-ink hover:underline"
+                    to="/settings?tab=cloud"
+                    data-testid="exposure-truncated-setting"
+                  >
+                    {t('awsFlow.exposure.truncatedLink')}
+                  </Link>
+                </>
+              )}
             </Banner>
           </div>
         )}

@@ -277,7 +277,8 @@ export type CloudDevice = {
   device_id: number | null;
   device_name: string | null;
   link: CloudDeviceLink;
-  /** why a match waits for approval: one address only, or several possible devices */
+  /** why a match waits for approval: one address only, or anything else (`ambiguous`: several
+   * possible devices, or [1.11 cloud fixes] B a name-only match with its one candidate) */
   reason: 'ip_only' | 'ambiguous' | null;
   candidates: { id: number; name: string | null }[];
   gone: boolean;
@@ -285,6 +286,20 @@ export type CloudDevice = {
   last_seen: string | null;
   decided_by: string | null;
   decided_at: string | null;
+};
+/** [1.11 cloud fixes] D: a cloud resource linked to a device (GET /api/cloud/device-links/{id}) */
+export type CloudDeviceLinkItem = {
+  provider: string;
+  account_id: string;
+  account_name: string | null;
+  location: string;
+  type: string;
+  resource_id: string;
+  name: string | null;
+  link: 'created' | 'joined';
+  gone: boolean;
+  first_seen: string | null;
+  last_seen: string | null;
 };
 export type CloudDevicePage = {
   /** the setting `cloud_inventory_devices_enabled` */

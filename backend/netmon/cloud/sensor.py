@@ -5,9 +5,12 @@ last inventory refresh. No cloud call: it reads the stored row.
 Config: `provider` (`aws`), `resource_type` (one of `UP_STATES[provider]`), `account_id`,
 `resource_id`, `location` (optional: any location of the account). Status: down unless the
 state is the type's "up" state (channel `available` 1 / 0, down below 1); down when the resource
-is not in the inventory or was deleted. While `cloud_inventory` is OFF the sensor reports a
-warning that says so (never an error, never a cloud call); a refresh whose call for this type
-failed makes the state a warning "may be out of date".
+is not in the inventory or was deleted, and down with "deleted or being deleted" when the cloud
+still lists it in a going-away state (`DELETED_STATES`: `devices.GONE_STATES` plus an attachment
+`deleting` / `deleted`) — [1.11 cloud fixes] A: a deleted resource always says so. While
+`cloud_inventory` is OFF the sensor reports a warning that says so (never an error, never a
+cloud call); a refresh whose call for this type failed makes the state a warning "may be out of
+date".
 
 The check plugins get no database handle (`CheckContext`): the collector binds its runtime here
 while it runs, i.e. while the feature is ON (`bind` / `unbind`, coordinator option A,
@@ -37,7 +40,20 @@ UP_STATES: dict[str, dict[str, tuple[str, str]]] = {
 }
 NAMES = {"tgw_attachment": "attachment", "tgw": "transit gateway", "nat_gateway": "NAT gateway",
          "instance": "instance", "vpn_connection": "VPN connection"}  # fmt: skip
+# [1.11 cloud fixes] A: the states in which the cloud still lists a resource that is deleted or
+# being deleted (the inventory's GONE_STATES; an attachment is not a device, its own here)
+DELETED_STATES: dict[str, dict[str, frozenset[str]]] = {
+    "aws": {"tgw_attachment": frozenset({"deleting", "deleted"})},
+}
 _rt: Any = None
+
+
+def deleted_states(provider: str, rtype: str) -> frozenset[str]:
+    from netmon.cloud.devices import GONE_STATES
+
+    return GONE_STATES.get(provider, {}).get(rtype, frozenset()) | DELETED_STATES.get(
+        provider, {}
+    ).get(rtype, frozenset())
 
 
 def bind(rt: Any) -> None:
@@ -84,12 +100,22 @@ async def run(ctx: CheckContext) -> CheckResult:
             )
         ).scalar()
     if row is None:
-        return CheckResult(False, f"{rid} is not in the cloud inventory of account {account}")
-    if row["deleted_at"] is not None:
-        return CheckResult(False, f"{rid} was deleted", values={"available": 0.0})
-    state = str(row["state"] or "unknown")
-    up = state == up_state
+        return CheckResult(
+            False, f"{rid} was not found in cloud account {account}", values={"available": 0.0}
+        )
     label = f"{row['name']} ({rid})" if row["name"] else rid
+    if row["deleted_at"] is not None:
+        return CheckResult(
+            False, f"{label} was deleted: no longer in cloud account {account}",
+            values={"available": 0.0},
+        )  # fmt: skip
+    state = str(row["state"] or "unknown")
+    if state in deleted_states(provider, rtype):
+        return CheckResult(
+            False, f"{label}: {state} (deleted or being deleted in cloud account {account})",
+            values={"available": 0.0},
+        )  # fmt: skip
+    up = state == up_state
     status = st if isinstance(st, dict) else (json.loads(st) if st else {})
     reg = ((status or {}).get("regions") or {}).get(row["location"]) or {}
     stale = action in (reg.get("errors") or {}) or rtype in (reg.get("truncated") or [])
