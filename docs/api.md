@@ -8046,7 +8046,8 @@ type AwsConnectionIn = Partial<Pick<AwsConnection, "name" | "auth_mode" | "regio
   session_token?: string | null };
 type Hint = { code: string; text: string; values: Record<string, string> };
 type TestStep = { step: string; hop: 0 | 1 | null; ok: boolean; detail: string; ms: number; error_code: string | null;
-  hints: Hint[] };
+  hints: Hint[];
+  detail_l10n?: { en: string; he: string } };  // [1.11 cloud fixes] E: additive, successful steps the server words
 ```
 Hint codes: `ra_trust_policy`, `ra_subject_cn`, `ra_issuer_cn`, `ra_profile_role`, `ra_untrusted_cert`,
 `ra_disabled`, `ra_revoked`, `set_source_identity`, `tag_session`, `caller_policy`, `trust_policy`, `external_id`,
@@ -9571,10 +9572,30 @@ public addresses, a VPN connection's tunnel outside addresses; a transit gateway
 the top-level group "Cloud" (created on first need) with the resource's first address as host (else its id). **No sensor is created** and nothing is polled because of it. A resource
 joins an existing device by itself only when exactly one device matches both an address (host or a learned
 source address) and the name, and no other device matches either; any other match waits as `pending`
-(`reason` `ip_only`: one address match and no name match; `ambiguous`: anything else). A resource that is no longer
-listed pauses its device (`enabled = false`) with one event (a resource AWS still lists in a going-away state counts as no longer listed:
-an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone); when it comes back the link is restored, the device stays paused for an
-admin to resume. Nothing is deleted.
+(`reason` `ip_only`: one address match and no name match; `ambiguous`: anything else — a name-only match is
+`ambiguous` with its one candidate, and the UI shows it as "Only the name matches"). A resource that is no longer
+listed writes one event (a resource AWS still lists in a going-away state counts as no longer listed:
+an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone).
+**[1.11 cloud fixes] A** (a protection, always ON with this setting): every enabled `cloud_resource_state` sensor
+that watches the resource (any device) is checked at once through the normal check path (status change event,
+alert rules, status counts) and goes `down` with "… was deleted: no longer in cloud account …", "… (deleted or
+being deleted in cloud account …)" or "… was not found in cloud account …". The linked device is paused
+(`enabled = false`) only when it has no enabled sensor (a paused device discards its checks and counts as
+`paused`, which would hide the alert); a device with a sensor stays active. When the resource comes back the link
+is restored and its watching sensors are checked at once; a paused device stays paused for an admin to resume.
+Nothing is deleted. The events' `message_l10n` (`{en, he}`) is present for these cloud events, read back from the
+stored English (`netmon/cloud/texts.py`); the flow-log sources' state-change events keep no `message_l10n` (OFF-is-today).
+
+**[1.11 cloud fixes] C**: turning the setting ON (`PUT /api/settings`, OFF → ON, while `cloud_inventory` is ON)
+queues a refresh of every enabled account at once — the "refresh now" queue of `POST /api/cloud/refresh`,
+read-only as the timed refresh — so the machines and gateways appear without waiting for
+`cloud_inventory_interval_min`; `GET /api/cloud/status` shows it `queued` / `running` (the card: "Refreshing…",
+then "Next inventory refresh: …").
+
+**[1.11 cloud fixes] D**: `GET /api/cloud/device-links/{device_id}` (any signed-in user; gate `cloud_inventory`)
+→ `{"items": [{"provider", "account_id", "account_name", "location", "type", "resource_id", "name",
+"link" ("created" | "joined"), "gone", "first_seen", "last_seen"}]}` — the cloud resources linked to one device,
+shown on the device page only while `cloud_inventory` is ON and a link exists (empty `items` otherwise).
 
 `GET /api/cloud/devices?link=created|joined|pending&page=&page_size=` (admin; gate `cloud_inventory`):
 

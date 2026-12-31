@@ -611,6 +611,47 @@ async def cloud_devices(
     }
 
 
+@router.get("/api/cloud/device-links/{device_id}")
+async def cloud_device_links(device_id: int, _: Viewer, session: DB) -> dict[str, Any]:
+    """[1.11 cloud fixes] D: the cloud resources linked to one device (H12 `created` / `joined`
+    rows) for the device page: provider, type, id, name, account (with the name typed on the
+    Accounts form), location, last seen, gone. Empty `items` when the device has none."""
+    rows = (
+        (
+            await session.execute(
+                text(
+                    "SELECT c.provider, c.account_id, a.name AS account_name, c.location, c.type, "
+                    "c.resource_id, c.name, c.link, c.gone_at, c.first_seen, c.last_seen "
+                    "FROM cloud_devices c LEFT JOIN cloud_accounts a ON a.provider = c.provider "
+                    "AND a.account_id = c.account_id WHERE c.device_id = :d "
+                    "ORDER BY c.provider, c.account_id, c.location, c.type, c.resource_id"
+                ),
+                {"d": device_id},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    return {
+        "items": [
+            {
+                "provider": r["provider"],
+                "account_id": r["account_id"],
+                "account_name": r["account_name"],
+                "location": r["location"],
+                "type": r["type"],
+                "resource_id": r["resource_id"],
+                "name": r["name"],
+                "link": r["link"],
+                "gone": r["gone_at"] is not None,
+                "first_seen": iso(r["first_seen"]),
+                "last_seen": iso(r["last_seen"]),
+            }
+            for r in rows
+        ]
+    }
+
+
 @router.post("/api/cloud/devices/{cid}/approve")
 async def approve_cloud_device(
     cid: int, body: CloudDeviceApproveIn, user: Admin, __: SessionUser, session: DB, ctx: Audit

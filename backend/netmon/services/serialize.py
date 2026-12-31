@@ -533,6 +533,14 @@ def _event_message_l10n(e: Any) -> dict[str, str] | None:
         from netmon.infra.event_texts import message_l10n
 
         return message_l10n(e.kind, e.message)
+    if e.kind == "system" and str(e.message or "").startswith("Cloud "):
+        # [1.11 cloud fixes] E: the cloud devices' own system events (netmon/cloud/texts.py), which
+        # exist only while cloud inventory is ON. Every other system event: absent, as before;
+        # the flow-log source events of the older flows feature stay English here (OFF-is-today:
+        # their 1.8.0 screens are unchanged), their Hebrew is left to the message-code stage.
+        from netmon.cloud.texts import message_l10n as cloud_l10n
+
+        return cloud_l10n(e.message)
     return None
 
 

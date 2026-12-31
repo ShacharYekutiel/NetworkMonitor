@@ -153,10 +153,10 @@ async def test_available_is_up(rt: Runtime, on: Any) -> None:
     r = await aws_sensor.run(_ctx(location=REGION))
     assert r.ok
     r = await aws_sensor.run(_ctx(location="us-east-1"))  # another region: not there
-    assert not r.ok and "not in the cloud inventory" in r.message
+    assert not r.ok and r.message == f"{ATT} was not found in cloud account {ACCT}"
 
 
-@pytest.mark.parametrize("state", ["pending", "modifying", "failed", "rejected", "deleting"])
+@pytest.mark.parametrize("state", ["pending", "modifying", "failed", "rejected"])
 async def test_any_other_state_is_down_with_the_state(rt: Runtime, on: Any, state: str) -> None:
     await _put_attachment(rt, state)
     r = await aws_sensor.run(_ctx())
@@ -164,12 +164,24 @@ async def test_any_other_state_is_down_with_the_state(rt: Runtime, on: Any, stat
     assert r.message == f"to-onprem ({ATT}): {state}"
 
 
+@pytest.mark.parametrize("state", ["deleting", "deleted"])
+async def test_a_going_away_state_says_deleted(rt: Runtime, on: Any, state: str) -> None:
+    """[1.11 cloud fixes] A: still listed while being deleted → down, and the message says so."""
+    await _put_attachment(rt, state)
+    r = await aws_sensor.run(_ctx())
+    assert not r.ok and r.values == {"available": 0.0}
+    assert r.message == (
+        f"to-onprem ({ATT}): {state} (deleted or being deleted in cloud account {ACCT})"
+    )
+
+
 async def test_missing_or_deleted_is_down(rt: Runtime, on: Any) -> None:
     await _put_attachment(rt, "available", deleted=True)
     r = await aws_sensor.run(_ctx())
-    assert not r.ok and r.message == f"{ATT} was deleted"
+    assert not r.ok and r.values == {"available": 0.0}
+    assert r.message == f"to-onprem ({ATT}) was deleted: no longer in cloud account {ACCT}"
     r = await aws_sensor.run(_ctx(resource_id="tgw-attach-nope"))
-    assert not r.ok and "not in the cloud inventory of account" in r.message
+    assert not r.ok and r.message == f"tgw-attach-nope was not found in cloud account {ACCT}"
 
 
 async def test_a_failed_refresh_makes_it_a_warning(rt: Runtime, on: Any) -> None:
