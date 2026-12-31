@@ -48,6 +48,26 @@ def installed() -> bool:
     return shutil.which(PROGRAM) is not None
 
 
+# Windows: a child started without SYSTEMROOT cannot open sockets (Winsock), so these two are
+# passed through there; nothing else of the server's environment reaches ipmitool.
+_WINDOWS_PASS_THROUGH = ("SYSTEMROOT", "WINDIR")
+
+
+def child_env(password: str, *, windows: bool | None = None) -> dict[str, str]:
+    """The ipmitool child's whole environment: PATH, LANG=C and the password (`-E`)."""
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "LANG": "C",
+        "IPMI_PASSWORD": password,
+    }
+    if os.name == "nt" if windows is None else windows:
+        for name in _WINDOWS_PASS_THROUGH:
+            value = os.environ.get(name)
+            if value:
+                env[name] = value
+    return env
+
+
 def sub_command(command: str) -> tuple[str, ...]:
     sub = READ_COMMANDS.get(command) if isinstance(command, str) else None
     if sub is None:
@@ -135,11 +155,7 @@ class IpmiSession:
     async def run(self, command: str) -> str:
         assert self.device is not None
         argv = argv_for(command, self.device.host, self._secret, self.ctx)
-        env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "LANG": "C",
-            "IPMI_PASSWORD": str(self._secret.get("password") or ""),
-        }
+        env = child_env(str(self._secret.get("password") or ""))
         budget = float(self.ctx.ipmi_timeout_s) * (int(self.ctx.ipmi_retries) + 1) + 5
         async with _semaphore(self.ctx.ipmi_max_processes):
             proc = await asyncio.create_subprocess_exec(

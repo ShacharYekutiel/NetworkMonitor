@@ -255,3 +255,16 @@ async def test_connection_test_api_against_the_simulator(
         assert r.status_code == 409
     finally:
         rt.features.values.update({"server_collectors": False, "ipmi": False})
+
+
+def test_child_env_carries_only_what_ipmitool_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from netmon.infra.ipmi.runner import child_env
+
+    monkeypatch.setenv("SYSTEMROOT", r"C:\\Windows")
+    monkeypatch.setenv("WINDIR", r"C:\\Windows")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:secret@db/netmon")
+    posix = child_env("pw", windows=False)
+    assert set(posix) == {"PATH", "LANG", "IPMI_PASSWORD"}
+    win = child_env("pw", windows=True)
+    assert set(win) == {"PATH", "LANG", "IPMI_PASSWORD", "SYSTEMROOT", "WINDIR"}
+    assert "DATABASE_URL" not in win and win["IPMI_PASSWORD"] == "pw"
