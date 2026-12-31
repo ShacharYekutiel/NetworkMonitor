@@ -47,6 +47,9 @@ from netmon.services.serialize import iso
 SETTING = "flows_exposure_enabled"
 PORTS_KEY = "cloud_traffic_exposure_sensitive_ports"
 TOP_KEY = "cloud_traffic_exposure_top_sources"
+# [1.11 exposure rollup] blocked scans: one row per ENI and protocol (OFF by default)
+ROLLUP_KEY = "cloud_traffic_exposure_reject_rollup"
+ROLLUP_MIN_KEY = "cloud_traffic_exposure_rollup_min_ports"
 # beyond the private ranges of `query.PRIVATE_NETS`: link-local, loopback, multicast and the
 # unspecified address of both families (never "the Internet")
 SPECIAL_NETS = tuple(
@@ -97,6 +100,8 @@ CSV_HEADER = (
     "more_sources",
     "search_q",
 )
+# [1.11 exposure rollup] the CSV's extra column while the rollup is ON (OFF: the header above)
+CSV_ROLLUP_COLUMN = "rollup_ports"
 ACTION_WORD = {"accept": "ACCEPT", "reject": "REJECT"}
 
 
@@ -172,6 +177,15 @@ def is_sensitive(protocol: int, port: int, ports: list[int]) -> bool:
     return protocol in PORT_PROTOCOLS and port in ports
 
 
+def rollup_min(cfg: dict[str, Any]) -> int | None:
+    """[1.11 exposure rollup] The rejected-only ports one ENI and protocol need before they are
+    merged into one row, or None while `cloud_traffic_exposure_reject_rollup` is OFF (today's
+    rows, byte for byte)."""
+    if cfg.get(ROLLUP_KEY) is not True:
+        return None
+    return fls.num(cfg, ROLLUP_MIN_KEY)
+
+
 # ================================================================ expressions
 def _net_text(n: Any) -> str:
     return str(n.network_address) if n.prefixlen == n.max_prefixlen else str(n)
@@ -204,6 +218,64 @@ def search_q(
     if not fr.ID_RE["eni"].match(eni or ""):
         return None, "eni_id"
     expr = row_expr(base, eni, protocol, port, user)
+    lim = {k: fls.num(cfg, k) for k in fl.DEFAULT_LIMITS}
+    try:
+        fl.parse(expr, lim)
+    except fl.FilterInvalid as e:
+        return None, (e.errors[0].code if e.errors else "filter_invalid")
+    return expr, None
+
+
+def _port_runs(ports: list[int]) -> list[str]:
+    """Sorted ports as values of IN: consecutive ports as one range ("80-90")."""
+    out: list[str] = []
+    for p in sorted(set(ports)):
+        if out and "-" not in out[-1] and int(out[-1]) == p - 1:
+            out[-1] = f"{out[-1]}-{p}"
+        elif out and "-" in out[-1] and int(out[-1].split("-")[1]) == p - 1:
+            out[-1] = f"{out[-1].split('-')[0]}-{p}"
+        else:
+            out.append(str(p))
+    return out
+
+
+def rollup_expr(
+    base: str,
+    eni: str,
+    protocol: int,
+    lo: int,
+    hi: int,
+    kept: list[int],
+    user: str | None,
+    cfg: dict[str, Any],
+) -> str:
+    """[1.11 exposure rollup] A rollup row as a filter: its ENI and protocol, the port range, minus
+    the ports of that range that stay rows of their own (accepted traffic, sensitive ports; in
+    chunks of `cloud_traffic_filter_max_in_values`), then the base and the caller's filter."""
+    proto = PROTOCOL_WORDS.get(protocol, str(protocol))
+    parts = [f"eni = {eni}", f"protocol = {proto}", f"dst_port = {lo}-{hi}"]
+    per = max(1, fls.num(cfg, "cloud_traffic_filter_max_in_values"))
+    vals = _port_runs(kept)
+    for i in range(0, len(vals), per):
+        parts.append(f"NOT dst_port IN ({', '.join(vals[i : i + per])})")
+    out = " AND ".join([*parts, base])
+    return f"{out} AND ({user})" if user else out
+
+
+def rollup_search_q(
+    base: str,
+    eni: str,
+    protocol: int,
+    lo: int,
+    hi: int,
+    kept: list[int],
+    user: str | None,
+    cfg: dict[str, Any],
+) -> tuple[str | None, str | None]:
+    """As `search_q`, for a rollup row (the same reasons when it cannot be one)."""
+    if not fr.ID_RE["eni"].match(eni or ""):
+        return None, "eni_id"
+    expr = rollup_expr(base, eni, protocol, lo, hi, kept, user, cfg)
     lim = {k: fls.num(cfg, k) for k in fl.DEFAULT_LIMITS}
     try:
         fl.parse(expr, lim)
@@ -313,6 +385,83 @@ _TOP = (
 )
 
 
+# [1.11 exposure rollup] the rows while the rollup is ON. `p`: today's per-port groups, with
+# whether every record of the port is a REJECT; `c`: the ENI + protocol pairs (TCP / UDP / SCTP)
+# with at least :rmin rejected-only, non-sensitive ports; `x`: each port group, marked `rolled`
+# when it is one of those. Rolled ports become one row per (ENI, protocol): `port` = the lowest
+# port, `port_to` = the highest, `ports` = how many, the sums over their records and the distinct
+# public sources across them (counted over the records, not added up). Every other group is
+# today's row (`ports` NULL). (eni, protocol, port) stays unique (the lowest port of a rollup has
+# no row of its own), so the order and the keyset are today's.
+_ROLL_CTE = (
+    "m AS ({matched}), p AS ("
+    "SELECT eni, protocol, port, (protocol = ANY(:pp) AND port = ANY(:sens)) AS sensitive, "
+    "count(DISTINCT src_ip) AS srcs, count(*) AS n, sum(packets) AS pk, sum(bytes) AS byt, "
+    "coalesce(sum(packets) FILTER (WHERE action = 1), 0) AS ap, "
+    "coalesce(sum(bytes) FILTER (WHERE action = 1), 0) AS ab, "
+    "coalesce(sum(packets) FILTER (WHERE action = 2), 0) AS rp, "
+    "coalesce(sum(bytes) FILTER (WHERE action = 2), 0) AS rb, "
+    "min(start_ts) AS first_ts, max(end_ts) AS last_ts, bool_and(action = 2) AS rej "
+    "FROM m GROUP BY eni, protocol, port), "
+    "c AS (SELECT eni, protocol FROM p WHERE rej AND NOT sensitive AND protocol = ANY(:pp) "
+    "GROUP BY eni, protocol HAVING count(*) >= :rmin), "
+    "x AS (SELECT p.*, (c.eni IS NOT NULL AND p.rej AND NOT p.sensitive) AS rolled FROM p "
+    "LEFT JOIN c ON c.eni = p.eni AND c.protocol = p.protocol)"
+)
+_ROLL_GROUPS = (
+    "WITH " + _ROLL_CTE + ", g AS ("
+    "SELECT eni, protocol, port, port AS port_to, CAST(NULL AS bigint) AS ports, sensitive, "
+    "srcs, n, pk, byt, ap, ab, rp, rb, first_ts, last_ts FROM x WHERE NOT rolled "
+    "UNION ALL "
+    "SELECT m.eni, m.protocol, min(m.port), max(m.port), count(DISTINCT m.port), false, "
+    "count(DISTINCT m.src_ip), count(*), sum(m.packets), sum(m.bytes), 0, 0, sum(m.packets), "
+    "sum(m.bytes), min(m.start_ts), max(m.end_ts) FROM m JOIN x ON x.eni = m.eni "
+    "AND x.protocol = m.protocol AND x.port = m.port AND x.rolled GROUP BY m.eni, m.protocol) "
+    "SELECT h.*, CASE WHEN h.ports IS NULL THEN NULL ELSE ARRAY(SELECT x.port FROM x "
+    "WHERE x.eni = h.eni AND x.protocol = h.protocol AND NOT x.rolled "
+    "AND x.port BETWEEN h.port AND h.port_to ORDER BY x.port) END AS kept "
+    "FROM (SELECT * FROM g{after} "
+    "ORDER BY NOT sensitive, -srcs, -byt, eni, protocol, port LIMIT :lim) h "
+    "ORDER BY NOT h.sensitive, -h.srcs, -h.byt, h.eni, h.protocol, h.port"
+)
+# the top sources of the rollup rows of a page (keyed by ENI + protocol: one rollup each)
+_ROLL_TOP = (
+    "WITH " + _ROLL_CTE + " "
+    "SELECT eni, protocol, ip, p, b, acc, rej FROM ("
+    "SELECT m.eni, m.protocol, host(m.src_ip) AS ip, sum(m.packets) AS p, sum(m.bytes) AS b, "
+    "bool_or(m.action = 1) AS acc, bool_or(m.action = 2) AS rej, row_number() OVER ("
+    "PARTITION BY m.eni, m.protocol ORDER BY sum(m.packets) DESC, sum(m.bytes) DESC, m.src_ip) "
+    "AS rn FROM m JOIN x ON x.eni = m.eni AND x.protocol = m.protocol AND x.port = m.port "
+    "AND x.rolled WHERE (m.eni, m.protocol) IN (SELECT * FROM unnest(CAST(:ke AS text[]), "
+    "CAST(:kp AS smallint[]))) GROUP BY m.eni, m.protocol, m.src_ip) t WHERE rn <= :n "
+    "ORDER BY eni, protocol, rn"
+)
+# a rollup row's key in the top sources (a port no real row has)
+ROLLUP_PORT = -1
+
+
+def count_sql(q: Query, cond: str) -> str | None:
+    """[1.11 exposure rollup] The rows counted for the export estimate while the rollup is ON
+    (None: OFF, the estimate's own query of today)."""
+    if rollup_min(q.cfg) is None:
+        return None
+    return (
+        "WITH "
+        + _ROLL_CTE.format(matched=MATCHED.format(cond=cond))
+        + " SELECT count(*) FROM (SELECT 1 FROM (SELECT eni, protocol, port FROM x WHERE NOT "
+        "rolled UNION ALL SELECT DISTINCT eni, protocol, -1 FROM x WHERE rolled) u LIMIT :cap) t"
+    )
+
+
+def count_params(q: Query) -> dict[str, Any]:
+    """The extra parameters of `count_sql`."""
+    return {
+        "pp": list(PORT_PROTOCOLS),
+        "sens": sensitive_ports(q.cfg),
+        "rmin": rollup_min(q.cfg),
+    }
+
+
 def _key(g: Any) -> dict[str, Any]:
     return {
         "k1": not bool(g.sensitive),
@@ -329,6 +478,9 @@ async def groups(
 ) -> tuple[list[Any], dict[tuple[str, int, int], list[Any]], bool]:
     """(group rows, their top sources, more groups exist) of one page, through the guard: the
     groups in the answer's order (sensitive first, then distinct public sources, then bytes)."""
+    rmin = rollup_min(q.cfg)
+    if rmin is not None:
+        return await _roll_groups(rt, q, rmin, limit=limit, after=after)
     cond, params = where(q)
     matched = MATCHED.format(cond=cond)
     sql = _GROUPS.format(matched=matched, after=_AFTER if after else "")
@@ -362,6 +514,58 @@ async def groups(
                 },
             ):
                 top.setdefault((str(t.eni), int(t.protocol), int(t.port)), []).append(t)
+    return rows, top, more
+
+
+async def _roll_groups(
+    rt: Any, q: Query, rmin: int, *, limit: int, after: dict[str, Any] | None
+) -> tuple[list[Any], dict[tuple[str, int, int], list[Any]], bool]:
+    """`groups` while the rollup is ON: the same order, the same keyset, the rollup rows among
+    the others (their top sources keyed (eni, protocol, ROLLUP_PORT))."""
+    cond, params = where(q)
+    matched = MATCHED.format(cond=cond)
+    shared = {
+        **params,
+        "pp": list(PORT_PROTOCOLS),
+        "sens": sensitive_ports(q.cfg),
+        "rmin": rmin,
+    }
+    n = fls.num(q.cfg, TOP_KEY)
+    async with search.guard(rt, q.cfg) as s:
+        rows = (
+            await s.execute(
+                text(_ROLL_GROUPS.format(matched=matched, after=_AFTER if after else "")),
+                {**shared, **(after or {}), "lim": int(limit) + 1},
+            )
+        ).all()
+        more = len(rows) > limit
+        rows = rows[:limit]
+        top: dict[tuple[str, int, int], list[Any]] = {}
+        single = [g for g in rows if g.ports is None]
+        rolled = [g for g in rows if g.ports is not None]
+        if single:
+            for t in await s.execute(
+                text(_TOP.format(matched=matched)),
+                {
+                    **params,
+                    "ke": [str(g.eni) for g in single],
+                    "kp": [int(g.protocol) for g in single],
+                    "kq": [int(g.port) for g in single],
+                    "n": n,
+                },
+            ):
+                top.setdefault((str(t.eni), int(t.protocol), int(t.port)), []).append(t)
+        if rolled:
+            for t in await s.execute(
+                text(_ROLL_TOP.format(matched=matched)),
+                {
+                    **shared,
+                    "ke": [str(g.eni) for g in rolled],
+                    "kp": [int(g.protocol) for g in rolled],
+                    "n": n,
+                },
+            ):
+                top.setdefault((str(t.eni), int(t.protocol), ROLLUP_PORT), []).append(t)
     return rows, top, more
 
 
@@ -423,9 +627,11 @@ async def items(
     from netmon.flows.services import PROTO_NAMES
 
     tg = await targets(session, names, sorted({str(g.eni) for g in rows}))
+    roll = rollup_min(q.cfg) is not None
     out = []
     for g in rows:
         eni, proto, port = str(g.eni), int(g.protocol), int(g.port)
+        ports = getattr(g, "ports", None) if roll else None
         tops = [
             {
                 "ip": t.ip,
@@ -433,30 +639,41 @@ async def items(
                 "bytes": int(t.b),
                 "action_mix": _mix(bool(t.acc), bool(t.rej)),
             }
-            for t in top.get((eni, proto, port), [])
+            for t in top.get((eni, proto, port if ports is None else ROLLUP_PORT), [])
         ]
-        sq, why = search_q(q.base, eni, proto, port, q.user, q.cfg)
-        out.append(
-            {
-                "target": dict(tg[eni]),
-                "protocol": proto,
-                "protocol_name": PROTO_NAMES.get(proto),
-                "port": port,
-                "sensitive": bool(g.sensitive),
-                "public_sources": int(g.srcs),
-                "records": int(g.n),
-                "packets": int(g.pk),
-                "bytes": int(g.byt),
-                "accept": {"packets": int(g.ap), "bytes": int(g.ab)},
-                "reject": {"packets": int(g.rp), "bytes": int(g.rb)},
-                "first_seen": iso(g.first_ts),
-                "last_seen": iso(g.last_ts),
-                "top_sources": tops,
-                "more_sources": int(g.srcs) - len(tops),
-                "search_q": sq,
-                "search_q_reason": why,
-            }
-        )
+        if ports is None:
+            sq, why = search_q(q.base, eni, proto, port, q.user, q.cfg)
+        else:
+            sq, why = rollup_search_q(
+                q.base, eni, proto, port, int(g.port_to), list(g.kept or []), q.user, q.cfg
+            )
+        item = {
+            "target": dict(tg[eni]),
+            "protocol": proto,
+            "protocol_name": PROTO_NAMES.get(proto),
+            "port": port,
+            "sensitive": bool(g.sensitive),
+            "public_sources": int(g.srcs),
+            "records": int(g.n),
+            "packets": int(g.pk),
+            "bytes": int(g.byt),
+            "accept": {"packets": int(g.ap), "bytes": int(g.ab)},
+            "reject": {"packets": int(g.rp), "bytes": int(g.rb)},
+            "first_seen": iso(g.first_ts),
+            "last_seen": iso(g.last_ts),
+            "top_sources": tops,
+            "more_sources": int(g.srcs) - len(tops),
+            "search_q": sq,
+            "search_q_reason": why,
+        }
+        if roll:
+            # [1.11 exposure rollup] only while ON (OFF: today's item, byte for byte)
+            item["rollup"] = (
+                None
+                if ports is None
+                else {"port_from": port, "port_to": int(g.port_to), "ports": int(ports)}
+            )
+        out.append(item)
     return out
 
 
@@ -489,7 +706,7 @@ async def answer(
     if reason is None:
         rows, top, more = await groups(rt, q, limit=cap)
     src_rows = await srcs.list_rows(session)
-    return {
+    out = {
         "since": iso(s),
         "until": iso(u),
         **meta,
@@ -506,6 +723,15 @@ async def answer(
         "untrusted_fields": ["items.target.name"],
         "degraded": flq.degraded(src_rows, s, u),
     }
+    rmin = rollup_min(cfg)
+    if rmin is not None:
+        # [1.11 exposure rollup] only while ON (OFF: today's answer, byte for byte)
+        out["reject_rollup"] = {
+            "min_ports": rmin,
+            "setting": ROLLUP_KEY,
+            "min_ports_setting": ROLLUP_MIN_KEY,
+        }
+    return out
 
 
 # ================================================================ CSV
@@ -522,7 +748,25 @@ def _tops_text(tops: list[dict[str, Any]]) -> str:
     )
 
 
-def csv_rows(its: list[dict[str, Any]]) -> list[list[Any]]:
+def csv_header(cfg: dict[str, Any]) -> list[str]:
+    """Today's header; while the rollup is ON, plus `rollup_ports` at the end."""
+    head = list(CSV_HEADER)
+    return [*head, CSV_ROLLUP_COLUMN] if rollup_min(cfg) is not None else head
+
+
+def _csv_port(i: dict[str, Any]) -> Any:
+    r = i.get("rollup")
+    return f"{r['port_from']}-{r['port_to']}" if r else i["port"]
+
+
+def csv_rows(its: list[dict[str, Any]], roll: bool = False) -> list[list[Any]]:
+    """The CSV rows; `roll` (the rollup ON): a rollup row's `port` is its range "lo-hi" and the
+    last column its port count (empty on the other rows)."""
+    if roll:
+        return [
+            [*row[:6], _csv_port(i), *row[7:], (i["rollup"] or {}).get("ports", "")]
+            for row, i in zip(csv_rows(its), its, strict=True)
+        ]
     return [
         [
             i["target"]["eni"],
@@ -559,7 +803,8 @@ async def csv_chunks(
     at `max_rows` (truncated = more exist)."""
     from netmon.services.audit import BOM, csv_line
 
-    yield BOM + csv_line(list(CSV_HEADER)), 0, False
+    roll = rollup_min(q.cfg) is not None
+    yield BOM + csv_line(csv_header(q.cfg)), 0, False
     done = 0
     after: dict[str, Any] | None = None
     while done < max_rows:
@@ -574,7 +819,7 @@ async def csv_chunks(
         done += len(rows)
         after = _key(rows[-1])
         trunc = more and done >= max_rows
-        yield "".join(csv_line(x) for x in csv_rows(its)), len(rows), trunc
+        yield "".join(csv_line(x) for x in csv_rows(its, roll)), len(rows), trunc
         if not more:
             return
 

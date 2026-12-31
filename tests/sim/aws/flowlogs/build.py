@@ -170,6 +170,9 @@ SCENARIO_DEFAULTS: dict[str, dict] = {
         "not_public": ["10.20.0.9", "100.64.1.5"],
         "other_port": 443,
         "other_public": ["203.0.113.40", "203.0.113.41", "203.0.113.42", "203.0.113.43"],
+        # [1.11 exposure rollup] optional blocked port scan: {"src", "from", "to"} (one REJECT
+        # SYN per port in the first minute, the scenario's own ports skipped); None: none
+        "scan": None,
     },
 }
 
@@ -209,6 +212,14 @@ def public_inbound(eni: str, cfg: dict, t0: int, *, vpc: str, subnet: str,
                            direction="ingress", tcp_flags=2, **common))
             oth["packets"] += pk
             oth["bytes"] += nb
+    scan = cfg.get("scan")
+    if scan:
+        for p in range(int(scan["from"]), int(scan["to"]) + 1):
+            if p in (port, other):
+                continue
+            out.append(v5x(vpc, subnet, eni, scan["src"], local, 61000, p, direction="ingress",
+                           action="REJECT", tcp_flags=2, start=t0, end=t0 + 59, proto=6,
+                           instance=instance, account=account, packets=1, nbytes=44))
     n_pub = len(cfg["public"])
     rows = [
         {"eni": eni, "protocol": 6, "port": port, "sensitive": True, "public_sources": n_pub,

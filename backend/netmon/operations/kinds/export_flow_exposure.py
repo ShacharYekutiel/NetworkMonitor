@@ -73,21 +73,20 @@ class FlowExposureCsv:
         cfg = chk["cfg"]
         mx = fls.num(cfg, "cloud_traffic_export_direct_max_rows")
         cond, params = exposure.where(chk["q"])
+        # [1.11 exposure rollup] ON: the rows as the view merges them (OFF: today's count)
+        sql = exposure.count_sql(chk["q"], cond)
+        if sql is None:
+            sql = (
+                "SELECT count(*) FROM (SELECT 1 FROM ("
+                + exposure.MATCHED.format(cond=cond)
+                + ") m GROUP BY eni, protocol, port LIMIT :cap) t"
+            )
+        else:
+            params = {**params, **exposure.count_params(chk["q"])}
         rows: int | None
         try:
             async with search.guard(ctx.rt, cfg) as s:
-                rows = int(
-                    (
-                        await s.execute(
-                            text(
-                                "SELECT count(*) FROM (SELECT 1 FROM ("
-                                + exposure.MATCHED.format(cond=cond)
-                                + ") m GROUP BY eni, protocol, port LIMIT :cap) t"
-                            ),
-                            {**params, "cap": mx + 1},
-                        )
-                    ).scalar_one()
-                )
+                rows = int((await s.execute(text(sql), {**params, "cap": mx + 1})).scalar_one())
         except ApiError as e:
             if e.code not in ("search_timeout", "search_busy"):
                 raise
