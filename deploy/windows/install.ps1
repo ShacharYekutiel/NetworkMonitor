@@ -636,6 +636,9 @@ try {
     # [infra-S6] psrpcore (Exchange management cmdlets over PSRP, pure Python) likewise.
     try { Invoke-Native $venvPython @('-c', 'import psrpcore') }
     catch { throw "psrpcore (Exchange monitoring) was not installed into ${VenvDir}: $_" }
+    # [1.11] pyghmi (the built-in IPMI client: IPMI works without ipmitool) likewise.
+    try { Invoke-Native $venvPython @('-c', 'import pyghmi.ipmi.private.session') }
+    catch { throw "pyghmi (IPMI hardware monitoring) was not installed into ${VenvDir}: $_" }
 
     # The SPA must sit next to the installed package (NETMON_FRONTEND_DIST default).
     $pkgDir = (& $venvPython -c 'import netmon, pathlib; print(pathlib.Path(netmon.__file__).resolve().parent)' | Out-String).Trim()

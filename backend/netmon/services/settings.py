@@ -224,6 +224,12 @@ SERVERS_LIMITS: dict[str, tuple[int, int, int]] = {
     "infra_ipmi_retries": (1, 0, 10),
     "infra_ipmi_max_processes": (4, 1, 256),
 }
+# [1.11] the IPMI client: `auto` = ipmitool when it is on the PATH, else the built-in pyghmi
+# client (netmon.infra.ipmi.runner.BACKENDS)
+SERVERS_OTHER: dict[str, Any] = {
+    "infra_ipmi_backend": "auto",
+}
+IPMI_BACKENDS = ("auto", "ipmitool", "pyghmi")
 SERVERS_REASONS: dict[str, str] = {
     # [1.11 stage E]
     "infra_ssh_connect_timeout_s": "time to open the SSH connection of the Linux collector and "
@@ -234,9 +240,14 @@ SERVERS_REASONS: dict[str, str] = {
     "web servers",
     "infra_redfish_max_members": "members of one Redfish collection that are read (systems, "
     "chassis, sensors); more are counted, never read silently",
-    "infra_ipmi_timeout_s": "seconds ipmitool waits for the BMC's answer (-N)",
-    "infra_ipmi_retries": "times ipmitool repeats an unanswered request (-R); IPMI runs over UDP",
-    "infra_ipmi_max_processes": "ipmitool processes at a time for the whole installation",
+    "infra_ipmi_timeout_s": "seconds ipmitool waits for the BMC's answer (-N); the built-in "
+    "client's budget per read is this x (retries + 1) + 5 s",
+    "infra_ipmi_retries": "times an unanswered request is repeated (ipmitool -R; the built-in "
+    "client repeats the whole read); IPMI runs over UDP",
+    "infra_ipmi_max_processes": "IPMI reads at a time for the whole installation (ipmitool "
+    "processes or built-in client threads)",
+    "infra_ipmi_backend": "the IPMI client: auto = ipmitool when it is installed, else the "
+    "built-in pyghmi client (no install, e.g. on Windows); ipmitool / pyghmi force one",
     "infra_winrm_https_only": "WinRM only over HTTPS; OFF allows HTTP 5985 with Kerberos / NTLM "
     "message encryption, never Basic or certificate over HTTP (protection, ON)",
     "infra_ntlm_allowed": "NTLM is weaker than Kerberos; ON allows auth ntlm (protection, OFF)",
@@ -764,6 +775,7 @@ DEFAULTS: dict[str, Any] = {
     **{k: v[0] for k, v in STORAGE_LIMITS.items()},  # [infra-S2]
     **SERVERS_FLAGS,  # [infra-S3]
     **{k: v[0] for k, v in SERVERS_LIMITS.items()},  # [infra-S3]
+    **SERVERS_OTHER,  # [1.11] infra_ipmi_backend
     **SQL_FLAGS,  # [infra-S5]
     **{k: v[0] for k, v in SQL_LIMITS.items()},  # [infra-S5]
     **SQL_OTHER,  # [infra-S5]
@@ -1000,6 +1012,7 @@ def settings_out(
         **{k: values[k] for k in STORAGE_LIMITS},  # [infra-S2]
         **{k: bool(values[k]) for k in SERVERS_FLAGS},  # [infra-S3]
         **{k: values[k] for k in SERVERS_LIMITS},  # [infra-S3]
+        **{k: values[k] for k in SERVERS_OTHER},  # [1.11] infra_ipmi_backend
         **{k: bool(values[k]) for k in SQL_FLAGS},  # [infra-S5]
         **{k: values[k] for k in SQL_LIMITS},  # [infra-S5]
         **{k: copy.deepcopy(values[k]) for k in SQL_OTHER},  # [infra-S5]

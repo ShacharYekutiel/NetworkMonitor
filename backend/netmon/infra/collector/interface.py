@@ -395,6 +395,7 @@ class ExecCtx:
     ipmi_timeout_s: int = 10  # infra_ipmi_timeout_s
     ipmi_retries: int = 1  # infra_ipmi_retries
     ipmi_max_processes: int = 4  # infra_ipmi_max_processes
+    ipmi_backend: str = "auto"  # infra_ipmi_backend: auto | ipmitool | pyghmi
 
 
 class SourceSession(Protocol):

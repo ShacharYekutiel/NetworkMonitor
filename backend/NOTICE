@@ -35,3 +35,18 @@ psrpcore (https://pypi.org/project/psrpcore/), a sans-IO PowerShell Remoting Pro
 Copyright (c) 2021 Jordan Borean, Red Hat. Licensed under the MIT License; the full text ships
 with the package (psrpcore-<version>.dist-info/LICENSE). Used unmodified as a library
 (Exchange management cmdlets over PSRP, [infra-S6]).
+
+pyghmi (https://pypi.org/project/pyghmi/), a pure-Python IPMI (RMCP+) client: Copyright 2013 IBM
+Corporation, Copyright 2015-2017 Lenovo and the pyghmi contributors (pyghmi-<version>.dist-info/
+licenses/AUTHORS). Licensed under the Apache License, Version 2.0
+(https://www.apache.org/licenses/LICENSE-2.0); the full text ships with the package
+(pyghmi-<version>.dist-info/licenses/LICENSE). The package ships no NOTICE file. Used unmodified as
+a library (the IPMI collector's built-in client, [1.11]; netmon subclasses its session class at
+run time, the package's files are not changed).
+
+python-dateutil (https://pypi.org/project/python-dateutil/), installed by pyghmi: Copyright 2017-
+Paul Ganssle and the dateutil contributors; contributions since 2017-12-01 under the Apache License,
+Version 2.0 or the BSD 3-Clause License, earlier ones under the BSD 3-Clause License
+(python_dateutil-<version>.dist-info/licenses/LICENSE). Used unmodified as a library. Its 2.x
+releases also install six (https://pypi.org/project/six/, Copyright (c) 2010-2024 Benjamin
+Peterson, MIT License); 4.x does not.

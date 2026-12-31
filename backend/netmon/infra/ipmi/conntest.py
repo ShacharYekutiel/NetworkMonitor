@@ -1,6 +1,7 @@
 """[1.11 stage E] Connection test of an `ipmi` credential (api.md `POST
-/api/connection-profiles[/{id}]/test`, kind `ipmi`): one `ipmitool … mc info` (a read command
-of the allow-list) at the target, reported as the step `auth` (RMCP+ session and the read).
+/api/connection-profiles[/{id}]/test`, kind `ipmi`): one `mc info` (a read command of the
+allow-list; `ipmitool` or the built-in client, `infra_ipmi_backend`) at the target, reported as the
+step `auth` (RMCP+ session and the read).
 Nothing is stored. `502 ipmi_error` names the step; `message` carries no credential material."""
 
 from __future__ import annotations

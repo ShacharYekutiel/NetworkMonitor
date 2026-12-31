@@ -26,6 +26,7 @@ from netmon.services.settings import (
     INFRA_LIMITS,
     SERVERS_FLAGS,
     SERVERS_LIMITS,
+    SERVERS_OTHER,
     SP_APP_POOLS_IGNORE_MAX,
     SP_FLAGS,
     SP_LIMITS,
@@ -180,6 +181,7 @@ class InfraSettingsPut(BaseModel):
     infra_ipmi_timeout_s: int | None = _limit("infra_ipmi_timeout_s")  # [1.11 stage E]
     infra_ipmi_retries: int | None = _limit("infra_ipmi_retries")  # [1.11 stage E]
     infra_ipmi_max_processes: int | None = _limit("infra_ipmi_max_processes")  # [1.11 stage E]
+    infra_ipmi_backend: Literal["auto", "ipmitool", "pyghmi"] | None = None  # [1.11]
     # [infra-S5] architecture § IT.10.11 (owner items 19-22 as settings)
     infra_sql_ag_device_auto: bool | None = Field(default=None, strict=True)
     infra_sql_statement_timeout_s: int | None = _limit("infra_sql_statement_timeout_s")
@@ -365,6 +367,9 @@ async def put_limits(body: Any, fields: set[str], session: AsyncSession) -> None
     for key in AWS_OTHER:  # [1.10] the tag keys
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, getattr(body, key))
+    for key in SERVERS_OTHER:  # [1.11] the IPMI client choice
+        if key in fields and getattr(body, key, None) is not None:
+            await settings_svc.put(session, key, getattr(body, key))
     for key in SQL_OTHER:  # [infra-S5] the name list and the status choice
         if key in fields and getattr(body, key, None) is not None:
             await settings_svc.put(session, key, getattr(body, key))
@@ -516,7 +521,7 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     await follow.after_settings_change(rt, before, after)  # [infra-S1] follow windows end
     keys = (*INFRA_FLAGS, *INFRA_LIMITS, *VSPHERE_FLAGS, *VSPHERE_LIMITS)
     keys += (*STORAGE_FLAGS, *STORAGE_LIMITS)  # [infra-S2]
-    keys += (*SERVERS_FLAGS, *SERVERS_LIMITS)  # [infra-S3]
+    keys += (*SERVERS_FLAGS, *SERVERS_LIMITS, *SERVERS_OTHER)  # [infra-S3], [1.11]
     keys += (*SQL_FLAGS, *SQL_LIMITS, *SQL_OTHER)  # [infra-S5]
     keys += (*EXCH_FLAGS, *EXCH_LIMITS, *EXCH_OTHER)  # [infra-S6]
     keys += (*SP_FLAGS, *SP_LIMITS, *SP_OTHER)  # [infra-S7]
