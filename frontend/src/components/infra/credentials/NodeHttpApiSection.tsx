@@ -17,7 +17,7 @@ import {
 import type { CredentialMode, CredentialOrigin } from '../../../api/types';
 import { CREDENTIAL_MODES } from '../../../api/types';
 import { useAuth } from '../../../hooks/auth';
-import { useInfraAreasOn } from '../../../hooks/infraFeatures';
+import { useInfraAreasOn, useInfraFeature } from '../../../hooks/infraFeatures';
 import { useInfraT } from '../../../i18n/infra';
 import { copyNeedsConfirm, needsDiscardConfirm } from '../../../lib/credentials';
 import { ModeRadios } from '../../CredentialModePicker';
@@ -40,17 +40,20 @@ import { useWinrmNodeField } from './NodeWinrmSection';
 import { useDbNodeField } from './NodeDbSection';
 import { useLdapNodeField, usePsrpNodeField } from './NodeExchangeSections';
 import { useNodeCredInit } from './nodeCredInit';
+import { useIpmiNodeField } from './NodeIpmiSection';
 import type { InfraKind } from '../../../api/infra';
 import { credentialShown, NODE_CRED_KINDS } from '../../../lib/credentialKinds';
 
 export const HTTP_API = 'http_api';
 
 /** "Inherited from group X · profile Y" / "Profile Y" / "Manual" / "None: no authentication". */
-export function useHttpOriginText(): (o: CredentialOrigin | null | undefined) => string {
+export function useHttpOriginText(
+  noneKey = 'f0.cred.originNone',
+): (o: CredentialOrigin | null | undefined) => string {
   const { t } = useTranslation();
   const ti = useInfraT();
   return (o) => {
-    if (!o || o.source === 'none' || o.source === 'default') return ti('f0.cred.originNone');
+    if (!o || o.source === 'none' || o.source === 'default') return ti(noneKey);
     if (o.source === 'self')
       return o.mode === 'profile'
         ? t('credMode.origin.selfProfile', { profile: o.profile_name ?? '' })
@@ -91,9 +94,12 @@ export function useHttpApiNodeField(
   // [infra-S6] `ldap` (infra_applications) and `psrp` (also infra_mgmt_cmdlets)
   const ldap = useLdapNodeField(type, node, open);
   const psrp = usePsrpNodeField(type, node, open);
-  const parts = [http, vs, sto, win, db, ldap, psrp];
+  // [1.11 stage E] `ipmi` (its collector switch); the order is NODE_CRED_KINDS'
+  const ipmi = useIpmiNodeField(type, node, open);
+  const parts = [http, vs, sto, win, db, ldap, psrp, ipmi];
   // [1.11 stage G] only the sections for the kind; a set one always; "Show all connection types"
   const on = useInfraAreasOn();
+  const hyperv = useInfraFeature('hyperv').on; // [1.11 stage E] a hypervisor adds WinRM
   const { isAdmin } = useAuth();
   const stored = useQuery({
     queryKey: qkF0.nodeCreds(type, node?.id ?? 0),
@@ -113,7 +119,7 @@ export function useHttpApiNodeField(
     setShowAll(false);
   }
   const shown = parts.map(
-    (x, i) => !!x.node && credentialShown(NODE_CRED_KINDS[i], kind, set, showAll),
+    (x, i) => !!x.node && credentialShown(NODE_CRED_KINDS[i], kind, set, showAll, { hyperv }),
   );
   const hidden = parts.some((x, i) => !!x.node && !shown[i]);
   return {
@@ -217,7 +223,12 @@ function useHttpApiOnlyField(
     <NodeCredSection
       kind={HTTP_API}
       prefix="http"
-      texts={{ title: 'f0.cred.title', intro: 'f0.cred.intro', kindName: 'f0.cred.kindName' }}
+      texts={{
+        title: 'f0.cred.title',
+        intro: 'f0.cred.intro',
+        kindName: 'f0.cred.kindName',
+        originNone: 'f0.cred.originNone',
+      }}
       profiles={profiles}
       type={type}
       node={node}
@@ -308,7 +319,8 @@ export function NodeCredSection({
   /** test id prefix (`http`, `vsphere`) */
   prefix: string;
   /** infra i18n keys */
-  texts: { title: string; intro: string; kindName: string };
+  /** `originNone`: the section's own "In effect now" text with no credential (each kind has one) */
+  texts: { title: string; intro: string; kindName: string; originNone: string };
   profiles: UseQueryResult<{ items: NodeProfileItem[] }>;
   type: NodeType;
   node: { id: number; name: string } | undefined;
@@ -327,7 +339,7 @@ export function NodeCredSection({
   const { t } = useTranslation();
   const ti = useInfraT();
   const toast = useToast();
-  const origin = useHttpOriginText();
+  const origin = useHttpOriginText(texts.originNone);
   const forGroup = type === 'groups';
   const kindName = ti(texts.kindName);
   const initialMode: CredentialMode = base?.mode ?? 'inherit';

@@ -5,8 +5,9 @@ Runs after each inventory refresh of an account, only while `cloud_inventory` is
 setting `cloud_inventory_devices_enabled` is ON (default OFF: the device list as in 1.10). Reads
 only the stored inventory (`cloud_resources`); never a cloud call, never a sensor.
 
-- Which resources: `MACHINES[provider]` — an instance is a `vm`, a NAT gateway or a transit
-  gateway a `router`. Networks, subnets, interfaces, security groups and the rest stay in the
+- Which resources: `MACHINES[provider]` — an instance is a `vm`, a NAT gateway, a transit
+  gateway or ([1.11] H12) a site-to-site VPN connection a `router` (its addresses: the tunnels'
+  outside addresses). Networks, subnets, interfaces, security groups and the rest stay in the
   map and the search only. One row per resource in `cloud_devices`, keyed by (provider, account,
   location, type, resource id).
 - Matching a new resource to the existing devices: a device matches by address when its `host`
@@ -17,7 +18,9 @@ only the stored inventory (`cloud_resources`); never a cloud call, never a senso
   candidate, reject = a device of its own). No match → a new device of its own (`created`) in the
   top-level group `GROUP_NAME` (made on first need), host = its first address (else the
   resource id), enabled, no sensor: nothing is polled until an admin adds a sensor.
-- A resource no longer in the inventory (deleted, or its region / account no longer read) →
+- A resource no longer in the inventory (deleted, or its region / account no longer read, or in
+  a state of `GONE_STATES`: an instance shutting down / terminated, a NAT gateway deleting /
+  deleted / failed, a transit gateway deleting / deleted, a VPN connection deleted) →
   `gone_at`, its device paused (`enabled` false) with one event; never deleted. When it comes
   back, `gone_at` is cleared and one event says so; the device stays paused (nothing starts by
   itself).
@@ -38,7 +41,23 @@ SETTING = "cloud_inventory_devices_enabled"
 GROUP_NAME = "Cloud"
 # provider → resource type → device kind
 MACHINES: dict[str, dict[str, str]] = {
-    "aws": {"instance": "vm", "nat_gateway": "router", "tgw": "router"},
+    "aws": {"instance": "vm", "nat_gateway": "router", "tgw": "router", "vpn_connection": "router"},
+}
+# provider → resource type → states in which the resource is going away or gone although the
+# cloud still lists it for a while: treated as gone, as a resource missing from the inventory (no
+# device created or joined; an existing device paused with one event). AWS API reference states:
+# Instance `instanceState.name` pending | running | shutting-down | terminated | stopping |
+# stopped (a stopped instance still exists: not gone); NatGateway `state` pending | failed |
+# available | deleting | deleted (a failed one never becomes available); TransitGateway `state`
+# pending | available | modifying | deleting | deleted; VpnConnection `state` pending |
+# available | deleting | deleted.
+GONE_STATES: dict[str, dict[str, frozenset[str]]] = {
+    "aws": {
+        "instance": frozenset({"shutting-down", "terminated"}),
+        "nat_gateway": frozenset({"deleting", "deleted", "failed"}),
+        "tgw": frozenset({"deleting", "deleted"}),
+        "vpn_connection": frozenset({"deleted"}),
+    },
 }
 BATCH = 500
 
@@ -53,6 +72,8 @@ def addresses(rtype: str, data: dict[str, Any] | None) -> list[str]:
         for a in d.get("addresses") or []:
             if isinstance(a, dict):
                 raw += [a.get("private_ip"), a.get("public_ip")]
+    elif rtype == "vpn_connection":  # [1.11] the tunnels' outside addresses
+        raw = [t.get("outside_ip") for t in d.get("tunnels") or [] if isinstance(t, dict)]
     out: list[str] = []
     for v in raw:
         try:
@@ -147,7 +168,8 @@ async def sync_account(rt: Any, provider: str, account_id: str) -> dict[str, int
             (
                 await s.execute(
                     text(
-                        "SELECT location, type, resource_id, name, data FROM cloud_resources "
+                        "SELECT location, type, resource_id, name, state, data FROM "
+                        "cloud_resources "
                         "WHERE provider = :p AND account_id = :a AND type = ANY(:t) "
                         "AND deleted_at IS NULL ORDER BY location, type, resource_id"
                     ),
@@ -169,6 +191,8 @@ async def sync_account(rt: Any, provider: str, account_id: str) -> dict[str, int
                 )
             ).mappings()
         }
+        gone_states = GONE_STATES.get(provider, {})
+        live = [r for r in live if r["state"] not in gone_states.get(r["type"], ())]
         now = rt.clock.now()
         seen: set[tuple[str, str, str]] = set()
         for i, r in enumerate(live):

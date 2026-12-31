@@ -72,6 +72,12 @@ class InfraSettingsPut(BaseModel):
     feature_user_teams_enabled: bool | None = None  # [teams-T] (not the legacy 2b-3 key)
     # [infra-F0] the boolean settings ([1.11 stage D] the area toggles are removed)
     feature_cloud_inventory_enabled: bool | None = None  # [1.10] AWS inventory
+    # [1.11 stage E] "Server and hardware collectors" and its four nested switches
+    feature_server_collectors_enabled: bool | None = Field(default=None, strict=True)
+    feature_hyperv_enabled: bool | None = Field(default=None, strict=True)
+    feature_linux_ssh_enabled: bool | None = Field(default=None, strict=True)
+    feature_redfish_enabled: bool | None = Field(default=None, strict=True)
+    feature_ipmi_enabled: bool | None = Field(default=None, strict=True)
     infra_user_sql_allowed: bool | None = Field(default=None, strict=True)
     # [infra-F0] IT-X6: the other boolean and integer settings (strict, ranges in INFRA_LIMITS)
     templates_auto_upgrade: bool | None = Field(default=None, strict=True)
@@ -167,6 +173,13 @@ class InfraSettingsPut(BaseModel):
     infra_ad_import_max: int | None = _limit("infra_ad_import_max")
     infra_param_list_max_items: int | None = _limit("infra_param_list_max_items")  # [infra-S3]
     infra_cluster_node_retry_s: int | None = _limit("infra_cluster_node_retry_s")  # [infra-S4]
+    infra_ssh_connect_timeout_s: int | None = _limit("infra_ssh_connect_timeout_s")  # [1.11 E]
+    infra_ssh_command_timeout_s: int | None = _limit("infra_ssh_command_timeout_s")  # [1.11 E]
+    infra_redfish_timeout_s: int | None = _limit("infra_redfish_timeout_s")  # [1.11 stage E]
+    infra_redfish_max_members: int | None = _limit("infra_redfish_max_members")  # [1.11 stage E]
+    infra_ipmi_timeout_s: int | None = _limit("infra_ipmi_timeout_s")  # [1.11 stage E]
+    infra_ipmi_retries: int | None = _limit("infra_ipmi_retries")  # [1.11 stage E]
+    infra_ipmi_max_processes: int | None = _limit("infra_ipmi_max_processes")  # [1.11 stage E]
     # [infra-S5] architecture § IT.10.11 (owner items 19-22 as settings)
     infra_sql_ag_device_auto: bool | None = Field(default=None, strict=True)
     infra_sql_statement_timeout_s: int | None = _limit("infra_sql_statement_timeout_s")

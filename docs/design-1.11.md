@@ -181,6 +181,7 @@ Backend (both DB modes): connection health `snmp` / `ssh` rows and summary, no s
 ### 11.6 Owner question
 
 - **G-Q1 Connection health on a network-only installation.** Today the page exists only while infrastructure is in use or the AWS inventory is ON; with SNMP / SSH in it, a network-only installation would also benefit, but showing it adds a ☰ entry to every installation (the 1.10 menu that i01 keeps). *Recommended:* show it on every installation where at least one device has an SNMP sensor or a config-backup status (no toggle), and update i01's menu expectation as a 1.11 decision. Until decided the gate is unchanged.
+  **Decided (owner, 2026-12-30): keep as today.** The connection health page keeps its gate (shown while infrastructure is in use or the cloud inventory is ON); no menu change, so i01's 1.10 menu stays as it is.
 
 ## 12. Stage I — shared cloud layer (plan, 2026-12-30)
 
@@ -224,7 +225,7 @@ Every index and constraint named after an old table is renamed with it; secrets 
 
 ### 12.3 Behaviour
 
-- **Device list (H12)**, setting `cloud_inventory_devices_enabled` (OFF by default, under Cloud inventory; with the toggle OFF nothing runs). After each inventory refresh: an EC2 instance → kind `vm`; a NAT gateway or transit gateway → kind `router` (as built: VPN connections are not in the 1.10 inventory, which has no `DescribeVpnConnections` call; adding them is an owner question of the stage I report); networks, subnets, ENIs, security groups stay in the map and search only. One device per resource, keyed by (provider, account, location, type, resource id). A resource joins an existing device **automatically only when both an interface IP and the name match one device**; IP only, name only with an IP clash, or two candidates → "Matches to approve" (approve = join that device, reject = a device of its own). A resource deleted in the cloud → its device "gone" and paused (one event), never deleted. No sensor is created: nothing starts monitoring by itself.
+- **Device list (H12)**, setting `cloud_inventory_devices_enabled` (OFF by default, under Cloud inventory; with the toggle OFF nothing runs). After each inventory refresh: an EC2 instance → kind `vm`; a NAT gateway, a transit gateway or a site-to-site VPN connection → kind `router` (the VPN connection by its tunnels' outside addresses; owner decision 2026-12-30, §12.6); networks, subnets, ENIs, security groups stay in the map and search only. One device per resource, keyed by (provider, account, location, type, resource id). A resource joins an existing device **automatically only when both an interface IP and the name match one device**; IP only, name only with an IP clash, or two candidates → "Matches to approve" (approve = join that device, reject = a device of its own). A resource deleted in the cloud → its device "gone" and paused (one event), never deleted. As built: a resource the cloud still lists in a going-away state counts as gone too (`GONE_STATES`, values from the AWS API reference: an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone); it creates or joins no device, and a linked device is paused with one event. No sensor is created: nothing starts monitoring by itself.
 - **NetFlow raw records (H11)**: `flow_records_enabled` OFF → ingest and every view exactly as 1.10. ON → the collector also stores each decoded record (bounded by `flow_records_max_per_day`, over the cap the record is still summarised, its raw row is counted and dropped: `raw_records.capped` in `GET /api/flows/search/records/status?source=device`); the device source of the search reads the raw records inside their retention, the conversation summaries before.
 - **Settings › Cloud** (tab id `cloud`): one part per provider; the AWS part holds 1.10's AWS tab content (connections, inventory, traffic logs); the device-list card is shared by every provider and follows the provider parts. `?tab=aws` redirects to `?tab=cloud`. The Features rows read "Cloud inventory" and "Cloud traffic logs".
 
@@ -235,3 +236,74 @@ Nothing stops or starts: every connection, account, source, sensor and exporter 
 ### 12.5 Tests
 
 Backend, both DB modes: 0055 up / down / up with every renamed table, the two address tables, `flow_exporters`, the sensors and the settings rows dumped before upgrade and after downgrade and compared byte for byte (rows, columns, constraints, indexes), with realistic seed data (connections with sealed secrets, accounts, resources, changes, address rows of both kinds, sources with objects and tail rows, interfaces, records in the hypertable / partitions, cloud exporters with minute rows, a state sensor, toggles ON); refusal and forced downgrade; the renamed record store still writes and is searched; the one test / policy endpoints per target; the search engine with both sources; NetFlow raw records OFF = nothing stored, ON = stored, capped, retention; H12 sync (create, auto-join on IP + name, IP only → pending, approve / reject, gone → paused, nothing monitored, 2 000 instances). Full backend on ts. Frontend: vitest (Cloud tab, `?tab=aws` redirect, search source, device-list card, matches, the new settings with HelpTips, he / en). E2E: the AWS / flow specs on the new paths; i01 with the allowance `AWS_ADDITIONS settings-tab:aws` adapted to the Cloud tab label and `features-row:aws_flow_logs` to the renamed row (no new allowance). Screenshots before (0135f567) and after. No real AWS: the repo's fake AWS / fixtures only.
+
+### 12.6 VPN connections (owner decision 2026-12-30, per H12)
+
+VPN connections are in 1.11: they enter the cloud device list behind the same `cloud_inventory_devices_enabled` setting (OFF by default), kind `router`, as the NAT and transit gateways. **No migration** (`cloud_resources.type` is free text; the head stays 0055).
+
+- **Inventory:** one registry entry, `vpn_connection` ← `ec2:DescribeVpnConnections` (read-only). AWS does not paginate this call (no `MaxResults` / `NextToken`): it is sent once per region, never truncated by the page cap, and the account Test probes it without `MaxResults`. Errors, throttling back-off, storage in `cloud_resources` / `cloud_resource_changes`, the two-miss deletion rule and per-call error codes are the registry's, as for the NAT and transit gateways; the call refused alone shows by its name (en / he, the inventory card's region errors and the Test's "Missing permission") and changes nothing else. Kept: ids, type, category, routing options, each tunnel's outside address and UP / DOWN. The answer's pre-shared keys and customer gateway configuration are dropped while reading.
+- **Cloud devices:** addresses = the tunnels' outside addresses; auto-join unchanged (address AND name of exactly one device, else pending). A VPN connection gone from the inventory, or still listed as `deleted`, pauses its device with one event (the same `GONE_STATES` rule covers instances, NAT and transit gateways, §12.3). The address index `cloud_addresses` is unchanged: it indexes ENI addresses for the flow views, and a VPN connection has no ENI (its outside addresses never appear in a VPC flow-log record).
+- **Resource-state sensor:** offered for `vpn_connection` the way the transit gateway attachment is (a `resource_type` of the one `cloud_resource_state` sensor; never created automatically). Its status follows the connection's own state (`available` = up), a natural fit. The tunnels' UP / DOWN is shown in the message only ("tunnels up: 1 of 2"): turning two tunnel states into one status (all up? at least one?) is a policy choice, and the telemetry is only as fresh as the last refresh.
+- **Policy:** `netmon/aws/policies.py` renders the inventory policy from the registry, so it lists `ec2:DescribeVpnConnections`; the setup guide (en / he) and the upgrade notes carry the same list. Still read-only (tested: every action is `Describe*` / `Get*`, no wildcard).
+- **Not done:** VPN connections are not drawn on the map (listed and searched); customer gateways and virtual private gateways are not read.
+- **Tests:** backend `test_cloud_vpn.py` (projection without keys, present / none / refused alone / not paginated, change log, devices join / pending / gone / `deleted`, the sensor, the policy) on both DB modes; vitest (the devices card with a VPN row, en / he); e2e i60 (a VPN in Resources, a refused `DescribeVpnConnections`, the action list).
+
+## 13. Stage E — new coverage (plan, 2026-12-30)
+
+Scope (§7 row E, owner decisions H4 and H5): Hyper-V over WinRM (read-only), Linux over SSH (a key by default, or an encrypted password), hardware through Redfish (HTTP GET only) and IPMI (read commands only). Base: stage I (head `0055`). **No migration**: the credential tables take any kind name (`^[a-z][a-z0-9_]{1,31}$`), the binding-only sensor types `ssh_query`, `redfish`, `ipmi` and the sources `ssh`, `redfish`, `ipmi` exist since `0033` / `0046`, and the SSH host keys already have their table (`ssh_host_keys`, config backup).
+
+### 13.1 One model: four schema-2 templates on stage B's sensor-per-service model
+
+Each collector is a shipped schema-2 template, linked like every other template (one link per device, sensors per service, instance sets as discovery rules). Nothing is linked by itself.
+
+| Template | Source / query kind | Device kind (`applies_to`) | Sensors | Discovery rules (instance sets) |
+|---|---|---|---|---|
+| `hyperv_host` | `winrm`: `wmi_class` (namespace `root/virtualization/v2`), `perf_counter`, `service_state` (existing kinds) | hypervisor | VMM service (`vmms`), hypervisor CPU (`Hyper-V Hypervisor Logical Processor` `_Total`), running VMs, VM health summary | virtual machines (`Msvm_ComputerSystem` with `Caption = 'Virtual Machine'`: state, health, uptime) |
+| `linux_server` | `ssh`: new kind `ssh_read` | server, vm | uptime, load, CPU, memory, swap, failed systemd units | file systems (`df -P`), network interfaces (`/proc/net/dev`) |
+| `redfish_bmc` | `redfish`: new kind `redfish_get` | bmc | systems (power, health, processors, memory), managers (BMC firmware, health), power supplies, power control (watts) | temperatures, fans |
+| `ipmi_bmc` | `ipmi`: new kind `ipmi_read` | bmc | chassis status (power, faults, intrusion), FRU (product, serial — attributes) | SDR sensors (temperature, fan, voltage, power … with the BMC's own status) |
+
+### 13.2 Read-only, enforced in code
+
+- **WinRM (Hyper-V)**: the existing WS-Man client (Identify / Enumerate / Pull / Release only; WQL built from typed fields; the WMI deny-list). The template uses only `wmi_class`, `perf_counter`, `service_state`; no method call.
+- **SSH (`ssh_read`)**: a query names a **catalog command id** (`loadavg`, `meminfo`, `cpu`, `uptime`, `os_release`, `df`, `netdev`, `failed_units`), never a command line. The catalog maps each id to a fixed argv; the session sends only an argv that is in the catalog (a second check at the wire; anything else raises before a byte is sent). Exec channel, no shell, no PTY, no sudo, no environment, no agent / X11 / port forwarding. Every catalog program is `cat` of a `/proc` or `/etc` file, `df`, or `systemctl list-units` — none changes state. Tests prove a write (`reboot`, `rm`, `systemctl restart`, a `;` / `|` / `$(`) is refused.
+- **Redfish (`redfish_get`)**: a query names a **resource** of the DMTF schema (`systems`, `managers`, `temperatures`, `fans`, `power_supplies`, `power_control`); the collector walks the standard paths from `/redfish/v1` (`Systems`, `Chassis`, `Managers`, members, then `Thermal` / `Power`, with the newer `ThermalSubsystem` / `PowerSubsystem` and `Sensors` as generic fallbacks). The HTTP client has one method, GET; it refuses any other method and any path outside `/redfish/v1` or a link that leaves the BMC's own origin. No vendor code.
+- **IPMI (`ipmi_read`)**: `ipmitool` (`lanplus`, privilege level **USER**) with an allow-list of exact sub-commands: `sdr elist full`, `chassis status`, `fru print 0`, `mc info`. The argv is built from the list only; `chassis power`, `chassis bootdev`, `raw`, `set`, `user`, `lan set`, `sol` … are refused before anything runs (tests). The password reaches ipmitool through its environment (`-E`, `IPMI_PASSWORD`), never the command line. Cipher suite 0 and an empty password are refused (§10 risk); the form warns that IPMI 2.0 authentication is weak.
+
+### 13.3 Credentials: stage G's one list
+
+| Collector | Credential kind | Notes |
+|---|---|---|
+| Hyper-V | `winrm` (existing) | the hypervisor kind's form gains the WinRM section |
+| Linux | `ssh` (existing, the config backup's) | key (default) or password, both sealed; the device's pinned host key in `ssh_host_keys` is the same one config backup pins (TOFU, refused on change; "accept the new key" as on Config backups) |
+| Redfish | `http_api` (existing, the BMC's HTTPS API) | basic login; TLS verify or a pin (checked before any request) |
+| IPMI | **`ipmi` (new kind)** `{username, password, port (623), cipher_suite (3, 8, 12, 17; default 17)}` | node table, sealed write-only password; in the profiles list and on the BMC kind's form |
+
+Connection health: every collector writes `infra_collection_state` per (device, source), so `ssh`, `redfish`, `ipmi` and the Hyper-V `winrm` rows appear on the connection-health page without new code; SSH manual credentials show as "manual".
+
+### 13.4 Toggles (§5 / H13 count)
+
+The count of §7 row D / H13 (11 with H6) cannot take four more top-level toggles. **As built (owner question E-Q1):** one toggle `server_collectors` ("Server and hardware collectors", OFF) in the Infrastructure card of Settings › Features, with four switches nested under it (`hyperv`, `linux_ssh`, `redfish`, `ipmi`, each OFF; disabled while the parent is OFF — the existing nested-toggle pattern). A collector is ON only when both are ON. While OFF: its template is not listed and cannot be linked (`409 feature_disabled`), the `ipmi` credential kind is not offered for new profiles (existing ones stay readable and deletable), its sources are not collected and an existing link's sensors read unknown "<collector> is off" (nothing deleted; ON again resumes). With every new switch OFF the product is exactly stage I's.
+
+### 13.5 Settings (bounds, no fixed ceilings)
+
+`infra_ssh_connect_timeout_s` (15), `infra_ssh_command_timeout_s` (30), `infra_redfish_timeout_s` (15), `infra_redfish_max_members` (256 members followed per collection), `infra_ipmi_timeout_s` (10, ipmitool `-N`), `infra_ipmi_retries` (1, `-R`), `infra_ipmi_max_processes` (4 ipmitool processes at a time). Concurrency per device stays `infra_sessions_per_target`; intervals are each query's `interval_s` (per sensor as today); the answer size is `infra_response_max_bytes`.
+
+### 13.6 Tests
+
+Simulators: WinRM — the WS-Man simulator with a Hyper-V capture (namespace `root/virtualization/v2`, synthetic); SSH — a local OpenSSH `sshd` (key and password, host-key pin and change) plus an asyncssh test server; Redfish — an HTTP mock of the DMTF mockup shape (both Thermal/Power and the newer subsystems); IPMI — OpenIPMI's `ipmi_sim` (lanplus) with `ipmitool`. Backend both DB modes: kinds, catalogs and allow-lists (writes refused), templates load, link + collect per collector, toggle gate (list, link, collection), credential kind `ipmi` (sealed, never returned, audit masked), connection health rows; full backend on ts. Frontend vitest: toggles nested, form by kind (hypervisor + WinRM, bmc + IPMI), IPMI fields with HelpTips (he / en). E2E: i01 unchanged (the new switches are in the Infrastructure card, OFF), form by kind, IPMI profile. Screenshots before (c8bc7a6d) and after.
+
+### 13.7 As built (differences from the plan above)
+
+- **Templates**: `redfish_bmc` reads the BMC (Managers) as a discovery rule `managers` (health; firmware, model as
+  attributes) instead of one scalar sensor; its power sensor adds a non-rollup channel so a BMC without
+  PowerControl reads "no data", not 0 W. `ipmi_bmc` adds the FRU read (`fru print 0`) and the BMC (`mc info`) as
+  one-row discovery rules whose attributes are the identity (product, serial, part; firmware, IPMI version), and a
+  chassis-intrusion channel.
+- **Linux host key**: the pin is the config backup's `ssh_host_keys` row; its read / accept / reset endpoints work
+  while config backup **or** the Linux collector is ON, plus `GET /api/devices/{id}/ssh-host-key`; the device page
+  shows the card while Linux is ON and config backup is OFF. `systemctl` on a host without systemd reads
+  `not_present` (found against a real sshd in a container).
+- **Form by kind**: a hypervisor offers WinRM only while Hyper-V is ON (OFF: the stage G form unchanged); a BMC
+  lists IPMI, whose section exists only while the IPMI collector is ON.
+- **Packaging**: `ipmitool` in the image and in `deploy/linux/install.sh` (best effort).

@@ -150,8 +150,15 @@ def snapshot() -> dict[str, Any]:
         # schema-1 only: the schema-2 folders stay out
         # [infra-S3] S3-11 generic/http_paths.yaml is schema 2 too
         # [infra-S6] S6-04 generic/exchange_endpoints.yaml likewise
+        # [1.11 stage E] library/linux and library/hardware are schema 2 only
         schema2_dirs = shutil.ignore_patterns(
-            "vmware", "netapp", "microsoft", "http_paths.yaml", "exchange_endpoints.yaml"
+            "vmware",
+            "netapp",
+            "microsoft",
+            "linux",
+            "hardware",
+            "http_paths.yaml",
+            "exchange_endpoints.yaml",
         )
         shutil.copytree(LIB, user_root, ignore=schema2_dirs)
         reg = registry.build(LIB, user_root)
@@ -221,6 +228,10 @@ def test_fixture_covers_every_shipped_file(golden: dict[str, Any]) -> None:
         "generic/exchange_endpoints.yaml",
         "microsoft/sharepoint_server.yaml",  # [infra-S7] S7-04
         "microsoft/sharepoint_farm.yaml",
+        "microsoft/hyperv_host.yaml",  # [1.11 stage E]
+        "linux/linux_server.yaml",
+        "hardware/redfish_bmc.yaml",
+        "hardware/ipmi_bmc.yaml",
     }
     assert {t["file"] for t in golden["builtin"]} == files - schema2_files
     assert all(t["source"] == "builtin" for t in golden["builtin"])

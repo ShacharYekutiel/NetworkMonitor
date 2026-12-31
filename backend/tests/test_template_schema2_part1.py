@@ -26,9 +26,13 @@ SHIPPED_SCHEMA2 = (
     "exchange_org",
     "exchange_server",
     "http_paths",  # [infra-S3] S3-11
+    "hyperv_host",  # [1.11 stage E]
+    "ipmi_bmc",  # [1.11 stage E]
+    "linux_server",  # [1.11 stage E]
     "mssql_ag",  # [infra-S5] S5-05 (a non-collecting marker)
     "mssql_instance",  # [infra-S5] S5-05
     "netapp_ontap",
+    "redfish_bmc",  # [1.11 stage E]
     # [infra-S7] S7-04 the SharePoint templates (deliberately added to the review list)
     "sharepoint_farm",
     "sharepoint_server",

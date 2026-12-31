@@ -81,6 +81,13 @@ FEATURES: tuple[str, ...] = (
     "user_teams",  # [teams-T] teams (netmon.services.teams); not the 2b-3 `teams` key
     # [1.10] AWS inventory and the cloud map (architecture § 15.2.3; docs/dev/aws-inventory-1.10.md)
     "cloud_inventory",
+    # [1.11 stage E] (docs/design-1.11.md §13.4) one toggle "Server and hardware collectors" with
+    # one nested switch per collector (FEATURE_PARENT): a collector is ON only with both ON
+    "server_collectors",
+    "hyperv",
+    "linux_ssh",
+    "redfish",
+    "ipmi",
 )
 # [infra] the infrastructure line's features (architecture § IT.4, IT-X1). Network tests count
 # `FEATURES` without these, so neither line's additions break the other's count.
@@ -88,7 +95,23 @@ INFRA_FEATURES: tuple[str, ...] = (
     "dashboards",
     "user_teams",
     "cloud_inventory",  # [1.10]
+    *(  # [1.11 stage E]
+        "server_collectors",
+        "hyperv",
+        "linux_ssh",
+        "redfish",
+        "ipmi",
+    ),
 )
+# [1.11 stage E] a nested switch -> the toggle it needs: `enabled(child)` is True only while both
+# are ON (the stored values stay as set: turning the parent ON again resumes the child)
+FEATURE_PARENT: dict[str, str] = {
+    "hyperv": "server_collectors",
+    "linux_ssh": "server_collectors",
+    "redfish": "server_collectors",
+    "ipmi": "server_collectors",
+}
+COLLECTOR_FEATURES: tuple[str, ...] = tuple(FEATURE_PARENT)
 # [1.11 stage D] (docs/design-1.11.md §3 rule 4, §7 row D) the five infrastructure area toggles
 # and the management-cmdlets toggle are removed: no setting, no API gate, no runtime switch. An
 # area is always available; what decides collection is the link (a paused link collects nothing)
@@ -180,10 +203,18 @@ class FeatureManager:
     def enabled(self, name: str) -> bool:
         if name in RETIRED_FEATURES:  # [1.11 stage D] removed toggles: always available
             return True
+        parent = FEATURE_PARENT.get(name)  # [1.11 stage E] a nested switch needs its parent
+        if parent is not None and not self.values.get(parent, False):
+            return False
         return bool(self.values.get(name, False))
 
     def snapshot(self) -> dict[str, bool]:
-        return {n: bool(self.values.get(n, False)) for n in FEATURES}
+        # [1.11 stage E] a nested collector switch reads ON only while its parent is ON too
+        return {
+            n: bool(self.values.get(n, False))
+            and (n not in FEATURE_PARENT or bool(self.values.get(FEATURE_PARENT[n], False)))
+            for n in FEATURES
+        }
 
     def add_listener(self, callback: Listener) -> None:
         self._listeners.append(callback)

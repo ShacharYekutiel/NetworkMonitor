@@ -10957,7 +10957,7 @@ names. New keys (no row until an admin writes one): `cloud_inventory_devices_ena
 
 | Table | Columns | Notes |
 |---|---|---|
-| `cloud_devices` | `id` identity PK, `provider`, `account_id` varchar(64), `location` varchar(32), `type`, `resource_id` varchar(255), `name`, `ips` inet[], `device_id` (FK devices ON DELETE SET NULL), `link` (CHECK `created` \| `joined` \| `pending`), `reason` (CHECK `ip_only` \| `ambiguous`; set iff pending), `candidates` int[], `first_seen`, `last_seen`, `gone_at`, `decided_by`, `decided_at`; UNIQUE (`provider`, `account_id`, `location`, `type`, `resource_id`) | H12; written by `netmon.cloud.devices.sync_account` after an inventory refresh, only while `cloud_inventory_devices_enabled` is ON. The plan's `state` is `link` + `gone_at` (a gone resource keeps its link) |
+| `cloud_devices` | `id` identity PK, `provider`, `account_id` varchar(64), `location` varchar(32), `type`, `resource_id` varchar(255), `name`, `ips` inet[], `device_id` (FK devices ON DELETE SET NULL), `link` (CHECK `created` \| `joined` \| `pending`), `reason` (CHECK `ip_only` \| `ambiguous`; set iff pending), `candidates` int[], `first_seen`, `last_seen`, `gone_at`, `decided_by`, `decided_at`; UNIQUE (`provider`, `account_id`, `location`, `type`, `resource_id`) | H12; written by `netmon.cloud.devices.sync_account` after an inventory refresh, only while `cloud_inventory_devices_enabled` is ON. The plan's `state` is `link` + `gone_at` (a gone resource keeps its link). Gone = deleted from the inventory, or still listed in a state of `GONE_STATES` (an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone): no device is created or joined for it, a linked device is paused with one event |
 | `flow_records` | `time`, `exporter_id`, `in_if`, `out_if`, `src_ip`, `dst_ip`, `protocol`, `src_port`, `dst_port`, `bytes`, `packets` (sampling-corrected), `tcp_flags` | H11; written by the flow collector only while `flow_records_enabled` is ON, bounded per UTC day by `flow_records_max_per_day`; a TimescaleDB hypertable (1-hour chunks) when the extension is there (made on the first maintenance run while the table is empty), else a plain table; retention `flow_records_retention_hours` by the flow maintenance (drop_chunks / batched DELETE) |
 
 ### Downgrade of 0055
@@ -11001,3 +11001,45 @@ Nothing changes on upgrade: no template ships with `include:`, so no link gets a
 resumed, created or deleted. **Downgrade** to an earlier 1.11 build: nothing to undo in the database; a user
 template file with `include:` is refused there (unknown key `include`), so remove the key first; child links
 already created stay as ordinary links (their `parent_link_id` is ignored).
+
+### [1.11] VPN connections (no migration)
+
+New `cloud_resources.type` value `vpn_connection` (the column is `text` without a CHECK; no schema change), read by
+`ec2:DescribeVpnConnections` (`netmon.cloud.project` registry entry, not paginated). Row: `resource_id` `vpn-…`,
+`parent_id` = the transit gateway id, else the virtual private gateway id; `network` NULL; `cidrs` empty; `state` the
+connection's state; `data` = `vpn_type`, `category`, `customer_gateway_id`, `vpn_gateway_id`,
+`transit_gateway_id`, `static_routes_only`, `outside_ip_type`, `tunnels` [`{outside_ip, status}`] (the change log
+keys `tunnels` by `outside_ip`). The pre-shared keys and the customer gateway configuration of the answer are never
+stored. `cloud_resource_changes` rows as for every type. `cloud_addresses` is unchanged: it indexes interface (ENI)
+addresses, and a VPN connection has no ENI in the account (its outside addresses are AWS endpoints, never the
+address of a flow-log record); the tunnels' outside addresses live in the row's `data` and, for a linked device,
+in `cloud_devices.ips`. `cloud_devices` rows with `type` `vpn_connection` (kind `router`; state `deleted` counts as gone). Sensor config
+`resource_type` may be `vpn_connection`. A downgrade to 1.10 keeps the VPN rows in `aws_resources` (the 1.10
+collector leaves types it does not know alone; they go with their account), and refuses while a VPN connection is
+linked to the device list, like any cloud device.
+
+## [1.11 stage E] Server and hardware collectors (no migration)
+
+Design: design-1.11.md §13; API: api.md § [1.11 stage E]. **No table or column changes; the head stays 0055.**
+
+- **Settings keys** (`settings`, JSON): `feature_server_collectors_enabled`, `feature_hyperv_enabled`,
+  `feature_linux_ssh_enabled`, `feature_redfish_enabled`, `feature_ipmi_enabled` (bool, absent = `false`); the
+  bounds `infra_ssh_connect_timeout_s`, `infra_ssh_command_timeout_s`, `infra_redfish_timeout_s`,
+  `infra_redfish_max_members`, `infra_ipmi_timeout_s`, `infra_ipmi_retries`, `infra_ipmi_max_processes` (int,
+  absent = the default). Nothing is written on upgrade.
+- **Credential kind `ipmi`** (node table `infra_node_credentials`, and `connection_profiles.kind = 'ipmi'`; the kind
+  CHECK is the regex `^[a-z][a-z0-9_]{1,31}$`, so no constraint change): sealed JSON `{username, password, port,
+  cipher_suite}` with owner AAD as every node kind; secret field `password` (`secretbox.NODE_TABLE_FIELDS`,
+  `rekey.NODE_TABLE_FIELDS`), re-keyed with the others.
+- **Linux** reuses the `ssh` credential (`connection_profiles` kind `ssh`, `devices.ssh_credentials`,
+  `groups.ssh_credentials`) and the `ssh_host_keys` row of the device (shared with config backup). A collection's
+  credential ref is `profile:<id>`, `sshdev:<device id>` or `sshgrp:<group id>` (`infra_collection_state.
+  credential_ref`; never a secret).
+- **Sources** `ssh`, `redfish`, `ipmi` and the binding-only sensor types exist since 0033 / 0046; Hyper-V is source
+  `winrm`. Templates `hyperv_host`, `linux_server`, `redfish_bmc`, `ipmi_bmc` are shipped files (no rows until
+  linked).
+
+### Upgrade notes
+
+Nothing runs on upgrade and nothing starts: every new switch is OFF. **Downgrade** to stage I: nothing to undo; an
+`ipmi` profile or node credential, if any was made, stays stored (sealed) and is not listed by the older build.

@@ -161,7 +161,8 @@ async def _infra(session: Any) -> list[dict[str, Any]]:
             {"kind": "profile", "name": r.profile_name}
             if ref.startswith("profile:") and r.profile_name
             else {"kind": "manual", "name": None}
-            if ref.startswith("node:")
+            # [1.11 stage E] a Linux link signs in with the [3] SSH credential of the device / group
+            if ref.startswith(("node:", "sshdev:", "sshgrp:"))
             else None
         )
         out.append(

@@ -156,6 +156,8 @@ export const endpoints3 = {
   acceptHostKey: (id: number, fingerprint: string) =>
     api.post<HostKey>(`/devices/${id}/config/host-key/accept`, { fingerprint }),
   resetHostKey: (id: number) => api.del(`/devices/${id}/config/host-key`),
+  /** [1.11 stage E] the pinned key shared by config backup and the Linux collector */
+  sshHostKey: (id: number) => api.get<{ host_key: HostKey | null }>(`/devices/${id}/ssh-host-key`),
   sshTest: (id: number, body: { ssh_credentials?: SshCredentialsInput; driver?: string | null }) =>
     api.post<SshTestResult>(`/devices/${id}/ssh/test`, body),
 

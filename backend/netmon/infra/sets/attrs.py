@@ -128,6 +128,7 @@ FIELD_NAMES_HE: dict[str, str] = {
     "version": "הגרסה",
     "farm_id": "מזהה החווה",
     "is_home": "ביציאת הבית",
+    "EnabledState": "מצב ההפעלה",  # [1.11 stage E] a Hyper-V virtual machine (Msvm_ComputerSystem)
 }
 _SLOTS = {
     "label": r"(?P<label>.*)",

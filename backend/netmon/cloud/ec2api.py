@@ -173,14 +173,15 @@ async def describe_all(
     send: Send, spec: TypeSpec, *, max_pages: int = 200, **kw: Any
 ) -> PageResult:
     """Every page of one Describe call. `max_pages` is the setting `cloud_inventory_max_pages`
-    (0 = no limit); when it stops early the result is `truncated` (never treated as deletions)."""
+    (0 = no limit); when it stops early the result is `truncated` (never treated as deletions).
+    A call that is not paginated (`spec.paginated` False, e.g. DescribeVpnConnections) is sent
+    once without MaxResults / NextToken: AWS refuses parameters a call does not define."""
     res = PageResult()
     token: str | None = None
     action = spec.action.split(":", 1)[1]
+    size = spec.page_size if spec.paginated else None
     while True:
-        obj = await call(
-            send, action, params_for(action, max_results=spec.page_size, next_token=token), **kw
-        )
+        obj = await call(send, action, params_for(action, max_results=size, next_token=token), **kw)
         res.pages += 1
         res.items.extend(items_at(obj, spec.item_path))
         token = (obj.get("nextToken") or None) if isinstance(obj, dict) else None

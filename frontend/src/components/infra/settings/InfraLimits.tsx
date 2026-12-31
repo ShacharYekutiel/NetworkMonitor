@@ -21,6 +21,8 @@ type Limit = {
   unit?: 's' | 'bytes' | 'ms' | 'h' | 'd' | 'gb';
   /** shown only when the server's settings answer has the key (added after the first F0 build) */
   since?: string;
+  /** [1.11 stage E] the (i) help text (`help.infraLimits.<key>`) */
+  help?: boolean;
 };
 /** The automatic signal (local to this component: the shared Settings type is not widened). */
 type Automatic = Record<string, { value: number; active: boolean }>;
@@ -181,6 +183,32 @@ export const S3_LIMITS: Limit[] = [
   // [infra-S4] the failover cluster (same area: infra_servers)
   { key: 'infra_cluster_node_retry_s', def: 300, min: 60, max: 86_400, unit: 's', since: 'S3' },
 ];
+/** [1.11 stage E] the Linux (SSH), Redfish and IPMI collectors (docs/design-1.11.md §13.5). */
+export const E_LIMITS: Limit[] = [
+  {
+    key: 'infra_ssh_connect_timeout_s',
+    def: 15,
+    min: 1,
+    max: 600,
+    unit: 's',
+    since: 'E',
+    help: true,
+  },
+  {
+    key: 'infra_ssh_command_timeout_s',
+    def: 30,
+    min: 1,
+    max: 3600,
+    unit: 's',
+    since: 'E',
+    help: true,
+  },
+  { key: 'infra_redfish_timeout_s', def: 15, min: 1, max: 600, unit: 's', since: 'E', help: true },
+  { key: 'infra_redfish_max_members', def: 256, min: 1, max: 100_000, since: 'E', help: true },
+  { key: 'infra_ipmi_timeout_s', def: 10, min: 1, max: 600, unit: 's', since: 'E', help: true },
+  { key: 'infra_ipmi_retries', def: 1, min: 0, max: 10, since: 'E', help: true },
+  { key: 'infra_ipmi_max_processes', def: 4, min: 1, max: 256, since: 'E', help: true },
+];
 /**
  * [infra-S6] / [infra-S7] keys that are not one application's collection setting: the probe timeout,
  * the cap of new bindings' first runs (f6edc6b) and the member checks per pass. [1.11 stage D] (H1)
@@ -209,6 +237,7 @@ const KNOWN: Limit[] = [
   ...S1_SHARED_LIMITS,
   ...S2_LIMITS,
   ...S3_LIMITS,
+  ...E_LIMITS,
   ...APP_SHARED_LIMITS,
 ];
 
@@ -358,6 +387,11 @@ export function InfraLimits({ settings }: { settings: Settings }) {
               >
                 <Field
                   label={label(l.key, 'name')}
+                  help={
+                    l.help
+                      ? { key: `help.infraLimits.${l.key}`, fieldId: `limit-input-${l.key}` }
+                      : undefined
+                  }
                   hint={
                     <>
                       {label(l.key, 'why')}{' '}
@@ -375,6 +409,7 @@ export function InfraLimits({ settings }: { settings: Settings }) {
                 >
                   <span className="flex items-center gap-2">
                     <Input
+                      id={l.help ? `limit-input-${l.key}` : undefined}
                       type="number"
                       dir="ltr"
                       inputMode="numeric"

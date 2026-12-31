@@ -11550,7 +11550,7 @@ cloud resource, and the policy documents it renders grant read actions only.
   tokens as `/api/aws/` was. The policy documents come from one module per provider (`aws/policies.py`:
   connection, inventory, traffic source).
 - **Toggles** (H13) — `cloud_inventory` and `cloud_traffic` (1.10 `aws_inventory`, `aws_flow_logs`). The
-  connection health page keeps its 1.10 gate (owner question G-Q1 open).
+  connection health page keeps its 1.10 gate (owner question G-Q1 decided "keep as today": no menu change).
 - **One flow search** (H11) — `/api/flows/search/*?source=` routes to the device engine (`flows/search.py`) or
   the cloud engine (`aws/flowlogs/search.py`); both share the filter language, the guard (READ ONLY, statement
   timeout, shared semaphore) and the limits. NetFlow / IPFIX / sFlow raw records are an option of the device
@@ -11560,13 +11560,52 @@ cloud resource, and the policy documents it renders grant read actions only.
   maintenance. OFF (default): the worker keeps nothing extra and every query is 1.10's.
 - **Cloud devices** (H12) — `cloud/devices.py` `sync_account` runs at the end of each account refresh
   (`cloud/inventory.py`), only while `cloud_inventory_devices_enabled` is ON; it never raises into the refresh.
-  Per provider a map of machine types (`MACHINES`: AWS `instance` → `vm`, `nat_gateway` / `tgw` → `router`). It
+  Per provider a map of machine types (`MACHINES`: AWS `instance` → `vm`, `nat_gateway` / `tgw` /
+  `vpn_connection` → `router`; `addresses()` per type: a VPN connection's are its tunnels' outside addresses) and of
+  states that count as gone although still listed (`GONE_STATES`, the AWS API reference values: an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone; such a resource creates or joins no device, and a linked device is paused with one event). It
   reads the account's resources and the device list, links in batches (`BATCH`), creates devices in the group
   "Cloud" through the ORM (the kind hook of stage B applies; a gateway's kind is set explicitly), never creates a
   sensor and never deletes a device: a gone resource pauses its device with one event. Matching is conservative:
   automatic only on address AND name of exactly one device; everything else waits for an admin
   (`/api/cloud/devices/*`).
+- **VPN connections** ([1.11], H12) — one more registry entry in `cloud/project.py` (`vpn_connection`,
+  `ec2:DescribeVpnConnections`, `paginated=False`: `ec2api.describe_all` and the account Test's permission probe send
+  it without `MaxResults` / `NextToken`, which the call does not define). Everything else is the registry's: the
+  operation allowlist of the inventory's HTTP client, the rendered inventory policy, per-call error codes (a refused
+  call leaves its stored rows unchanged and is listed by name), the plan, the change log (`tunnels` keyed by outside
+  address). The projection keeps only ids, routing options and each tunnel's outside address and UP / DOWN; the
+  pre-shared keys and the customer gateway configuration in the answer are never kept. The address index
+  `cloud_addresses` stays an ENI index (a VPN connection has no ENI). The cloud resource-state sensor offers
+  `vpn_connection` (up while the connection is `available`; the tunnels up are in the message only, because "up"
+  for two tunnels would be a policy choice and the state is only as fresh as the last refresh). Not drawn on the map.
 - **UI** — Settings › Cloud (tab id `cloud`; `?tab=aws` redirects there): one part per provider (the AWS part holds
   1.10's connections, traffic sources and inventory cards), then the shared *Cloud devices* card (setting and
   matches to approve). Settings › Flows gains the *Raw flow records* card. The sensor form shows the generic cloud
   resource-state fields. Every new field has its (i) help in English and Hebrew.
+
+## [1.11 stage E] Server and hardware collectors (Hyper-V, Linux, Redfish, IPMI)
+
+Design and plan: design-1.11.md §13. Each collector is a schema-2 template plus, where needed, a query kind in the
+kind registry (`infra/kinds/__init__.py`); nothing new in the scheduler, the writer or the binding model.
+
+- **Gating** — `infra/collectors.py`: the template's `requires.collector` names its switch; `template_on` hides it
+  from the catalog, `require` refuses a link (`409`), and `InfraCollector.reload` leaves an existing link's units
+  out of the plan and marks its sensors unknown "<Label> collector is off". `FeatureManager.enabled` and
+  `snapshot` read a child ON only with its parent (`FEATURE_PARENT`).
+- **Linux** — `infra/linux/`: `catalog.py` (pure: the command catalog, the allow-list `command_line`, parsers),
+  `session.py` (`LinuxSession` over asyncssh: exec channel only, empty `known_hosts`, the host-key decision is a
+  pure function over the pinned row that the runtime passes in as a fact). The DB side of the pin lives in
+  `infra/sshkeys.py` (`apply_fact`: pin on first use, mark `changed` + one system event); the collector itself
+  never touches the database (import rule).
+- **Redfish** — `infra/redfish/client.py` (`RedfishSession`: one method, GET; path allow-list; TLS through
+  `tlspin`; size cap), `resources.py` (the DMTF walk with generic fallbacks and the `infra_redfish_max_members`
+  bound). No vendor code.
+- **IPMI** — `infra/ipmi/runner.py` (`IpmiSession`: argv built only from `READ_COMMANDS`, `-L USER`, password via
+  the environment, a process-wide semaphore of `infra_ipmi_max_processes`), `parse.py`, `conntest.py` (the
+  connection test). `ipmitool` is installed in the image (Dockerfile) and by `deploy/linux/install.sh` (best
+  effort); without it the kind reports `not_installed`.
+- **Hyper-V** — the existing WinRM collector; only the template is new.
+- **Frontend** — the switches in the Infrastructure card (`lib/infraFeatures.ts`, nested), the seven bounds in
+  `InfraLimits.tsx` (each with its (i)), the `ipmi` credential (`api/infraIpmi.ts`, `ipmiForm.ts`,
+  `IpmiFields.tsx`, `IpmiTestDialog.tsx`, `NodeIpmiSection.tsx`, the profile kind in `profiles.tsx`), and the form
+  by kind (`lib/credentialKinds.ts`: a BMC offers IPMI, a hypervisor WinRM while Hyper-V is ON).

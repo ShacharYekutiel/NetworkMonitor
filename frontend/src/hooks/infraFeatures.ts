@@ -15,7 +15,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { endpoints, qk } from '../api/endpoints';
 
-import type { InfraFeatureName } from '../lib/infraFeatures';
+import { INFRA_FEATURE_PARENT, type InfraFeatureName } from '../lib/infraFeatures';
+
+const COLLECTOR_SWITCHES = Object.keys(INFRA_FEATURE_PARENT);
 import { INFRA_AREAS, RETIRED_INFRA_FEATURES, type InfraArea } from '../api/infra';
 
 export type RetiredInfraFeature = InfraArea | 'infra_mgmt_cmdlets';
@@ -53,11 +55,20 @@ export function useInfraInUse(): { on: boolean; loaded: boolean } {
     retry: false,
   });
   const legacy = INFRA_AREAS.some((a) => infraFeatureOn(pub.data?.features, a));
+  // [1.11 stage E] a server or hardware collector switched ON (with its parent) counts as in use:
+  // its credentials and settings are needed before the first link exists
+  const collector =
+    infraFeatureOn(pub.data?.features, 'server_collectors') &&
+    COLLECTOR_SWITCHES.some((c) => infraFeatureOn(pub.data?.features, c));
   const items = (types.data as { items?: unknown[] } | undefined)?.items;
   const used = Array.isArray(items) && items.some(isBindingOnlyType);
   return {
-    on: legacy || used,
-    loaded: legacy || used || ((!!pub.data || !!pub.error) && (!!types.data || !!types.error)),
+    on: legacy || used || collector,
+    loaded:
+      legacy ||
+      used ||
+      collector ||
+      ((!!pub.data || !!pub.error) && (!!types.data || !!types.error)),
   };
 }
 

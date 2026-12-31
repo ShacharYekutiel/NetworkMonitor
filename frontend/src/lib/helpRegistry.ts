@@ -15,6 +15,7 @@ import { FRAME_ANCESTORS_MAX } from './security';
 import { SETTING_RANGES, type SettingRange } from './settingsRanges';
 import { OPS_SETTINGS } from '../components/settings/OperationsSettings';
 import { IMPORTANT_PATTERN_MAX } from '../components/settings/NoiseSettings';
+import { E_LIMITS } from '../components/infra/settings/InfraLimits';
 
 export { registerHelpResolver, registerHelpValues };
 
@@ -26,6 +27,14 @@ registerHelpResolver('help.settings.', (key) => {
 registerHelpValues({
   'help.settings.important_port_description_pattern': () => ({ max: IMPORTANT_PATTERN_MAX }),
   'help.settings.frame_ancestors': () => ({ max: FRAME_ANCESTORS_MAX }),
+});
+
+// --- [1.11 stage E] Settings → Features → infrastructure limits: help.infraLimits.<key> from E_LIMITS
+registerHelpResolver('help.infraLimits.', (key) => {
+  const l = E_LIMITS.find((x) => x.key === key.slice('help.infraLimits.'.length));
+  return l && l.min !== null && l.max !== null
+    ? rangeValues({ min: l.min, max: l.max, ...(l.def !== null ? { def: l.def } : {}) })
+    : undefined;
 });
 
 // --- Settings → Operations: help.opsSettings.<key> from OPS_SETTINGS (= backend SETTINGS_RANGES)

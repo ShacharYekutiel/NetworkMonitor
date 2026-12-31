@@ -70,6 +70,15 @@ LDAP = "ldap"  # [infra-S6]
 LDAP_FIELDS = ("password",)
 PSRP = "psrp"  # [infra-S6]
 PSRP_FIELDS = ("password", "keytab")
+SSH = "ssh"  # [1.11 stage E] the [3] SSH credential (a column kind, not a node-table one)
+IPMI = "ipmi"  # [1.11 stage E]
+IPMI_FIELDS = ("password",)
+IPMI_DEFAULT_PORT = 623
+IPMI_CIPHER_SUITES = (3, 8, 12, 17)  # RAKP-HMAC-SHA1 / -SHA256 with AES-128; 0 (none) refused
+IPMI_DEFAULT_CIPHER = 17
+# [1.11 stage E] a manual SSH credential has no row of its own: its handle names the node
+SSH_DEVICE_REF = "sshdev"
+SSH_GROUP_REF = "sshgrp"
 # every secret field of the node-table kinds: sealing / opening is kind-free (absent = skipped)
 SECRET_FIELDS = ("password", "token", "keytab", "client_key_pem")
 KEYTAB_B64_MAX = 87_400  # 64 KiB of keytab, base64
@@ -83,6 +92,11 @@ SOURCE_KIND: dict[str, str] = {
     "db": DB,  # [infra-S5]
     "ldap": LDAP,  # [infra-S6]
     "psrp": PSRP,  # [infra-S6]
+    # [1.11 stage E] the Linux collector signs in with the device's SSH credential (the config
+    # backup's kind, sealed with its [3] form); Redfish with its HTTPS API credential (basic login)
+    "ssh": SSH,
+    "redfish": HTTP_API,
+    "ipmi": IPMI,
 }
 # [infra-S2] lead ruling (QA S2-05 defect): a node-table kind gated on its own area (profiles and
 # node credentials alike); a kind without an entry (F0's `http_api`) on any infra area
@@ -93,6 +107,7 @@ KIND_FEATURE: dict[str, str] = {
     DB: "infra_applications",  # [infra-S5]
     LDAP: "infra_applications",  # [infra-S6]
     PSRP: "infra_mgmt_cmdlets",  # [infra-S6] option B
+    IPMI: "ipmi",  # [1.11 stage E] its collector switch (with "Server and hardware collectors")
 }
 PIN_RE = re.compile(r"^[0-9a-f]{64}$")
 CA_PEM_MAX = 65_536
@@ -111,6 +126,16 @@ def require_kind(rt: Any, kind: str) -> None:
         require_infra(rt)
     else:
         require_feature(rt, feature)
+
+
+def kind_listed(rt: Any, kind: str) -> bool:
+    """[1.11 stage E] A kind that belongs to a collector switch (`ipmi`) is listed only while the
+    switch is ON (with its parent), so the lists stay as they were with every switch OFF."""
+    feature = KIND_FEATURE.get(kind)
+    if feature not in ("hyperv", "linux_ssh", "redfish", "ipmi"):
+        return True
+    features = getattr(rt, "features", None)
+    return bool(features is not None and features.enabled(feature))
 
 
 def node_owner(row_id: int | None) -> str:
@@ -208,6 +233,8 @@ def prepare(
         return prepare_ldap(incoming, plain_stored, loc)
     if isinstance(incoming, PsrpIn):  # [infra-S6]
         return prepare_psrp(incoming, plain_stored, loc)
+    if isinstance(incoming, IpmiIn):  # [1.11 stage E]
+        return prepare_ipmi(incoming, plain_stored, loc)
 
     stored = dict(plain_stored or {})
     given = incoming.model_fields_set
@@ -1092,6 +1119,76 @@ async def ldap_test_secret(session: Any, form: Mapping[str, Any]) -> dict[str, A
     return ldap_session_secret(form)
 
 
+# ====================================================================== [1.11 stage E] ipmi data
+class IpmiIn(BaseModel):
+    """API object of kind `ipmi` (docs/design-1.11.md §13.3; IPMI 2.0 over LAN, RMCP+ only):
+    `password` write-only (omitted / null keep, "" clears — and is then refused: IPMI without a
+    password is never stored). Cipher suite 0 (no authentication) is not offered."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str | None = Field(default=None, max_length=16)  # IPMI 2.0: 16 bytes
+    password: str | None = Field(default=None, max_length=20)  # IPMI 2.0: 20 bytes
+    port: int | None = Field(default=None, ge=1, le=65535, strict=True)
+    cipher_suite: Literal[3, 8, 12, 17] | None = None
+
+
+IPMI_PLAIN = ("username", "port", "cipher_suite")
+
+
+def prepare_ipmi(
+    incoming: IpmiIn, plain_stored: Mapping[str, Any] | None, loc: tuple[str, ...]
+) -> dict[str, Any]:
+    """`prepare` of kind `ipmi`: a user name and a password are required; port 623 and cipher
+    suite 17 (HMAC-SHA256, AES-128) by default."""
+    from netmon.api.common import merge_secret
+
+    stored = dict(plain_stored or {})
+    given = incoming.model_fields_set
+    out: dict[str, Any] = {
+        k: (getattr(incoming, k) if k in given else stored.get(k)) for k in IPMI_PLAIN
+    }
+    for f in IPMI_FIELDS:
+        out[f] = merge_secret(getattr(incoming, f) if f in given else None, stored.get(f))
+    if isinstance(out["username"], str):
+        out["username"] = out["username"].strip() or None
+    out["port"] = out["port"] if isinstance(out["port"], int) else IPMI_DEFAULT_PORT
+    if out["cipher_suite"] not in IPMI_CIPHER_SUITES:
+        out["cipher_suite"] = IPMI_DEFAULT_CIPHER
+    if not out["username"]:
+        raise _err(loc, "username", "a BMC user name is required")
+    if not out["password"]:
+        raise _err(loc, "password", "a BMC password is required")
+    return out
+
+
+def is_ipmi_data(plain: Mapping[str, Any]) -> bool:
+    return "cipher_suite" in plain
+
+
+def ipmi_out(plain: Mapping[str, Any], bad: bool) -> dict[str, Any]:
+    """API shape of an `ipmi` credential (`password` write-only)."""
+    suite = plain.get("cipher_suite")
+    return {
+        "username": plain.get("username"),
+        "password": None,
+        "password_set": bool(plain.get("password")),
+        "port": int(plain.get("port") or IPMI_DEFAULT_PORT),
+        "cipher_suite": int(suite) if suite in IPMI_CIPHER_SUITES else IPMI_DEFAULT_CIPHER,
+        "credentials_unreadable": bad,
+    }
+
+
+def ipmi_session_secret(plain: Mapping[str, Any]) -> dict[str, Any]:
+    """What the IPMI session receives (`infra/ipmi`): the login, port and cipher suite."""
+    return {
+        "username": plain.get("username") or "",
+        "password": plain.get("password") or "",
+        "port": int(plain.get("port") or IPMI_DEFAULT_PORT),
+        "cipher_suite": int(plain.get("cipher_suite") or IPMI_DEFAULT_CIPHER),
+    }
+
+
 # ====================================================================== [infra-S6] psrp data
 class PsrpIn(BaseModel):
     """API object of kind `psrp` (architecture § IT.11.4; Kerberos only, no `auth` field;
@@ -1299,6 +1396,8 @@ def out(stored: Any, owner: str) -> dict[str, Any] | None:
     if not isinstance(stored, dict):
         return None
     plain, bad = open_data(stored, owner)
+    if is_ipmi_data(stored):  # [1.11 stage E] before vSphere: both have `port` without `auth`
+        return ipmi_out(plain, bad)
     if is_db_data(stored):  # [infra-S5] `encrypt` stored in clear
         return db_out(plain, bad)
     if is_ldap_data(stored):  # [infra-S6] `source` / `security` stored in clear
@@ -1369,6 +1468,7 @@ def audit_view(stored: Any, owner: str) -> dict[str, Any] | None:
         or is_winrm_data(plain)
         or is_db_data(plain)  # [infra-S5]
         or is_ldap_data(plain)  # [infra-S6]
+        or is_ipmi_data(plain)  # [1.11 stage E]
     ) and "username" in plain:
         # [infra-S1] api.md § Audit actions: the vSphere account's username is not logged
         # either; under an `_enc` name the audit still sees a change but writes "***"
@@ -1402,6 +1502,14 @@ async def resolve_device(session: Any, device: Any, kind: str) -> Resolved:
     if res.mode == "profile" and res.profile is not None:
         h = CredentialHandle(kind, f"profile:{res.profile_id}", version_of(res.stored))
         return Resolved(h, res.profile.name, origin)
+    if kind == SSH and res.mode == "manual" and isinstance(res.stored, dict):
+        # [1.11 stage E] the node column itself (device or group) holds the [3] form
+        node = res.node
+        if node is not None:
+            ref = f"{SSH_DEVICE_REF if node.type == 'device' else SSH_GROUP_REF}:{node.id}"
+            h = CredentialHandle(kind, ref, version_of(res.stored))
+            name = "manual (device)" if node.type == "device" else f"manual (group {node.name})"
+            return Resolved(h, name, origin)
     if res.mode == "manual" and isinstance(res.stored, dict) and res.stored.get("row_id"):
         h = CredentialHandle(
             kind, f"node:{res.stored['row_id']}", version_of(res.stored.get("data"))
@@ -1420,6 +1528,8 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
     kind, _, sid = handle.ref.partition(":")
     if not sid.isdigit():
         return None
+    if handle.kind == SSH:  # [1.11 stage E]
+        return await ssh_session_secret(session, kind, int(sid))
     if kind == "profile":
         row = (
             await session.execute(
@@ -1457,7 +1567,74 @@ async def open_handle(session: Any, handle: CredentialHandle) -> dict[str, Any] 
         return ldap_session_secret(plain)
     if handle.kind == PSRP:  # [infra-S6]
         return psrp_session_secret(plain)
+    if handle.kind == IPMI:  # [1.11 stage E]
+        return ipmi_session_secret(plain)
     return session_secret(plain)
+
+
+async def ssh_session_secret(session: Any, ref_kind: str, ref_id: int) -> dict[str, Any] | None:
+    """[1.11 stage E] What the Linux collector's SSH session receives: the decrypted [3] login
+    of a profile / a device / a group, and the device's pinned host key (added by the runtime,
+    `host_key`). None when gone or unreadable (`secret.key` replaced)."""
+    from sqlalchemy import text
+
+    from netmon.configbackup import credentials as ssh_cr
+
+    if ref_kind == "profile":
+        sql = "SELECT data FROM connection_profiles WHERE id = :i AND kind = 'ssh'"
+    elif ref_kind == SSH_DEVICE_REF:
+        sql = "SELECT ssh_credentials AS data FROM devices WHERE id = :i"
+    elif ref_kind == SSH_GROUP_REF:
+        sql = "SELECT ssh_credentials AS data FROM groups WHERE id = :i"
+    else:
+        return None
+    row = (await session.execute(text(sql), {"i": ref_id})).first()
+    key = ssh_cr._SECRET_KEY  # noqa: SLF001 - set once by the runtime ([3] configure)
+    if row is None or not isinstance(row.data, dict) or not key:
+        return None
+    try:
+        c = ssh_cr.decrypt(row.data, key)
+    except ssh_cr.CredentialsUnreadable:
+        return None
+    return {
+        "username": c.username,
+        "port": c.port,
+        "password": c.password,
+        "private_key": c.private_key,
+        "passphrase": c.passphrase,
+    }
+
+
+async def runner_facts(session: Any, device: Any, sources: list[str]) -> dict[str, dict[str, Any]]:
+    """[1.11 stage E] The plain facts a preview's sessions need (`ssh`: the device's pinned host
+    key, so a preview never trusts a key that changed)."""
+    out: dict[str, dict[str, Any]] = {}
+    if "ssh" in sources:
+        out["ssh"] = {"ssh_host_key": await ssh_host_key(session, int(device.id))}
+    return out
+
+
+async def ssh_host_key(session: Any, device_id: int) -> dict[str, Any] | None:
+    """[1.11 stage E] The device's pinned SSH host key (config backup's `ssh_host_keys` row)."""
+    from sqlalchemy import text
+
+    row = (
+        await session.execute(
+            text(
+                "SELECT algorithm, fingerprint, public_key, state FROM ssh_host_keys "
+                "WHERE device_id = :d"
+            ),
+            {"d": device_id},
+        )
+    ).first()
+    if row is None:
+        return None
+    return {
+        "algorithm": row.algorithm,
+        "fingerprint": row.fingerprint,
+        "public_key": row.public_key,
+        "state": row.state,
+    }
 
 
 async def open_handle_plain(session: Any, handle: CredentialHandle) -> dict[str, Any] | None:
@@ -1549,6 +1726,16 @@ async def credential_labels(session: Any, refs: set[str]) -> dict[str, dict[str,
     out: dict[str, dict[str, str]] = {}
     pids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == "profile"]
     nids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == "node"]
+    for r in refs:  # [1.11 stage E] a manual SSH credential of a device / a group
+        k = handle_name_key(r)
+        if k and k[0] == SSH_DEVICE_REF:
+            out[r] = texts.credential_label("device", None)
+    gids = [k[1] for r in refs if (k := handle_name_key(r)) and k[0] == SSH_GROUP_REF]
+    if gids:
+        for r in await session.execute(
+            text("SELECT id, name FROM groups WHERE id = ANY(:i)"), {"i": gids}
+        ):
+            out[f"{SSH_GROUP_REF}:{r.id}"] = texts.credential_label("group", str(r.name))
     if pids:
         for r in await session.execute(
             text("SELECT id, name FROM connection_profiles WHERE id = ANY(:i)"), {"i": pids}

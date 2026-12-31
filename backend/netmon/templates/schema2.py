@@ -40,6 +40,9 @@ INFRA_AREAS = (
     "infra_hardware",
     "infra_applications",
 )
+# [1.11 stage E] the collector switches a template may need (`requires.collector`; the toggles of
+# netmon.services.features COLLECTOR_FEATURES): listed, linked and collected only while ON
+COLLECTORS = ("hyperv", "linux_ssh", "redfish", "ipmi")
 INFRA_KINDS = ("server", "hypervisor", "vm", "storage", "bmc", "service")
 # requires.source: the collectors of data-model § [infra-F0] Sensor types (a source whose kinds
 # arrive with a later slice is a valid name; its queries fail on the kind until then)
@@ -2791,7 +2794,7 @@ _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 def _requires(v: Any) -> dict[str, str]:
     d = lib._mapping(v, "requires")
-    lib._keys(d, "requires", ("source", "feature"), ("source", "feature"))
+    lib._keys(d, "requires", ("source", "feature", "collector"), ("source", "feature"))
     if not isinstance(d["source"], str) or d["source"] not in SOURCES:
         raise TemplateError("requires.source", f"unknown source: {d['source']}")
     if not isinstance(d["feature"], str) or d["feature"] not in INFRA_AREAS:
@@ -2799,7 +2802,12 @@ def _requires(v: Any) -> dict[str, str]:
             "requires.feature",
             f"the requires.feature {d['feature']} is not an infrastructure feature",
         )
-    return {"source": d["source"], "feature": d["feature"]}
+    out = {"source": d["source"], "feature": d["feature"]}
+    if "collector" in d:  # [1.11 stage E] a collector switch of "Server and hardware collectors"
+        if not isinstance(d["collector"], str) or d["collector"] not in COLLECTORS:
+            raise TemplateError("requires.collector", f"unknown collector: {d['collector']}")
+        out["collector"] = d["collector"]
+    return out
 
 
 def _applies_to(v: Any) -> dict[str, list[str]] | None:

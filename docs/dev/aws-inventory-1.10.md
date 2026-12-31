@@ -28,6 +28,7 @@ deviations. Admin guide: [setup/aws-inventory.md](../setup/aws-inventory.md) (He
 | ENIs with their owner, instances (id, name, type, state, IPs, ENIs) | `DescribeNetworkInterfaces`, `DescribeInstances` |
 | Security groups and NACLs, read-only views | `DescribeSecurityGroups`, `DescribeSecurityGroupRules`, `DescribeNetworkAcls` |
 | Identity check | `sts:GetCallerIdentity` |
+| [1.11] Site-to-site VPN connections (H12: a `router` in the cloud device list) | `DescribeVpnConnections` (not paginated by AWS) |
 
 Out of 1.10.0 (each is one registry entry + one policy line later; collector, tables and API do not change):
 VPC endpoints, managed prefix lists, TGW route tables and `SearchTransitGatewayRoutes`, TGW peering / Connect, VPN

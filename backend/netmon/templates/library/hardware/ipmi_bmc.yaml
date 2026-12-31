@@ -1,0 +1,149 @@
+# [1.11 stage E] A server's BMC through IPMI 2.0 over LAN, read commands only (docs/design-1.11.md
+# §13). Kind `ipmi_read`: `sdr elist full`, `chassis status`, `fru print 0`, `mc info` — the
+# whole allow-list; chassis power / bootdev / raw / any `set` can never be sent. RMCP+ (lanplus)
+# with the credential's cipher suite (17 by default; 0 is refused), privilege level User.
+# Prefer Redfish where the BMC has it: IPMI's authentication is weaker (design §13.3).
+schema: 2
+id: ipmi_bmc
+version: 1
+vendor: generic
+verified: false
+verified_note: "Checked against OpenIPMI's ipmi_sim (lan simulator) with ipmitool only; not yet against a real BMC"
+name: {en: "Server hardware (IPMI)", he: "חומרת שרת (IPMI)"}
+description:
+  en: "IPMI over LAN (read-only): chassis power and faults, temperatures, fans and voltages from the sensor repository, BMC firmware"
+  he: "IPMI דרך LAN (קריאה בלבד): הפעלת המארז ותקלות, טמפרטורות, מאווררים ומתחים ממאגר החיישנים, קושחת ה-BMC"
+priority: 0
+match: []
+requires: {source: ipmi, feature: infra_hardware, collector: ipmi}
+applies_to: {infra_kind: [bmc, server]}
+priority_class: availability
+queries:
+  - id: chassis
+    name: {en: "Chassis status", he: "מצב המארז"}
+    interval_s: 120
+    timeout_s: 60
+    kind: ipmi_read
+    command: chassis
+  - id: sdr
+    name: {en: "Sensor repository", he: "מאגר החיישנים"}
+    interval_s: 120
+    timeout_s: 90
+    kind: ipmi_read
+    command: sdr
+  - id: mc
+    name: {en: "BMC", he: "BMC"}
+    interval_s: 3600
+    timeout_s: 60
+    kind: ipmi_read
+    command: mc
+  - id: fru
+    name: {en: "Field replaceable unit", he: "יחידה להחלפה בשטח"}
+    interval_s: 86400
+    timeout_s: 60
+    kind: ipmi_read
+    command: fru
+sensors:
+  - id: chassis
+    name: {en: "Chassis", he: "מארז"}
+    query: chassis
+    availability: true
+    channels:
+      - key: power
+        name: {en: "Power", he: "הפעלה"}
+        compute: {op: value_map, field: power_on, map: {"true": up, "false": down}, default: unknown}
+        primary: true
+      - key: power_fault
+        name: {en: "Main power fault", he: "תקלת מתח ראשית"}
+        compute: {op: value_map, field: power_fault, map: {"false": up, "true": down}, default: unknown}
+      - key: fan_fault
+        name: {en: "Cooling or fan fault", he: "תקלת קירור או מאוורר"}
+        compute: {op: value_map, field: fan_fault, map: {"false": up, "true": down}, default: unknown}
+      - key: drive_fault
+        name: {en: "Drive fault", he: "תקלת כונן"}
+        compute: {op: value_map, field: drive_fault, map: {"false": up, "true": warning}, default: unknown}
+      - key: intrusion
+        name: {en: "Chassis intrusion", he: "פתיחת המארז"}
+        compute: {op: value_map, field: intrusion, map: {"false": up, "true": warning}, default: unknown}
+  - id: sdr_alerts
+    name: {en: "Sensor alerts", he: "התראות חיישנים"}
+    query: sdr
+    channels:
+      - key: critical
+        name: {en: "Critical or worse", he: "קריטי ומעלה"}
+        compute: {op: count_where, where: [{field: status, op: in, value: [cr, ucr, lcr, nr, unr, lnr]}]}
+        down_max: 0
+        primary: true
+      - key: non_critical
+        name: {en: "Non-critical", he: "לא קריטי"}
+        compute: {op: count_where, where: [{field: status, op: in, value: [nc, unc, lnc]}]}
+        warning_max: 0
+      - key: hottest
+        name: {en: "Hottest", he: "החם ביותר"}
+        unit: "°C"
+        compute: {op: max, field: reading, where: [{field: kind, op: equals, value: temperature}]}
+instance_sets:
+  # the BMC (mc info) and the board's FRU: one row each, their identity as attributes
+  - id: bmc
+    name: {en: "BMC", he: "BMC"}
+    query: mc
+    key: key
+    label: manufacturer
+    attributes: [firmware, ipmi_version, manufacturer_id, product_id]
+    auto_add: [[{field: key, op: equals, value: bmc}]]
+    max: 1
+    missing_policy: warning
+    sensor:
+      name: {en: "BMC {label}", he: "BMC {label}"}
+      channels:
+        - key: answers
+          name: {en: "Answers", he: "עונה"}
+          compute: {op: value_map, field: key, map: {bmc: up}, default: unknown}
+          primary: true
+  - id: fru
+    name: {en: "Hardware identity", he: "זהות החומרה"}
+    query: fru
+    key: key
+    label: product
+    attributes: [manufacturer, product, serial, part]
+    auto_add: [[{field: key, op: equals, value: fru0}]]
+    max: 1
+    missing_policy: warning
+    sensor:
+      name: {en: "Hardware {label}", he: "חומרה {label}"}
+      channels:
+        - key: present
+          name: {en: "Present", he: "קיים"}
+          compute: {op: value_map, field: key, map: {fru0: up}, default: unknown}
+          primary: true
+  - id: sensors
+    name: {en: "Sensors", he: "חיישנים"}
+    query: sdr
+    key: key
+    label: name
+    attributes: [kind, unit, entity]
+    auto_add: [[{field: status, op: equals, value: ok}, {field: kind, op: in, value: [temperature, fan, voltage, power]}]]
+    max: 256
+    missing_policy: warning
+    sensor:
+      name: {en: "{label}", he: "{label}"}
+      channels:
+        - key: reading
+          name: {en: "Reading", he: "קריאה"}
+          compute: {op: first, field: reading}
+          primary: true
+        - key: status
+          name: {en: "Status", he: "מצב"}
+          compute: {op: value_map, field: status, map: {ok: up, nc: warning, unc: warning, lnc: warning, cr: down, ucr: down, lcr: down, nr: down, unr: down, lnr: down}, default: unknown}
+views:
+  - id: sensors
+    title: {en: "Sensors", he: "חיישנים"}
+    set: sensors
+    columns:
+      - {field: label, title: {en: "Sensor", he: "חיישן"}}
+      - {field: status, title: {en: "Status", he: "מצב"}}
+      - {field: attr.kind, title: {en: "Type", he: "סוג"}}
+      - {field: channel.reading, title: {en: "Reading", he: "קריאה"}}
+      - {field: attr.unit, title: {en: "Unit", he: "יחידה"}}
+    default_sort: [{field: status, dir: desc}]
+    card_fields: [status, channel.reading]

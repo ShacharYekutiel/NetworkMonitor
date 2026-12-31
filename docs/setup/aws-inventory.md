@@ -81,6 +81,7 @@ Attach this identity policy to the identity that reads the account (the role, or
         "ec2:DescribeTransitGateways",
         "ec2:DescribeVpcPeeringConnections",
         "ec2:DescribeVpcs",
+        "ec2:DescribeVpnConnections",
         "sts:GetCallerIdentity"
       ],
       "Resource": "*"
@@ -88,6 +89,8 @@ Attach this identity policy to the identity that reads the account (the role, or
   ]
 }
 ```
+
+[1.11] `ec2:DescribeVpnConnections` is new in 1.11 (site-to-site VPN connections). Its answer also carries the tunnels' pre-shared keys and the customer gateway configuration; NetworkMonitor drops them while reading and never stores, logs or returns them. Without this action the rest of the inventory still refreshes and the Test lists it as a missing permission.
 
 These are the only operations the inventory may send (plus the credential calls of the connection and the role
 hop); its HTTP client refuses any other request before it leaves the server. A service control policy (SCP) of your

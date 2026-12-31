@@ -9564,14 +9564,17 @@ Settings (`GET` / `PUT /api/settings`, admin):
 
 Setting `cloud_inventory_devices_enabled` (bool, default `false`, admin). While ON and `cloud_inventory` is ON,
 each inventory refresh of an account links its machines and gateways to the device list: an instance → a device
-of kind `vm`; a NAT gateway or a transit gateway → kind `router`; networks, subnets, interfaces and security groups
-stay in the map and search only. A new device goes to the top-level group "Cloud" (created on first need) with
-the resource's first address as host. **No sensor is created** and nothing is polled because of it. A resource
+of kind `vm`; a NAT gateway, a transit gateway or ([1.11] H12) a site-to-site VPN connection (`type`
+`vpn_connection`) → kind `router`; networks, subnets, interfaces and security groups stay in the map and search
+only. The addresses matched and shown (`ips`) are an instance's private addresses, a NAT gateway's private and
+public addresses, a VPN connection's tunnel outside addresses; a transit gateway has none. A new device goes to
+the top-level group "Cloud" (created on first need) with the resource's first address as host (else its id). **No sensor is created** and nothing is polled because of it. A resource
 joins an existing device by itself only when exactly one device matches both an address (host or a learned
 source address) and the name, and no other device matches either; any other match waits as `pending`
 (`reason` `ip_only`: one address match and no name match; `ambiguous`: anything else). A resource that is no longer
-listed pauses its device (`enabled = false`) with one event; when it comes back the link is restored, the device
-stays paused for an admin to resume. Nothing is deleted.
+listed pauses its device (`enabled = false`) with one event (a resource AWS still lists in a going-away state counts as no longer listed:
+an instance `shutting-down` / `terminated`, a NAT gateway `deleting` / `deleted` / `failed`, a transit gateway `deleting` / `deleted`, a VPN connection `deleted`; a `stopped` instance is not gone); when it comes back the link is restored, the device stays paused for an
+admin to resume. Nothing is deleted.
 
 `GET /api/cloud/devices?link=created|joined|pending&page=&page_size=` (admin; gate `cloud_inventory`):
 
@@ -9746,3 +9749,142 @@ parent_template_id, binding_id, linked}]`. A child already bound on its own is k
 An upgrade preview (`GET /api/bindings/{id}/upgrade`) of a parent whose new version changes its includes adds
 `includes_added` / `includes_removed` (and is then not `only_adds`, so it is never applied automatically); the
 upgrade binds the added ones as child bindings and pauses (keeps) the child bindings of removed ones.
+
+`resource_type` = `tgw_attachment` | `tgw` | `nat_gateway` | `instance` | `vpn_connection` ([1.11]), `account_id`,
+`resource_id`, `location` optional; channel `available`); it exists only while `cloud_inventory` is ON, as in 1.10.
+Nothing creates such a sensor by itself; an admin adds it to a device. For a `vpn_connection` the status follows the
+connection's state (`available` = up) and the message adds the tunnels that are up (`… : available (tunnels up: 1
+of 2)`); the tunnels' UP / DOWN alone does not change the status.
+
+### VPN connections in the inventory ([1.11], H12)
+
+The inventory reads site-to-site VPN connections with `ec2:DescribeVpnConnections` (read-only; the call takes no
+`MaxResults` / `NextToken`, so it is sent once per region and is never truncated by `cloud_inventory_max_pages`).
+New resource type `vpn_connection` in `/api/cloud/resources`, `/changes` and the account status `counts`
+(`type` filter included): `parent_id` = its transit gateway, else its virtual private gateway; `network` /
+`vpc_id` `null`; `state` = the connection's state (`pending` / `available` / `deleting` / `deleted`); `data`:
+
+```json
+{"vpn_type": "ipsec.1", "category": "VPN", "customer_gateway_id": "cgw-…", "vpn_gateway_id": "vgw-…",
+ "transit_gateway_id": null, "static_routes_only": false, "outside_ip_type": "PublicIpv4",
+ "tunnels": [{"outside_ip": "198.51.100.10", "status": "UP"}, {"outside_ip": "198.51.100.20", "status": "DOWN"}]}
+```
+
+A tunnel's change of status is an `updated` change with `tunnels` keyed by `outside_ip` (`{"added": […],
+"removed": […]}`). The answer of `DescribeVpnConnections` also carries the tunnels' pre-shared keys and the customer
+gateway configuration: they are dropped while reading and never stored, logged or answered. The call refused alone
+is reported like every inventory call, by its name (`status.regions.<region>.errors` =
+`{"ec2:DescribeVpnConnections": "UnauthorizedOperation"}`; the account Test warns `missing:ec2:DescribeVpnConnections`);
+the other types are refreshed and the stored VPN rows stay unchanged. The rendered inventory policy (`GET` /
+`POST /api/cloud/policy` `for: inventory`) lists the action. VPN connections are not drawn on the map
+(graph node kind `gateway` reserved); they are listed and searched.
+
+## [1.11 stage E] Server and hardware collectors (Hyper-V, Linux, Redfish, IPMI)
+
+Design: docs/design-1.11.md §13. **No migration.** Four schema-2 templates on stage B's sensor-per-service model,
+each behind its own switch nested under one parent switch; every switch is OFF on a fresh install and after the
+upgrade. **With every new switch OFF every answer below is exactly stage I's** (the new feature names appear in
+`/api/settings/public` `features` and in `GET /api/settings` as `false`, like every OFF toggle).
+
+### Features (owner question E-Q1)
+
+| Setting key | `features.<name>` | Parent | Template | Source / kind |
+|---|---|---|---|---|
+| `feature_server_collectors_enabled` | `server_collectors` | — | — | — |
+| `feature_hyperv_enabled` | `hyperv` | `server_collectors` | `hyperv_host` | `winrm` (existing kinds `wmi_class`, `perf_counter`, `service_state`) |
+| `feature_linux_ssh_enabled` | `linux_ssh` | `server_collectors` | `linux_server` | `ssh`, kind `ssh_read` |
+| `feature_redfish_enabled` | `redfish` | `server_collectors` | `redfish_bmc` | `redfish`, kind `redfish_get` |
+| `feature_ipmi_enabled` | `ipmi` | `server_collectors` | `ipmi_bmc` | `ipmi`, kind `ipmi_read` |
+
+A collector is ON only when its switch **and** the parent are ON: `/api/settings/public` reports a child `true` only
+then (the stored child value is kept while the parent is OFF, as with the other nested switches). While a collector
+is OFF:
+
+- `GET /api/device-templates` does not list its template; `POST /api/bindings` (and a companion of an apply) with it →
+  `409 feature_disabled`, `details: [{"feature": "server_collectors"}, {"feature": "<child>"}]` while the parent is
+  OFF, `[{"feature": "<child>"}]` while only the child is.
+- an existing link is kept (nothing deleted); its sensors read `unknown` with the status message
+  `"<Label> collector is off (Settings › Features)"` (`Hyper-V`, `Linux`, `Redfish`, `IPMI`) and nothing is sent to
+  the device. Switching it ON again replans at once.
+- `ipmi` only: the credential kind `ipmi` is not offered (`GET /api/devices|groups/{id}/node-credentials` lists no
+  `ipmi` entry; `POST /api/connection-profiles` kind `ipmi`, `PUT …/node-credentials/ipmi` and
+  `POST /api/connection-profiles[/{id}]/test` kind `ipmi` → `409 feature_disabled`). Stored `ipmi` profiles stay
+  readable and deletable.
+
+### Read-only, enforced in code
+
+| Kind | A query names | Allowed on the wire | Refused (before anything is sent; tested) |
+|---|---|---|---|
+| `ssh_read` | `command`: a catalog id — `loadavg`, `meminfo`, `cpu` (two reads `sample_s` apart, 0.2–10, default 1), `uptime`, `os_release`, `kernel`, `df`, `netdev`, `failed_units` | exactly the catalog's argv (`cat /proc/…`, `cat /etc/os-release`, `df -P -k`, `systemctl list-units --state=failed --no-legend --plain --no-pager`); exec channel, no shell, no PTY, no agent / X11 / port forwarding | any other argv, a command line, `;` `|` `&` `$(` `` ` ``, `reboot`, `rm`, `systemctl restart` … (`CommandRefused`) |
+| `redfish_get` | `resource`: `systems`, `managers`, `temperatures`, `fans`, `power_supplies`, `power_control` | `GET` only, paths under `/redfish/v1` of the BMC's own origin (DMTF standard paths; `Thermal` / `Power` with `ThermalSubsystem`, `PowerSubsystem`, `Sensors`, `EnvironmentMetrics` as generic fallbacks) | any other method (`MethodRefused`), a path outside `/redfish/v1`, `..`, a query string, another origin; redirects are not followed |
+| `ipmi_read` | `command`: `sdr` (with optional `sensor_kind`), `chassis`, `fru`, `mc` | `ipmitool -I lanplus -L USER` + exactly `sdr elist full`, `chassis status`, `fru print 0`, `mc info` | `chassis power …`, `chassis bootdev`, `raw`, `set`, `user`, `lan set`, `sol` … (`CommandRefused`); cipher suite 0 / 1 / anything outside 3, 8, 12, 17; a host that starts with `-` |
+
+The IPMI password reaches ipmitool through its environment (`-E`, `IPMI_PASSWORD`), never the command line.
+Hyper-V uses the existing WS-Man client (Identify / Enumerate / Pull / Release; no method call).
+
+### Credentials (stage G's one list)
+
+| Collector | Kind | Resolution |
+|---|---|---|
+| Hyper-V | `winrm` (existing) | as every WinRM link |
+| Linux | `ssh` (existing: the config backup's profile kind and the device's / group's `ssh_credentials`) | device → group chain of the SSH credential; key (default) or password, sealed |
+| Redfish | `http_api` (existing) | basic login, or the bearer token sent as `X-Auth-Token` (a Redfish session token); TLS verify or a pin |
+| IPMI | **`ipmi` (new, node table)** | device → group → profile, as every node kind |
+
+`ipmi` credential (`ConnectionProfile.credentials` / node-credential `credentials`):
+
+```json
+{"username": "monitor", "password": null, "password_set": true, "port": 623, "cipher_suite": 17,
+ "credentials_unreadable": false}
+```
+
+Input: `username` (required, ≤ 16), `password` (write-only, ≤ 20; omitted / `null` keep; required for a new one;
+`""` → `422`), `port` (1–65535, default 623), `cipher_suite` (`3 | 8 | 12 | 17`, default 17; `0` → `422`). The
+password is never in an answer, an audit row or a log.
+
+Linux host key: the same `ssh_host_keys` row the config backup pins (first use pins; a changed key is refused
+before login, the row turns `changed` and one system event "SSH host key of <device> changed" is written). A
+collection with no pin context never connects (`host_key_unknown`). Reading, accepting and resetting the key work
+while config backup **or** the Linux collector is ON (`409 feature_disabled` with both OFF, as before):
+
+- `GET /api/devices/{id}/ssh-host-key` (viewer, new) → `{"host_key": HostKey | null}` (the config backup's
+  `HostKey` shape: algorithm, fingerprint, state, pinned_at, presented_*, changed_at, accepted_by; never a secret).
+- `POST /api/devices/{id}/config/host-key/accept` and `DELETE /api/devices/{id}/config/host-key` (admin,
+  existing) — unchanged bodies; the gate is widened from `config_backup` to `config_backup` or `linux_ssh`.
+
+The device page shows the card while the Linux collector is ON and config backup is OFF (with config backup ON the
+Config tab has it).
+
+### Connection test: kind `ipmi`
+
+`POST /api/connection-profiles/test` (`{"kind": "ipmi", "host" | "device_id", "port"?, "credentials": {…}}`) and
+`POST /api/connection-profiles/{id}/test` (unsaved edits merged): one `mc info`, nothing stored:
+
+```json
+{"ok": true, "kind": "ipmi", "host": "10.0.0.5", "port": 623, "ms": 180,
+ "steps": [{"step": "auth", "ok": true, "detail": "IPMI 2.0, firmware 1.2", "ms": 180}],
+ "bmc": {"firmware": "1.2", "ipmi_version": "2.0", "manufacturer_id": "…", "manufacturer": "…", "product_id": "…"}}
+```
+
+A failure → `502 ipmi_error`, `details: [{"step": "auth", "steps": [...]}]` (never the password).
+
+### Settings (bounds; defaults and reasons in `services/settings.py` `SERVERS_LIMITS`)
+
+| Key | Default | Range | Reason |
+|---|---|---|---|
+| `infra_ssh_connect_timeout_s` | 15 | 1–600 | an SSH login (TCP, key exchange, auth) |
+| `infra_ssh_command_timeout_s` | 30 | 1–3600 | one catalog command |
+| `infra_redfish_timeout_s` | 15 | 1–600 | one Redfish GET |
+| `infra_redfish_max_members` | 256 | 1–100000 | members followed per collection (the rest counted as skipped) |
+| `infra_ipmi_timeout_s` | 10 | 1–600 | ipmitool `-N` |
+| `infra_ipmi_retries` | 1 | 0–10 | ipmitool `-R` |
+| `infra_ipmi_max_processes` | 4 | 1–256 | ipmitool processes at a time |
+
+Concurrency per device stays `infra_sessions_per_target`; intervals are each query's `interval_s`; answer sizes
+`infra_response_max_bytes`.
+
+### Connection health
+
+Every collector writes `infra_collection_state` per (device, source): `GET /api/connection-health` `infra` rows
+gain sources `ssh`, `redfish`, `ipmi` (Hyper-V is `winrm`). A Linux link's credential reads
+`{"kind": "manual", "name": null}` for the device's / group's own SSH credential, the profile's name otherwise.

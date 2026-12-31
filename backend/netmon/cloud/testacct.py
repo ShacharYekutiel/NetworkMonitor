@@ -197,9 +197,10 @@ async def run_test(
         hints: list[dict[str, Any]] = []
         for spec in project.TYPES:
             action = spec.action.split(":", 1)[1]
+            size = PROBE_RESULTS if spec.paginated else None  # [1.11] e.g. DescribeVpnConnections
             try:
                 await ec2api.call(send, action,
-                                  ec2api.params_for(action, max_results=PROBE_RESULTS),
+                                  ec2api.params_for(action, max_results=size),
                                   retries=1)  # fmt: skip
             except ec2api.Ec2Error as err:
                 if err.kind == "access":

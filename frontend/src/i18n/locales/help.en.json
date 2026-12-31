@@ -268,7 +268,7 @@
     "search": "Finds the resources whose name, AWS id or CIDR contains this text.",
     "includeDeleted": "Also list resources already deleted in AWS that are still kept (Keep deleted resources in the inventory limits); they are marked deleted.",
     "kind": "Show only the creations, updates or deletions seen between two refreshes. They are kept as long as Change history in the inventory limits sets.",
-    "devicesEnabled": "Off by default: the device list is as before. On: after each inventory refresh, instances become VM devices and NAT / transit gateways router devices, in the group “Cloud”; one joins an existing device by itself only when exactly one device has both its address and its name, otherwise the match waits in this card. A resource that disappears pauses its device with one event: nothing is deleted and no sensor is ever added."
+    "devicesEnabled": "Off by default: the device list is as before. On: after each inventory refresh, instances become VM devices and NAT / transit gateways and site-to-site VPN connections router devices (a VPN connection by its tunnels' outside addresses), in the group “Cloud”; one joins an existing device by itself only when exactly one device has both its address and its name, otherwise the match waits in this card. A resource that disappears pauses its device with one event: nothing is deleted and no sensor is ever added."
   },
   "group": {
     "name": "The group's name in the tree, the maps and the notifications. Required.",
@@ -470,9 +470,9 @@
     },
     "cloud_resource_state": {
       "provider": "The cloud the resource is in. AWS is the first provider; the sensor reads the state saved by the last inventory refresh and never calls the cloud itself.",
-      "resource_type": "What kind of resource is watched. The sensor is up while the resource is in its normal state (an attachment or gateway available, an instance running) and down otherwise.",
+      "resource_type": "What kind of resource is watched. The sensor is up while the resource is in its normal state (an attachment, gateway or VPN connection available, an instance running) and down otherwise. For a VPN connection the message also counts its tunnels that are up; the status follows the connection's own state.",
       "account_id": "The account the resource belongs to, as added under Settings → Cloud (AWS: the 12-digit account ID).",
-      "resource_id": "The resource's ID as the provider shows it, for example tgw-attach-…, tgw-…, nat-… or i-….",
+      "resource_id": "The resource's ID as the provider shows it, for example tgw-attach-…, tgw-…, nat-…, vpn-… or i-….",
       "location": "The region the resource is in. Optional: leave it empty when the ID is unique in the account."
     }
   },
@@ -509,5 +509,20 @@
   },
   "adImport": {
     "ldapProfile": "The LDAP connection to read the directory through: one of Settings › Connection profiles, kind LDAP. Its own servers, encryption and account are used; its password goes only to those servers. Nothing is typed here."
+  },
+  "ipmi": {
+    "username": "The BMC account NetworkMonitor signs in with. Give it the IPMI privilege level User only: every read here works with it.",
+    "password": "Stored encrypted and never shown again. Leave empty to keep the stored one.",
+    "port": "The BMC's IPMI over LAN port. Empty = 623, the standard port.",
+    "cipher_suite": "How the session is authenticated and encrypted. 17 is the strongest; choose 3 only for an older BMC that offers nothing else. Suite 0 (no authentication) is never offered."
+  },
+  "infraLimits": {
+    "infra_ssh_connect_timeout_s": "How long the Linux collector waits for a server to connect and accept the sign-in before the collection fails. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
   }
 }

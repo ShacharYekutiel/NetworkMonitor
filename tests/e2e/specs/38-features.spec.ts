@@ -29,6 +29,8 @@ const SEVERITY_FEATURES = ['alert_severity'];
 const INFRA_FEATURES = [
   'dashboards', 'user_teams',
   'cloud_inventory', // [1.10] AWS inventory (not a template area; one switch, OFF on a fresh install)
+  // [1.11 stage E] the server and hardware collectors: a parent and four nested switches, all OFF
+  'server_collectors', 'hyperv', 'linux_ssh', 'redfish', 'ipmi',
 ];
 // [1.11 stage D] (api.md § [1.11 stage D] "What is removed") the five area toggles and the management-cmdlets toggle
 // are no longer toggles: not in GET /api/settings, not in /api/settings/public, no switch on the Features tab

@@ -7,7 +7,8 @@
 //   inventory › Add account (Test: ok + permissions step) → Save → Refresh now → OK; /cloud map (VPC by name, expand
 //   → instance, resource panel), Resources search, IP lookup of a secondary address; a renamed VPC and a removed
 //   subnet → Changes "updated" / "deleted"; a refused DescribeNatGateways → the card's region error and the Test's
-//   "Missing permission" warning (still ok); the cloud_resource_state sensor up while `available`, down with the state
+//   "Missing permission" warning (still ok); [1.11] a site-to-site VPN connection in Resources (no key stored),
+//   a refused DescribeVpnConnections names only that call; the cloud_resource_state sensor up while `available`, down with the state
 //   while `modifying`; Delete account → its resources go; the stub saw only GetCallerIdentity / DescribeRegions /
 //   Describe*, all SigV4-verified, nothing forbidden; OFF again. English, plus Hebrew RTL at 390 px (card, map).
 // Leaves cloud_inventory OFF.
@@ -35,8 +36,24 @@ const INVENTORY_ACTIONS = [
   'DescribeEgressOnlyInternetGateways', 'DescribeInstances', 'DescribeInternetGateways', 'DescribeNatGateways',
   'DescribeNetworkAcls', 'DescribeNetworkInterfaces', 'DescribeRegions', 'DescribeRouteTables',
   'DescribeSecurityGroupRules', 'DescribeSecurityGroups', 'DescribeSubnets', 'DescribeTransitGatewayAttachments',
-  'DescribeTransitGateways', 'DescribeVpcPeeringConnections', 'DescribeVpcs',
+  'DescribeTransitGateways', 'DescribeVpcPeeringConnections', 'DescribeVpcs', 'DescribeVpnConnections',
 ];
+// [1.11] a site-to-site VPN connection (H12: VPN = router); DescribeVpnConnections also answers the tunnels'
+// pre-shared keys and the customer gateway configuration, which the product never keeps
+const VPN_ACTION = 'ec2:DescribeVpnConnections';
+const VPN_ID = 'vpn-0qa1';
+const VPN_PSK = 'QA-PSK-NEVER-STORED';
+const VPN_TUNNELS = ['198.51.100.10', '198.51.100.20'];
+const vpnItem = (statuses: string[]) => ({
+  vpnConnectionId: VPN_ID, state: 'available', type: 'ipsec.1', customerGatewayId: 'cgw-0qa1',
+  vpnGatewayId: 'vgw-0qa1', category: 'VPN', tagSet: nameTag('to-branch'),
+  customerGatewayConfiguration: `<vpn_connection><pre_shared_key>${VPN_PSK}</pre_shared_key></vpn_connection>`,
+  options: {
+    staticRoutesOnly: false, outsideIpAddressType: 'PublicIpv4',
+    tunnelOptionSet: VPN_TUNNELS.map((ip) => ({ outsideIpAddress: ip, preSharedKey: VPN_PSK })),
+  },
+  vgwTelemetry: VPN_TUNNELS.map((ip, i) => ({ outsideIpAddress: ip, status: statuses[i], statusMessage: '' })),
+});
 
 let admin: Api; // the run's admin (features)
 let api: Api; // own admin: own Test rate-limit bucket
@@ -129,7 +146,7 @@ test('ON: Settings › AWS › AWS inventory › Add account → Test (ok, permi
   await expect(result).toHaveAttribute('data-ok', 'true', { timeout: 30_000 });
   for (const step of ['identity', 'account', 'regions', `ec2:${INV_REGION}`, 'permissions'])
     await expect(result.locator(`li[data-step="${step}"]`), `step ${step}`).toHaveAttribute('data-ok', 'true');
-  await expect(result.locator('li[data-step="permissions"]')).toContainText('all 14 inventory calls allowed');
+  await expect(result.locator('li[data-step="permissions"]')).toContainText('all 15 inventory calls allowed');
   await expect(result.getByTestId('inv-test-ok')).toHaveText(tr('awsInventory.test.ok'));
   await expect(result.getByTestId('inv-test-regions')).toHaveText(INV_REGION);
   await expect(result.locator('[data-warning]')).toHaveCount(0);
@@ -291,6 +308,47 @@ test('a refused DescribeNatGateways: the card shows the region error, the Test w
   }
 });
 
+test('[1.11] a site-to-site VPN connection: stored without its keys, listed in Resources; a refused DescribeVpnConnections names only that call', async ({ page }) => {
+  test.setTimeout(240_000);
+  await invMock({ patch: { [INV_REGION]: { vpn_connection: [vpnItem(['UP', 'DOWN'])] } } });
+  try {
+    const st = await refreshAndWait(api);
+    expect(st.status.regions[INV_REGION].errors ?? {}).toEqual({});
+    const vpn = await resourceOf(api, 'vpn_connection', VPN_ID);
+    expect(vpn?.state).toBe('available');
+    expect(vpn?.name).toBe('to-branch');
+    expect(vpn?.data.tunnels).toEqual([
+      { outside_ip: VPN_TUNNELS[0], status: 'UP' },
+      { outside_ip: VPN_TUNNELS[1], status: 'DOWN' },
+    ]);
+    expect(JSON.stringify(await api.get(`/api/cloud/resources?type=vpn_connection`))).not.toContain(VPN_PSK);
+    await loginViaApi(page, ADMIN_INV, '/cloud?tab=resources');
+    const res = page.getByTestId('cloud-resources');
+    await expect(res).toBeVisible();
+    await res.getByTestId('res-type').selectOption('vpn_connection');
+    await expect(res.locator('tr[data-resource]')).toHaveCount(1, { timeout: 15_000 });
+    const row = res.locator('tr[data-resource]').first();
+    await expect(row).toContainText(VPN_ID);
+    await expect(row).toContainText('to-branch');
+    await expect(row).toContainText(tr('cloud.nodeType.vpn_connection'));
+    await shot3b(page, 'i60-vpn-resources');
+    // refused on its own: that call's code only, everything else refreshed, the VPN row kept
+    await invMock({ modes: { DescribeVpnConnections: 'denied' } });
+    const st2 = await refreshAndWait(api);
+    expect(st2.status.error).toBeNull();
+    expect(st2.status.regions[INV_REGION].errors).toEqual({ [VPN_ACTION]: 'UnauthorizedOperation' });
+    expect(st2.status.regions[INV_REGION].counts.vpc).toBe(1);
+    expect((await resourceOf(api, 'vpn_connection', VPN_ID))?.deleted_at ?? null).toBeNull();
+    await page.goto('/settings?tab=cloud');
+    const details = page.locator(`tr[data-account-details="${INV_ACCOUNT}"]`);
+    await expect(details.locator(`[data-region="${INV_REGION}"] [data-region-error="${VPN_ACTION}"]`))
+      .toHaveText(`${VPN_ACTION}: UnauthorizedOperation`, { timeout: 20_000 });
+    await shot3b(page, 'i60-card-vpn-denied');
+  } finally {
+    await invMock({ modes: { DescribeVpnConnections: null } });
+  }
+});
+
 test('the cloud_resource_state sensor: up while available, down with the state while modifying', async () => {
   test.setTimeout(240_000);
   await invMock({
@@ -305,7 +363,7 @@ test('the cloud_resource_state sensor: up while available, down with the state w
       },
     },
   });
-  const st = await refreshAndWait(api); // also the first refresh without the refused NAT call
+  const st = await refreshAndWait(api); // also the first refresh without the refused NAT / VPN call
   expect(st.status.regions[INV_REGION].errors ?? {}).toEqual({});
   expect((await resourceOf(api, 'tgw_attachment', ATT))?.state).toBe('available');
   const types = ((await api.get('/api/sensor-types')).items as any[]).map((t) => t.type);

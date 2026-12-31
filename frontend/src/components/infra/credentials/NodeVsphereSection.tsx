@@ -111,7 +111,12 @@ export function useVsphereNodeField(
     <NodeCredSection
       kind={VSPHERE}
       prefix="vsphere"
-      texts={{ title: 's1.cred.title', intro: 's1.cred.intro', kindName: 's1.cred.kindName' }}
+      texts={{
+        title: 's1.cred.title',
+        intro: 's1.cred.intro',
+        kindName: 's1.cred.kindName',
+        originNone: 's1.cred.originNone',
+      }}
       profiles={profiles}
       type={type}
       node={node}
