@@ -67,6 +67,12 @@ dependencies = [
     # only). Imported lazily by the Exchange cmdlet collector only. Command objects only, never
     # script text; its DEBUG logger (full message XML) is pinned to WARNING.
     "psrpcore>=0.3.1,<0.4",
+    # [1.11] built-in IPMI client (Apache-2.0, pure Python; pulls python-dateutil, Apache-2.0 /
+    # BSD-3-Clause, which needs tzdata). Used when ipmitool is not installed (native Windows):
+    # its RMCP+ session only, imported lazily by netmon.infra.ipmi.native. Pinned exactly:
+    # native.py works around two behaviours of this release (see its _session_classes / _forget)
+    # and is tested against it; a new release is taken after the IPMI tests pass on it.
+    "pyghmi==1.6.20",
 ]
 
 [project.optional-dependencies]

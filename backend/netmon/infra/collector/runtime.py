@@ -169,6 +169,7 @@ SOURCE_CTX_KEYS = {
     "ipmi_timeout_s": "infra_ipmi_timeout_s",
     "ipmi_retries": "infra_ipmi_retries",
     "ipmi_max_processes": "infra_ipmi_max_processes",
+    "ipmi_backend": "infra_ipmi_backend",  # [1.11] ipmitool or the built-in pyghmi client
 }
 # [infra-S5] S5-08 the SQL Server session limits (architecture § IT.10.11), read with them
 SQL_CTX_KEYS = {

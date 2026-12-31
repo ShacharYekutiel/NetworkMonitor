@@ -10,7 +10,11 @@
   the User privilege reads every command here).
 - Cipher suite from the credential (3, 8, 12 or 17; 0 is refused at save); timeout, retries and
   the number of `ipmitool` processes at once are settings (`infra_ipmi_*`).
-- Without `ipmitool` on the server the kind is "not installed" (the Docker image has it)."""
+- [1.11] Two clients, one contract: `ipmitool` (above) and the built-in pyghmi client
+  (`native.py`, the same read commands and the same answer text), chosen by the setting
+  `infra_ipmi_backend`: `auto` (default) runs `ipmitool` when it is on the PATH (Docker, Linux:
+  as before) and the built-in client otherwise (a native Windows install); `ipmitool` /
+  `pyghmi` force one. The kind is "not installed" only when neither client is available."""
 
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from netmon.infra.collector.interface import CollectFailure, DeviceRef, ExecCtx
+from netmon.infra.ipmi import native
 
 READ_COMMANDS: dict[str, tuple[str, ...]] = {
     "sdr": ("sdr", "elist", "full"),
@@ -30,6 +35,7 @@ READ_COMMANDS: dict[str, tuple[str, ...]] = {
 }
 ALLOWED_CIPHERS = (3, 8, 12, 17)
 PROGRAM = "ipmitool"
+BACKENDS = ("auto", "ipmitool", "pyghmi")  # setting infra_ipmi_backend
 _SEMAPHORE: asyncio.Semaphore | None = None
 _SEMAPHORE_SIZE = 0
 
@@ -44,8 +50,24 @@ class IpmiFailed(Exception):
         self.status = status
 
 
-def installed() -> bool:
+def ipmitool_installed() -> bool:
     return shutil.which(PROGRAM) is not None
+
+
+def backend_for(setting: str | None) -> str | None:
+    """The client a read uses under `infra_ipmi_backend` (None: that one is not available)."""
+    choice = setting if setting in BACKENDS else "auto"
+    if choice in ("auto", "ipmitool") and ipmitool_installed():
+        return "ipmitool"
+    if choice in ("auto", "pyghmi") and native.available():
+        return "pyghmi"
+    return None
+
+
+def installed() -> bool:
+    """The kind's "installed": either client is available (`ipmitool` on the PATH or the
+    built-in pyghmi client). A setting that forces a missing client fails at `open`."""
+    return ipmitool_installed() or native.available()
 
 
 # Windows: a child started without SYSTEMROOT cannot open sockets (Winsock), so these two are
@@ -136,16 +158,22 @@ class IpmiSession:
         self.ctx = ExecCtx()
         self._secret: dict[str, Any] = {}
         self.auth_failed = False
+        self.backend: str | None = None  # "ipmitool" | "pyghmi" (chosen at open)
         self.runs: list[tuple[str, ...]] = []  # sub-commands run (tests; no secret)
+        self.requests: list[tuple[int, int]] = []  # pyghmi: IPMI (netfn, cmd) sent (tests)
 
     def apply_ctx(self, ctx: ExecCtx) -> None:
         self.ctx = ctx
 
     async def open(self, device: DeviceRef, secret: Mapping[str, Any] | None) -> None:
-        if not installed():
+        setting = getattr(self.ctx, "ipmi_backend", "auto")
+        backend = backend_for(setting)
+        if backend is None:
+            what = "ipmitool or pyghmi" if setting not in ("ipmitool", "pyghmi") else setting
             raise CollectFailure(
-                "Collector not installed: ipmitool", step="connect", cls="not_installed"
+                f"Collector not installed: {what}", step="connect", cls="not_installed"
             )
+        self.backend = backend
         s = dict(secret or {})
         if not s.get("username") or not s.get("password"):
             raise CollectFailure("No IPMI credentials", step="auth", cls="no_credentials")
@@ -154,6 +182,8 @@ class IpmiSession:
 
     async def run(self, command: str) -> str:
         assert self.device is not None
+        if self.backend == "pyghmi":
+            return await self._run_native(command)
         argv = argv_for(command, self.device.host, self._secret, self.ctx)
         env = child_env(str(self._secret.get("password") or ""))
         budget = float(self.ctx.ipmi_timeout_s) * (int(self.ctx.ipmi_retries) + 1) + 5
@@ -181,6 +211,45 @@ class IpmiSession:
                 self.auth_failed = True  # an explicit refusal only
             raise IpmiFailed(status, msg)
         return out.decode("utf-8", "replace")
+
+    async def _run_native(self, command: str) -> str:
+        """The built-in client: the same allow-list and checks as `argv_for`, then one read on
+        the bounded thread pool (`native.run`)."""
+        assert self.device is not None
+        sub = sub_command(command)
+        raw = self._secret.get("cipher_suite")
+        suite = 17 if raw is None else int(raw)
+        if suite not in ALLOWED_CIPHERS:
+            raise CommandRefused(f"cipher suite {suite} is not allowed")
+        user = str(self._secret.get("username") or "")
+        if not user or any(c in user for c in "\0\n\r"):
+            raise CollectFailure("No IPMI credentials", step="auth", cls="no_credentials")
+        host = self.device.host.strip("[]")
+        if not host or host.startswith("-") or any(c.isspace() for c in host):
+            raise CommandRefused(f"not a host name: {host[:60]}")
+        limit = max(1024, int(self.ctx.response_max_bytes))
+        self.runs.append(sub)
+        try:
+            text = await native.run(
+                command,
+                host,
+                self._secret,
+                timeout_s=max(1, int(self.ctx.ipmi_timeout_s)),
+                retries=max(0, int(self.ctx.ipmi_retries)),
+                max_threads=self.ctx.ipmi_max_processes,
+                semaphore=_semaphore(self.ctx.ipmi_max_processes),
+                limit=limit,
+                sent=self.requests,
+            )
+        except native.RequestRefused as exc:
+            raise CommandRefused(str(exc)) from None
+        except native.NativeFailed as exc:
+            if exc.login_refused:
+                self.auth_failed = True  # an explicit refusal only
+            raise IpmiFailed(exc.status, str(exc)) from None
+        if len(text.encode("utf-8")) > limit:
+            raise IpmiFailed("error", f"the answer is larger than {limit} bytes")
+        return text
 
     async def close(self) -> None:
         self._secret = {}

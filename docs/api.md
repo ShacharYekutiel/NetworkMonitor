@@ -9820,6 +9820,11 @@ is OFF:
 | `ipmi_read` | `command`: `sdr` (with optional `sensor_kind`), `chassis`, `fru`, `mc` | `ipmitool -I lanplus -L USER` + exactly `sdr elist full`, `chassis status`, `fru print 0`, `mc info` | `chassis power …`, `chassis bootdev`, `raw`, `set`, `user`, `lan set`, `sol` … (`CommandRefused`); cipher suite 0 / 1 / anything outside 3, 8, 12, 17; a host that starts with `-` |
 
 The IPMI password reaches ipmitool through its environment (`-E`, `IPMI_PASSWORD`), never the command line.
+[1.11] Without `ipmitool` (a native Windows install; setting `infra_ipmi_backend`) the built-in pyghmi client runs the
+same four reads over RMCP+ at privilege level USER and returns the same rows: it sends only the IPMI requests of the
+read (`mc`: Get Device ID; `chassis`: Get Chassis Status; `fru`: Get FRU Inventory Area Info, Read FRU Data; `sdr`:
+Get SDR Repository Info, Reserve SDR Repository, Get SDR, Get Sensor Reading), cipher suites 3 and 17 only (8 / 12
+need ipmitool: `error`). The kind is `not_installed` only when neither client is available.
 Hyper-V uses the existing WS-Man client (Identify / Enumerate / Pull / Release; no method call).
 
 ### Credentials (stage G's one list)
@@ -9876,9 +9881,10 @@ A failure → `502 ipmi_error`, `details: [{"step": "auth", "steps": [...]}]` (n
 | `infra_ssh_command_timeout_s` | 30 | 1–3600 | one catalog command |
 | `infra_redfish_timeout_s` | 15 | 1–600 | one Redfish GET |
 | `infra_redfish_max_members` | 256 | 1–100000 | members followed per collection (the rest counted as skipped) |
-| `infra_ipmi_timeout_s` | 10 | 1–600 | ipmitool `-N` |
-| `infra_ipmi_retries` | 1 | 0–10 | ipmitool `-R` |
-| `infra_ipmi_max_processes` | 4 | 1–256 | ipmitool processes at a time |
+| `infra_ipmi_timeout_s` | 10 | 1–600 | ipmitool `-N`; the built-in client's budget per read is this × (retries + 1) + 5 s |
+| `infra_ipmi_retries` | 1 | 0–10 | ipmitool `-R`; the built-in client repeats an unanswered read |
+| `infra_ipmi_max_processes` | 4 | 1–256 | IPMI reads at a time (ipmitool processes or built-in client threads) |
+| `infra_ipmi_backend` | `auto` | `auto` \| `ipmitool` \| `pyghmi` | [1.11] the IPMI client: `auto` = ipmitool when it is on the PATH, else the built-in client (string; `SERVERS_OTHER`) |
 
 Concurrency per device stays `infra_sessions_per_target`; intervals are each query's `interval_s`; answer sizes
 `infra_response_max_bytes`.

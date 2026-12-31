@@ -44,6 +44,7 @@ FLAGS_CONTRACT = {
     "infra_ntlm_allowed": False,
 }
 MERGED_REASONS = {"infra_winrm_https_only", "infra_winrm_block_excess_privileges"}
+OTHER_CONTRACT = {"infra_ipmi_backend": "auto"}  # [1.11] auto | ipmitool | pyghmi
 
 
 def _threads() -> int:
@@ -57,9 +58,13 @@ def test_registry_matches_the_contract() -> None:
         k: v[1:] for k, v in LIMITS_CONTRACT.items()
     }
     assert s.SERVERS_FLAGS == FLAGS_CONTRACT
+    assert s.SERVERS_OTHER == OTHER_CONTRACT
+    assert s.IPMI_BACKENDS == ("auto", "ipmitool", "pyghmi")
     assert "infra_collect_threads_winrm" in s.ADAPTIVE_KEYS
     assert s.ADAPTIVE["infra_collect_threads_winrm"]() == _threads()
-    assert set(s.SERVERS_REASONS) == set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | MERGED_REASONS
+    assert set(s.SERVERS_REASONS) == (
+        set(LIMITS_CONTRACT) | set(FLAGS_CONTRACT) | set(OTHER_CONTRACT) | MERGED_REASONS
+    )
     assert all(20 < len(r) <= 160 for r in s.SERVERS_REASONS.values())
     for other in (s.INFRA_LIMITS, s.VSPHERE_LIMITS, s.STORAGE_LIMITS):
         assert not set(other) & set(LIMITS_CONTRACT)
@@ -72,6 +77,8 @@ async def test_defaults_and_automatic(admin: httpx.AsyncClient) -> None:
         assert got[key] == (_threads() if default is None else default), key
     for key, default in FLAGS_CONTRACT.items():
         assert got[key] is default, key
+    for key, default in OTHER_CONTRACT.items():
+        assert got[key] == default, key
     assert got["settings_automatic"]["infra_collect_threads_winrm"] == {
         "value": _threads(),
         "active": True,
@@ -132,6 +139,7 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
         "infra_ipmi_timeout_s": 7,
         "infra_ipmi_retries": 2,
         "infra_ipmi_max_processes": 3,
+        "infra_ipmi_backend": "pyghmi",  # [1.11]
     }
     r = await admin.put("/api/settings", json=vals)
     assert r.status_code == 200, r.text
@@ -163,6 +171,7 @@ async def test_runtime_fills_exec_ctx(rt: Any, admin: httpx.AsyncClient) -> None
                 **{k: LIMITS_CONTRACT[k][0] for k in LIMITS_CONTRACT if "_ipmi_" in k},
                 "infra_encrypted_transport_only": True,
                 "infra_ntlm_allowed": False,
+                "infra_ipmi_backend": "auto",
             },
         )
 

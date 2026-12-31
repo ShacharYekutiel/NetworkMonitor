@@ -1,6 +1,10 @@
 """[1.11 stage E] IPMI (docs/design-1.11.md §13): only the read commands of the allow-list can
 run (chassis power / bootdev / raw / set refused before a process starts), the password stays
-out of the command line, the parsers, and real reads against OpenIPMI's ipmi_sim."""
+out of the command line, the parsers, and real reads against OpenIPMI's ipmi_sim.
+
+[1.11] Every read against the simulator runs through both clients (`backend`): `ipmitool` and
+the built-in pyghmi client (`netmon.infra.ipmi.native`, RMCP+ like `ipmitool -I lanplus`);
+test_stage_e_ipmi_native.py has the built-in client's own tests."""
 
 from __future__ import annotations
 
@@ -17,7 +21,7 @@ from typing import Any
 import pytest
 
 from netmon.infra.collector.interface import CollectFailure, DeviceRef, ExecCtx, ResolvedQuery
-from netmon.infra.ipmi import parse, runner
+from netmon.infra.ipmi import native, parse, runner
 from netmon.infra.ipmi.runner import CommandRefused, IpmiSession
 from netmon.infra.kinds import ipmi_read
 from netmon.infra.kinds.base import KindFieldError
@@ -118,6 +122,12 @@ def _free_udp_port() -> int:
 
 @pytest.fixture
 def ipmi_sim(tmp_path: Path) -> Any:
+    yield from start_sim(tmp_path)
+
+
+def start_sim(tmp_path: Path) -> Any:
+    """One ipmi_sim BMC on a free UDP port (a generator: yields its credential, then stops it)."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     if not shutil.which("ipmi_sim") or not shutil.which("ipmitool"):
         pytest.skip("ipmi_sim (openipmi) or ipmitool not installed")
     password = secrets.token_hex(6)
@@ -166,15 +176,24 @@ def _q(command: str, **extra: Any) -> ResolvedQuery:
     return ResolvedQuery(1, command, "ipmi_read", {"command": command, **extra})
 
 
-async def _open(sec: dict[str, Any]) -> IpmiSession:
+@pytest.fixture(params=["ipmitool", "pyghmi"])
+def backend(request: pytest.FixtureRequest) -> str:
+    """[1.11] the IPMI client (setting infra_ipmi_backend) a simulator test runs with."""
+    if request.param == "pyghmi" and not native.available():
+        pytest.skip("pyghmi not installed")
+    return str(request.param)
+
+
+async def _open(sec: dict[str, Any], backend: str = "ipmitool", **ctx: Any) -> IpmiSession:
     s = IpmiSession()
-    s.apply_ctx(ExecCtx(ipmi_timeout_s=2, ipmi_retries=1))
+    s.apply_ctx(ExecCtx(**{"ipmi_timeout_s": 2, "ipmi_retries": 1, **ctx, "ipmi_backend": backend}))
     await s.open(DeviceRef(1, "bmc", "127.0.0.1", "bmc"), sec)
+    assert s.backend == backend
     return s
 
 
-async def test_reads_against_the_simulator(ipmi_sim: dict[str, Any]) -> None:
-    s = await _open(ipmi_sim)
+async def test_reads_against_the_simulator(ipmi_sim: dict[str, Any], backend: str) -> None:
+    s = await _open(ipmi_sim, backend)
     try:
         sdr = await ipmi_read.execute(s, _q("sdr"), s.ctx)
         chassis = await ipmi_read.execute(s, _q("chassis"), s.ctx)
@@ -193,28 +212,50 @@ async def test_reads_against_the_simulator(ipmi_sim: dict[str, Any]) -> None:
                       ("sdr", "elist", "full")]  # fmt: skip
 
 
-async def test_a_wrong_password_fails_without_leaking_it(ipmi_sim: dict[str, Any]) -> None:
-    s = await _open({**ipmi_sim, "password": "wrong-pw-xyz"})
+async def test_a_wrong_password_fails_without_leaking_it(
+    ipmi_sim: dict[str, Any], backend: str, caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    caplog.set_level("DEBUG")
+    s = await _open({**ipmi_sim, "password": "wrong-pw-xyz"}, backend, ipmi_retries=0)
     try:
-        r = await ipmi_read.execute(s, _q("mc"), ExecCtx(ipmi_timeout_s=1, ipmi_retries=0))
+        r = await ipmi_read.execute(s, _q("mc"), s.ctx)
     finally:
         await s.close()
-    assert r.status == "error" and "RMCP+" in (r.message or "")
-    assert "wrong-pw-xyz" not in (r.message or "")
+    if backend == "ipmitool":  # ipmitool cannot tell a wrong password from no answer
+        assert r.status == "error" and "RMCP+" in (r.message or "")
+    else:  # pyghmi checks the BMC's RAKP 2 HMAC: an explicit refusal (the back-off counts it)
+        assert r.status == "denied" and r.message == "the BMC refused the login"
+        assert s.auth_failed is True
+    out, err = capfd.readouterr()
+    for text in (r.message or "", caplog.text, out, err, repr(s.__dict__)):
+        assert "wrong-pw-xyz" not in text
 
 
-async def test_no_ipmitool_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_no_client_at_all_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """[1.11] "not installed" only when neither ipmitool nor the built-in client is there."""
     monkeypatch.setattr(runner.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(native, "available", lambda: False)
     assert ipmi_read.installed() is False
     with pytest.raises(CollectFailure) as e:
         await IpmiSession().open(DeviceRef(1, "b", "h", "bmc"), {"username": "u", "password": "p"})
     assert e.value.error_class == "not_installed"
+    assert "ipmitool or pyghmi" in str(e.value)
 
 
-async def test_fru_read_against_the_simulator(ipmi_sim: dict[str, Any]) -> None:
+async def test_no_ipmitool_uses_the_built_in_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runner.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(native, "available", lambda: True)
+    assert ipmi_read.installed() is True
+    s = IpmiSession()
+    await s.open(DeviceRef(1, "b", "h", "bmc"), {"username": "u", "password": "p"})
+    assert s.backend == "pyghmi"
+
+
+async def test_fru_read_against_the_simulator(ipmi_sim: dict[str, Any], backend: str) -> None:
     """`fru print 0` is a read of the allow-list; the simulator holds no FRU data, so the answer
     is either one identity row or `not_present` — never a write, never an error class of auth."""
-    s = await _open(ipmi_sim)
+    s = await _open(ipmi_sim, backend)
     try:
         fru = await ipmi_read.execute(s, _q("fru"), s.ctx)
     finally:
@@ -223,15 +264,21 @@ async def test_fru_read_against_the_simulator(ipmi_sim: dict[str, Any]) -> None:
     assert fru.status in ("ok", "not_present", "error"), fru.message
     if fru.status == "ok":
         assert fru.rows[0]["key"] == "fru0"
+    if backend == "pyghmi":  # the same words as ipmitool's " Device not present (...)"
+        assert fru.status == "error"
+        assert fru.message == "Device not present (Invalid data field in request)"
 
 
 @requires_db
 async def test_connection_test_api_against_the_simulator(
-    rt: Any, admin: Any, ipmi_sim: dict[str, Any]
+    rt: Any, admin: Any, ipmi_sim: dict[str, Any], backend: str
 ) -> None:
     """`POST /api/connection-profiles/test` kind `ipmi`: one `mc info`, the BMC's identity, the
-    password never in the answer; a wrong one is `502 ipmi_error` without it either."""
+    password never in the answer; a wrong one is `502 ipmi_error` without it either. [1.11] With
+    each client (`infra_ipmi_backend`)."""
     rt.features.values.update({"server_collectors": True, "ipmi": True})
+    r = await admin.put("/api/settings", json={"infra_ipmi_backend": backend})
+    assert r.status_code == 200 and r.json()["infra_ipmi_backend"] == backend, r.text
     try:
         body = {
             "kind": "ipmi",
@@ -255,6 +302,7 @@ async def test_connection_test_api_against_the_simulator(
         assert r.status_code == 409
     finally:
         rt.features.values.update({"server_collectors": False, "ipmi": False})
+        await admin.put("/api/settings", json={"infra_ipmi_backend": "auto"})
 
 
 def test_child_env_carries_only_what_ipmitool_needs(monkeypatch: pytest.MonkeyPatch) -> None:
