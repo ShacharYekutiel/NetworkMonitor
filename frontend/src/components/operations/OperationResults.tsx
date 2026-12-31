@@ -37,7 +37,11 @@ export function applyResultFromItems(
   return {
     device_id: op.target?.id ?? 0,
     template_id: str(op.params.template_id) ?? '',
-    created: of('created').map((i) => ({ ...sensor(i), type: i.detail.type as SensorType })),
+    created: of('created').map((i) => ({
+      ...sensor(i),
+      type: i.detail.type as SensorType,
+      ...(str(i.detail.template_id) ? { template_id: String(i.detail.template_id) } : {}),
+    })),
     replaced: of('replaced').map((i) => ({ ...sensor(i), type: i.detail.type as SensorType })),
     removed: of('removed').map(sensor),
     kept_important: of('kept_important').map(sensor),
@@ -47,6 +51,19 @@ export function applyResultFromItems(
       reason: (i.code ?? 'not_applicable') as SkippedSensor['reason'],
       message: i.message ?? '',
     })),
+    // [1.11 H7] a parent's apply: one `included` item per child link
+    ...(of('included').length
+      ? {
+          includes: of('included').map((i) => ({
+            template_id: i.item.name,
+            parent_template_id: str(i.detail.parent_template_id) ?? '',
+            link_id: i.item.id ?? null,
+            linked: (str(i.detail.linked) ?? 'child') as 'child' | 'own',
+            created: num(i.detail.created) ?? 0,
+            skipped: 0,
+          })),
+        }
+      : {}),
   };
 }
 

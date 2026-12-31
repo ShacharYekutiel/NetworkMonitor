@@ -19,7 +19,7 @@ DUE_SQL = """
 SELECT r.id FROM discovery_rules r
 JOIN template_bindings b ON b.id = r.link_id AND b.schema = 1
 JOIN devices d ON d.id = b.device_id
-WHERE r.kind = 'snmp_interfaces' AND r.auto_add = 'rules' AND d.enabled
+WHERE r.kind = 'snmp_interfaces' AND r.auto_add = 'rules' AND d.enabled AND b.state <> 'paused'
   AND (r.last_sync_at IS NULL
        OR r.last_sync_at <= CAST(:now AS timestamptz)
           - make_interval(secs => COALESCE(r.sync_interval_s, CAST(:dflt AS integer))))

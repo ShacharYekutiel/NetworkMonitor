@@ -398,6 +398,8 @@ export type InfraTemplateLoadError = {
   template_id: string | null;
   path: string;
   message: string;
+  /** [1.11 H7] an include problem: the text in both languages */
+  message_l10n?: { en: string; he?: string };
 };
 /** A query of a normalised schema-2 template, as the list item carries it (variant coverage). */
 export type TemplateQueryInfo = {

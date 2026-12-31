@@ -77,6 +77,8 @@ function LinkCard({
   binding,
   onUnlink,
   rules,
+  parent,
+  depth = 0,
 }: {
   link: TemplateLink;
   deviceId: number;
@@ -84,6 +86,9 @@ function LinkCard({
   binding: Parameters<typeof BindingControls>[0]['x'] | undefined;
   onUnlink?: () => void;
   rules?: DeviceRules;
+  /** [1.11 H7] the link of the template that includes this one (a child link) */
+  parent?: TemplateLink;
+  depth?: number;
 }) {
   const { t, i18n } = useTranslation();
   const newer =
@@ -95,9 +100,21 @@ function LinkCard({
       className="grid gap-3 rounded-xl bg-surface p-4 shadow-card"
       data-testid="template-link"
       data-schema={link.schema}
+      data-parent-link={parent ? parent.link_id : undefined}
+      style={depth ? { marginInlineStart: `${Math.min(depth, 4) * 24}px` } : undefined}
     >
+      {parent && (
+        <div className="-mb-2 text-xs text-ink-muted" data-testid="template-link-parent">
+          {t('links.tab.includedBy', { name: linkName(parent.template_name, i18n.language) })}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <b dir="auto">{linkName(link.template_name, i18n.language)}</b>
+        {link.included === false && (
+          <span data-testid="template-link-not-included">
+            <span className={cx(TAG, TAG_TONE.warning)}>{t('links.tab.notIncluded')}</span>
+          </span>
+        )}
         <Chip>{t(`links.tpl.schema.${link.schema}`)}</Chip>
         {link.template_version !== null && (
           <span className="text-[13px] text-ink-muted">
@@ -179,6 +196,30 @@ function LinkCard({
   );
 }
 
+/** [1.11 H7] Each child link right under the link of the template that includes it (depth-first); a
+ * link whose parent is not listed stays at the top level. Without child links: the list as it is. */
+export function nestLinks(
+  items: TemplateLink[],
+): { link: TemplateLink; parent?: TemplateLink; depth: number }[] {
+  const byId = new Map(items.map((l) => [l.link_id, l]));
+  const kids = new Map<number, TemplateLink[]>();
+  for (const l of items) {
+    if (l.parent_link_id !== null && byId.has(l.parent_link_id) && l.parent_link_id !== l.link_id)
+      kids.set(l.parent_link_id, [...(kids.get(l.parent_link_id) ?? []), l]);
+  }
+  const out: { link: TemplateLink; parent?: TemplateLink; depth: number }[] = [];
+  const seen = new Set<number>();
+  const walk = (l: TemplateLink, depth: number, parent?: TemplateLink) => {
+    if (seen.has(l.link_id)) return;
+    seen.add(l.link_id);
+    out.push({ link: l, parent, depth });
+    for (const c of kids.get(l.link_id) ?? []) walk(c, depth + 1, l);
+  };
+  for (const l of items) if (l.parent_link_id === null || !byId.has(l.parent_link_id)) walk(l, 0);
+  for (const l of items) walk(l, 0); // a loop of parents (never written): listed anyway
+  return out;
+}
+
 export function TemplatesTab({ device }: { device: Device }) {
   const { t } = useTranslation();
   const { isAdmin } = useAuth();
@@ -215,7 +256,7 @@ export function TemplatesTab({ device }: { device: Device }) {
           )}
           {!items.length && <Empty>{t('links.tab.none')}</Empty>}
           <ul className="m-0 grid list-none gap-2 p-0">
-            {items.map((l) => (
+            {nestLinks(items).map(({ link: l, parent, depth }) => (
               <LinkCard
                 key={l.link_id}
                 link={l}
@@ -224,6 +265,8 @@ export function TemplatesTab({ device }: { device: Device }) {
                 binding={bindingOf(l)}
                 onUnlink={isAdmin ? () => setUnlinking(l) : undefined}
                 rules={rules}
+                parent={parent}
+                depth={depth}
               />
             ))}
           </ul>

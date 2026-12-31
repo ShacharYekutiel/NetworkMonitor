@@ -45,12 +45,15 @@ def counters_of(res: dict[str, Any]) -> dict[str, int]:
 
 
 def _sensor(handle: Any, outcome: str, e: dict[str, Any], *, typed: bool) -> None:
+    detail = {"type": e.get("type")} if typed else None
+    if typed and e.get("template_id"):  # [1.11 H7] only a parent's apply tags its items
+        detail = {**(detail or {}), "template_id": e["template_id"]}
     handle.add_result(
         outcome=outcome,
         name=str(e.get("name") or ""),
         item_type="sensor",
         item_id=e.get("sensor_id"),
-        detail={"type": e.get("type")} if typed else None,
+        detail=detail,
     )
 
 
@@ -67,13 +70,24 @@ def add_results(handle: Any, res: dict[str, Any]) -> None:
     for e in res.get("kept_important") or []:
         _sensor(handle, "kept_important", e, typed=False)
     for e in res.get("skipped") or []:
+        detail = {"type": e.get("type")}
+        if e.get("template_id"):
+            detail["template_id"] = e["template_id"]
         handle.add_result(
             outcome="skipped",
             name=str(e.get("name") or ""),
             item_type="sensor",
             code=e.get("reason"),
             message=e.get("message"),
-            detail={"type": e.get("type")},
+            detail=detail,
+        )
+    for e in res.get("includes") or []:  # [1.11 H7] a parent's apply: its child links
+        handle.add_result(
+            outcome="included",
+            name=str(e.get("template_id") or ""),
+            item_type="template_link",
+            item_id=e.get("link_id"),
+            detail={k: e.get(k) for k in ("parent_template_id", "linked", "created")},
         )
 
 

@@ -72,6 +72,9 @@ export type Rule = {
    * [1.11 stage C] `due_for_removal`: gone objects past `keep_days` that the rule's next sync removes
    * if they are still gone then (0 with `keep_days` 0 or the rule OFF; absent on an older server)
    */
+  /** [1.11 H7] only when the link is paused: the rule never runs while it is */
+  link_paused?: boolean;
+  paused_reason?: 'not_included' | 'paused';
   counts: {
     objects: number;
     present: number;

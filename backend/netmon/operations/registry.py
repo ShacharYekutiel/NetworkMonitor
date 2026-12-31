@@ -328,8 +328,17 @@ KINDS: dict[str, Kind] = {
             rerun=True,
             api=True,
             handler=f"{_K}.template_apply:HANDLER",
-            result_outcomes=("created", "replaced", "removed", "kept_important", "skipped"),
-            result_detail_keys=("type",),
+            # [1.11 H7] `included`: one item per template a parent includes (its child link);
+            # `template_id` on an item of a parent's apply: the template of the tree that made it
+            result_outcomes=(
+                "created",
+                "replaced",
+                "removed",
+                "kept_important",
+                "skipped",
+                "included",
+            ),
+            result_detail_keys=("type", "template_id", "parent_template_id", "linked", "created"),
         ),
         Kind(
             "alert_rule.existing_problems",

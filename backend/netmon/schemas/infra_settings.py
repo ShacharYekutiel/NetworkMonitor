@@ -247,6 +247,7 @@ class InfraSettingsPut(BaseModel):
     discovery_keep_days_max: int | None = _limit("discovery_keep_days_max")  # [1.11 stage C]
     template_row_follow_s: int | None = _limit("template_row_follow_s")  # [1.11 NET-259]
     template_row_follow_concurrency: int | None = _limit("template_row_follow_concurrency")
+    template_include_max_depth: int | None = _limit("template_include_max_depth")  # [1.11 H7]
     infra_each_member_requests_max: int | None = _limit("infra_each_member_requests_max")
     infra_sharepoint_app_pool_sensor_max: int | None = _limit(
         "infra_sharepoint_app_pool_sensor_max"
@@ -523,7 +524,9 @@ async def after_put(rt: Any, before: dict[str, Any], after: dict[str, Any]) -> N
     collector = getattr(rt, "infra_collector", None)
     if changed - {"infra_user_sql_allowed"} and collector is not None:
         await collector.settings_changed()
-    if "infra_user_sql_allowed" not in changed:
+    # [1.11 H7] the include depth decides which templates load: reloaded when it changes
+    depth = "template_include_max_depth"
+    if "infra_user_sql_allowed" not in changed and before.get(depth) == after.get(depth):
         return
     from netmon.templates import registry
 

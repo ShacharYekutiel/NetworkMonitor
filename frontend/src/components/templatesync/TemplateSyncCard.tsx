@@ -12,6 +12,7 @@ import {
   type SyncPreview,
   type TemplateSyncItem,
 } from '../../api/templateSync';
+import { useTranslation } from 'react-i18next';
 import { useInfraT } from '../../i18n/infra';
 import { formatDateTime, formatRelative } from '../../lib/format';
 import { useToast } from '../toast';
@@ -27,6 +28,14 @@ import {
   TAG,
   TAG_TONE,
 } from '../ui';
+
+/** [1.11 H7] a parent's preview with no table rows of its own (only included templates have them) */
+const ownless = (p: SyncPreview) =>
+  !!p.includes?.length &&
+  p.present === 0 &&
+  p.new.length === 0 &&
+  p.missing.length === 0 &&
+  p.capped.length === 0;
 
 function PreviewDialog({
   deviceId,
@@ -68,8 +77,9 @@ function PreviewDialog({
         <ErrorBox error={pv.error} />
         {p && (
           <>
-            <p className="m-0">{ti('tsync.present', { count: p.present })}</p>
-            {p.new.length > 0 ? (
+            {/* [1.11 H7] a parent without tables of its own: only its included templates' lines */}
+            {!ownless(p) && <p className="m-0">{ti('tsync.present', { count: p.present })}</p>}
+            {ownless(p) ? null : p.new.length > 0 ? (
               <div>
                 <div className="font-medium">{ti('tsync.willAdd', { count: p.new.length })}</div>
                 <ul className="m-0 mt-1 list-none space-y-1 p-0">
@@ -120,6 +130,38 @@ function PreviewDialog({
             {(p.failed_entries.length > 0 || p.partial_entries.length > 0) && (
               <p className="m-0 text-xs text-status-warning">{ti('tsync.partial')}</p>
             )}
+            {/* [1.11 H7] a parent: what its sync does in the templates it includes */}
+            {!!p.includes?.length && (
+              <div data-testid="tsync-includes">
+                <div className="font-medium">{ti('tsync.includesTitle')}</div>
+                <ul className="m-0 mt-1 list-disc ps-5">
+                  {p.includes.map((c) => (
+                    <li key={c.template_id} data-include={c.template_id}>
+                      <code dir="ltr">{c.template_id}</code>{' '}
+                      {c.error
+                        ? ti('tsync.includeNotIncluded')
+                        : ti('tsync.includeLine', {
+                            added: c.new.length,
+                            paused: c.missing.length,
+                          })}
+                      {(c.new ?? []).length > 0 && (
+                        <span className="text-ink-muted">
+                          {' '}
+                          (<bdi dir="auto">{(c.new ?? []).map((r) => r.name).join(', ')}</bdi>)
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {!!p.include_changes?.removed.length && (
+              <p className="m-0 text-xs text-status-warning" data-testid="tsync-include-removed">
+                {ti('tsync.includeRemoved', {
+                  list: p.include_changes.removed.map((x) => x.template_id).join(', '),
+                })}
+              </p>
+            )}
           </>
         )}
         <ErrorBox error={on.error} />
@@ -143,6 +185,7 @@ function PreviewDialog({
 
 function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
   const ti = useInfraT();
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [previewing, setPreviewing] = useState(false);
   const done = () => {
@@ -162,17 +205,32 @@ function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
     onSuccess: done,
   });
   const lr = item.last_result;
+  // [1.11 H7] a paused link (e.g. no longer included) is never synced: nothing claims it is
+  const paused = !!item.paused || item.included === false;
   return (
     <li className="py-3" data-testid={`tsync-row-${item.template_id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">
           <bdi dir="auto">{item.name}</bdi>
         </span>
-        <span className={cx(TAG, item.enabled ? TAG_TONE.up : TAG_TONE.neutral)}>
-          {item.enabled ? ti('tsync.on') : ti('tsync.off')}
-        </span>
+        {paused ? (
+          <span className={cx(TAG, TAG_TONE.warning)} data-testid="tsync-paused">
+            {item.included === false ? t('links.tab.notIncluded') : t('links.disc.linkPaused')}
+          </span>
+        ) : (
+          <span className={cx(TAG, item.enabled ? TAG_TONE.up : TAG_TONE.neutral)}>
+            {item.enabled ? ti('tsync.on') : ti('tsync.off')}
+          </span>
+        )}
+        {item.included_by && (
+          <span className="text-xs text-ink-muted" data-testid="tsync-included-by">
+            {item.included === false
+              ? ti('tsync.notIncludedBy', { parent: item.included_by })
+              : ti('tsync.includedBy', { parent: item.included_by })}
+          </span>
+        )}
         <span className="ms-auto flex gap-1">
-          {item.enabled ? (
+          {paused ? null : item.enabled ? (
             <>
               <Button
                 size="sm"

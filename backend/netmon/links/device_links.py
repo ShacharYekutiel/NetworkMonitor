@@ -173,6 +173,9 @@ async def link_view(session: Any, link: Any) -> dict[str, Any]:
         "state": str(link.state),
         "feature": feature_of(link) or None,
         "parent_link_id": link.parent_link_id,
+        # [1.11 H7] a child link: whether its parent's template still includes its template
+        # (false: paused and kept); null for a link of its own
+        "included": None if link.parent_link_id is None else str(link.state) != "paused",
         "sensors": sensors,
         "counts": {
             "sensors": len(sensors),
@@ -217,7 +220,30 @@ def token_of(body: dict[str, Any]) -> str:
 
 async def plan(session: Any, link: Any, choice: str) -> dict[str, Any]:
     """`UnlinkPreview`: every sensor of the link and what the choice does to it, and the token
-    the apply must send back (a hash of exactly this plan)."""
+    the apply must send back (a hash of exactly this plan). [1.11 H7] A parent's child links
+    (`child_links`, each with its sensors) go with it, with the same choice; the token covers
+    them too."""
+    from netmon.links import nested
+
+    own = await _plan_one(session, link, choice)
+    children = []
+    for c in await nested.descendants(session, int(link.id)):
+        children.append(await _plan_one(session, c, choice))
+    if not children:
+        return own
+    for k in own["counts"]:
+        own["counts"][k] += sum(c["counts"][k] for c in children)
+    own["child_links"] = [
+        {k: c[k] for k in ("link_id", "schema", "template_id", "template_name", "parent_link_id",
+                           "sensors", "status_sensors", "counts", "keep_in_sync_turned_off",
+                           "devices_kept")}
+        for c in children
+    ]  # fmt: skip
+    own["token"] = token_of({"own": own["token"], "children": [c["token"] for c in children]})
+    return own
+
+
+async def _plan_one(session: Any, link: Any, choice: str) -> dict[str, Any]:
     from netmon.models import Device
 
     device = await session.get(Device, link.device_id)
@@ -290,6 +316,7 @@ async def plan(session: Any, link: Any, choice: str) -> dict[str, Any]:
         "history": "kept_until_retention" if choice == "remove" else "kept",
         "keep_in_sync_turned_off": sync_on,
         "devices_kept": devices_kept,
+        "parent_link_id": link.parent_link_id,
         "token": token_of(body),
     }
 
@@ -299,12 +326,18 @@ def event_message(view: dict[str, Any]) -> str:
     tname = name.get("en") if isinstance(name, dict) else str(name)
     c = view["counts"]
     n = len(view["sensors"]) + len(view["status_sensors"])
+    kids = view.get("child_links") or []
+    n += sum(len(k["sensors"]) + len(k["status_sensors"]) for k in kids)
     what = {
         "keep": f"{n} sensors kept as standalone sensors",
         "pause": f"{n} sensors kept as standalone sensors ({c['standalone_paused']} paused)",
         "remove": f"{n} sensors deleted (their history is kept until the history retention)",
     }[view["choice"]]
-    return f"Template {tname} unlinked from {view['device_name']}: {what}."
+    also = ""
+    if kids:  # [1.11 H7]
+        names = ", ".join(k["template_id"] for k in kids)
+        also = f" (with its {len(kids)} included templates: {names})"
+    return f"Template {tname} unlinked from {view['device_name']}{also}: {what}."
 
 
 async def apply_schema1(

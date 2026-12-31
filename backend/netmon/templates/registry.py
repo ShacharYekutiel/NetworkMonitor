@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from netmon.templates import includes
 from netmon.templates.library import load_dir
 
 if TYPE_CHECKING:
@@ -47,11 +48,17 @@ def sort_key(t: dict[str, Any]) -> tuple[int, str]:
 
 
 def build(
-    builtin_root: Path, user_root: Path | None, *, user_sql_allowed: bool = False
+    builtin_root: Path,
+    user_root: Path | None,
+    *,
+    user_sql_allowed: bool = False,
+    include_max_depth: int = includes.DEFAULT_MAX_DEPTH,
 ) -> Registry:
     """Synchronous file I/O: load both sources and merge (a valid user template replaces the
     built-in template with the same id). [infra-F0] `user_sql_allowed` = the setting
-    `infra_user_sql_allowed` at load time (user `sql_query` queries)."""
+    `infra_user_sql_allowed` at load time (user `sql_query` queries). [1.11 H7]
+    `include_max_depth` = the setting `template_include_max_depth`: a template whose include tree
+    does not resolve is refused (`netmon.templates.includes.check`)."""
     builtin, errors = load_dir(builtin_root, "builtin")
     for e in errors:
         log.error("Built-in template error in %s (%s): %s", e["file"], e["path"], e["message"])
@@ -72,6 +79,11 @@ def build(
     templates = sorted((t for t in merged.values() if t.get("schema") != 2), key=sort_key)
     services = sorted((t for t in merged.values() if t.get("schema") == 2), key=sort_key)
     services, errors = _check_companions(services, errors)
+    fallback = {t["id"]: t for t in builtin}
+    templates, errors = _check_includes(templates, services, errors, include_max_depth, fallback)
+    services, errors = _check_includes(services, templates, errors, include_max_depth, fallback)
+    templates.sort(key=sort_key)
+    services.sort(key=sort_key)
     return Registry(
         templates=templates,
         by_id={t["id"]: t for t in templates},
@@ -108,6 +120,51 @@ def _check_companions(
             log.error("Template %s: %s (%s)", t["id"], msg, path)
             continue
         keep.append(t)
+    return keep, errs
+
+
+def _check_includes(
+    mine: list[dict[str, Any]],
+    other: list[dict[str, Any]],
+    errors: list[dict[str, Any]],
+    max_depth: int,
+    fallback: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """[1.11 H7] A template whose include tree has a cycle, a duplicate item, a missing template
+    or is too deep is refused like a file that does not load (the error names the problem). A
+    refused user file that overrides a built-in template leaves the built-in one in place (as a
+    user file that does not load does)."""
+    if not any(includes.includes(t) for t in mine):
+        return mine, errors
+    other_ids = {str(t["id"]): t for t in other}
+    errs = list(errors)
+    current = list(mine)
+    for _ in range(len(current) + 1):
+        keep, problems = includes.check(current, other_ids, max_depth)
+        back = [
+            fallback[tid]
+            for tid in problems
+            if tid in fallback
+            and fallback[tid] not in current
+            and fallback[tid].get("schema", 1)
+            == next(t for t in current if t["id"] == tid).get("schema", 1)
+        ]
+        if not back:
+            break
+        ids = {t["id"] for t in back}
+        for t in current:
+            if t["id"] in ids:
+                p = problems[str(t["id"])]
+                errs.append(includes.error("user", t, p))
+                log.warning("User template %s: %s (%s)", t["id"], p.en, p.path)
+        current = [t for t in current if t["id"] not in ids] + back
+    for t in current:
+        p = problems.get(str(t["id"]))
+        if p is None:
+            continue
+        source = "user" if t.get("source") == "user" else "builtin"
+        errs.append(includes.error(source, t, p))
+        log.error("Template %s: %s (%s)", t["id"], p.en, p.path)
     return keep, errs
 
 
@@ -150,7 +207,10 @@ async def reload(rt: Runtime, *, broadcast: bool = True) -> Registry:
     udir = user_dir(rt)
     await asyncio.to_thread(_ensure_dir, udir)
     sql = await user_sql_allowed(rt)
-    reg = await asyncio.to_thread(build, BUILTIN_DIR, udir, user_sql_allowed=sql)
+    depth = await include_max_depth(rt)
+    reg = await asyncio.to_thread(
+        build, BUILTIN_DIR, udir, user_sql_allowed=sql, include_max_depth=depth
+    )
     install(reg)
     log.info(
         "Loaded %d templates (%d built-in, %d user, %d errors)",
@@ -207,6 +267,21 @@ async def user_sql_allowed(rt: Runtime) -> bool:
     except Exception:  # noqa: BLE001 - a reload never fails for this
         log.warning("Cannot read infra_user_sql_allowed; user SQL stays off for this load")
         return False
+
+
+async def include_max_depth(rt: Runtime) -> int:
+    """[1.11 H7] The setting `template_include_max_depth` (its default when it cannot be read)."""
+    maker = getattr(rt, "sessionmaker", None)
+    if maker is None:
+        return includes.DEFAULT_MAX_DEPTH
+    try:
+        from netmon.services import settings as settings_svc
+
+        async with maker() as session:
+            return int(await settings_svc.get(session, includes.SETTING))
+    except Exception:  # noqa: BLE001 - a reload never fails for this
+        log.warning("Cannot read %s; the default is used for this load", includes.SETTING)
+        return includes.DEFAULT_MAX_DEPTH
 
 
 def _iso(dt: datetime) -> str:

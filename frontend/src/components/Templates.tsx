@@ -41,6 +41,7 @@ import {
 } from './operations/OperationResults';
 import type { Operation } from '../api/operations';
 import { Button, cx, ErrorBox, Field, Loading, Modal, Notice, Select, TAG, TAG_TONE } from './ui';
+import { IncludedList, treeEntries } from './templates/Includes';
 
 /**
  * The templates the "Apply template" flows offer (apply dialog, device page, discovery import): the
@@ -206,6 +207,8 @@ export function SkippedList({ skipped, compact }: { skipped: SkippedSensor[]; co
 export function ApplyResultView({ result }: { result: ApplyTemplateResult }) {
   const { t } = useTranslation();
   const sum = applySummary(result);
+  // [1.11 H7] a parent's apply: each item says which template of the tree made it
+  const nested = !!result.includes?.length;
   return (
     <div className="space-y-3 text-sm" data-testid="apply-result">
       <Notice tone={sum.created ? 'success' : 'info'}>
@@ -226,6 +229,31 @@ export function ApplyResultView({ result }: { result: ApplyTemplateResult }) {
                   <bdi dir="auto">{c.name}</bdi>
                 </Link>
                 <span className="text-ink-muted">({t(`sensorType.${c.type}`)})</span>
+                {nested && c.template_id && (
+                  <code dir="ltr" className="text-xs text-ink-muted" data-testid="apply-from">
+                    {c.template_id}
+                  </code>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {nested && (
+        <div data-testid="apply-includes">
+          <div className="mb-1 font-medium">{t('templates.includes.resultTitle')}</div>
+          <ul className="space-y-0.5">
+            {result.includes!.map((x) => (
+              <li key={x.template_id} data-include={x.template_id}>
+                <code dir="ltr">{x.template_id}</code>{' '}
+                <span className="text-ink-muted">
+                  {x.linked === 'own'
+                    ? t('templates.includes.resultOwn', { created: x.created })
+                    : t('templates.includes.resultChild', {
+                        created: x.created,
+                        parent: x.parent_template_id,
+                      })}
+                </span>
               </li>
             ))}
           </ul>
@@ -424,7 +452,8 @@ export function ApplyTemplateModal({
   // a service template is linked with its parameters and preview: the bind dialog, then
   const [binding, setBinding] = useState<string | null>(null);
   // [1.3] ports of the template's snmp_interfaces entry
-  const withPorts = hasInterfacesEntry(tpl);
+  // [1.11 H7] of the whole tree: an included template may own the snmp_interfaces entry
+  const withPorts = hasInterfacesEntry(tpl ? { entries: treeEntries(tpl, templates.data) } : tpl);
   const [portsChoice, setChoice] = useState<PortsChoice>('important');
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [removeUnselected, setRemoveUnselected] = useState(false);
@@ -609,6 +638,7 @@ export function ApplyTemplateModal({
                     </li>
                   ))}
                 </ul>
+                <IncludedList tpl={tpl} all={templates.data} compact />
                 {tpl.requires_snmp && (
                   <p className="mt-2 text-xs text-ink-muted">
                     {t('sensors.requiresSnmp', {

@@ -458,6 +458,9 @@ async def preview(
     """What the next sync would do now (nothing is written). [1.11 D3/H3] `removal` (the rule
     API's preview only; the 1.10 answer is unchanged): `due_for_removal`, the objects the sync
     would remove (`keep_days`)."""
+    parent = _parent(template_id)
+    if parent is not None:  # [1.11 H7]
+        return await _preview_parent(rt, device_id, parent)
     _template, plan = await _plan(rt, device_id, template_id)
     extra: dict[str, Any] = {}
     async with rt.sessionmaker() as session:
@@ -576,14 +579,139 @@ def _new_sensor(device: Device, r: Any, template_id: str, sort: int, interval: i
     )
 
 
+# ------------------------------------------------------------------ [1.11 H7] nested templates
+NOT_INCLUDED = "not_included"
+
+
+def _parent(template_id: str) -> dict[str, Any] | None:
+    """The template when it includes others (its keep-in-sync is the parent's), else None."""
+    from netmon.templates import includes, registry
+
+    t = registry.current().by_id.get(template_id)
+    return t if t is not None and includes.includes(t) else None
+
+
+def has_tables(template: dict[str, Any] | None) -> bool:
+    return bool(template) and any(e["kind"] == "snmp_table" for e in template["entries"])
+
+
+def tree_syncable(template_id: str) -> list[str]:
+    """[1.11 H7] The templates a keep-in-sync of `template_id` turns on: the template itself (a
+    parent always, its row holds the tree's state) and every template of its include tree that
+    has a table to keep in sync."""
+    from netmon.templates import includes, registry
+
+    by_id = registry.current().by_id
+    t = by_id.get(template_id)
+    if t is None:
+        return []
+    ids = includes.tree_ids(t, by_id)
+    return [i for i in ids if i == template_id or has_tables(by_id.get(i))]
+
+
+def _empty(device_id: int, template_id: str) -> dict[str, Any]:
+    return {**Diff().summary(), "device_id": device_id, "template_id": template_id}
+
+
+async def _preview_parent(rt: Any, device_id: int, template: dict[str, Any]) -> dict[str, Any]:
+    """The preview of a parent: its own tables (if any), each included template's table preview
+    (`includes`), and what the tree's changes do to the child links (`include_changes`: removed
+    = paused and kept, back = resumed, new = linked by the next apply)."""
+    from netmon.links import nested
+
+    tid = str(template["id"])
+    if has_tables(template):
+        _t, plan = await _plan(rt, device_id, tid)
+        async with rt.sessionmaker() as session:
+            row = await session.get(DeviceTemplateSync, (device_id, tid))
+            known, ignored, _r = await _lists(session, device_id, tid, row, plan)
+            max_new = await _setting(session, "template_sync_max_new")
+            d = diff(plan, await _sensors(session, device_id), tid, known, ignored, max_new)
+        out = {"device_id": device_id, "template_id": tid, **d.summary()}
+    else:
+        out = _empty(device_id, tid)
+    out["includes"] = []
+    for cid in tree_syncable(tid)[1:]:
+        if cid == tid:
+            continue
+        async with rt.sessionmaker() as session:
+            paused = await nested.paused_child(session, device_id, cid)
+        if paused:
+            out["includes"].append({**_empty(device_id, cid), "error": NOT_INCLUDED})
+            continue
+        out["includes"].append(await preview(rt, device_id, cid))
+    async with rt.sessionmaker() as session:
+        changes = await nested.reconcile(session, rt, device_id, template, write=False)
+        await session.rollback()
+    out["include_changes"] = changes
+    return out
+
+
+async def _mark(rt: Any, device_id: int, template_id: str, result: dict[str, Any]) -> None:
+    """The row (and rule) of a parent without tables of its own: its last sync and result."""
+    now = datetime.now(UTC)
+    async with rt.sessionmaker() as session:
+        row = await session.get(DeviceTemplateSync, (device_id, template_id), with_for_update=True)
+        if row is None:
+            row = DeviceTemplateSync(device_id=device_id, template_id=template_id, known=[],
+                                     ignored=[], enabled=False)  # fmt: skip
+            session.add(row)
+        row.last_sync_at = now
+        row.last_result = {"at": now.isoformat(), "added": 0, "missing": 0, "back": 0,
+                           "repointed": 0, "stuck": 0, "capped": 0, "present": 0,
+                           "failed_entries": [], "truncated_tables": [], **result}  # fmt: skip
+        rule = await _rule(session, device_id, template_id, row)
+        if rule is not None:
+            rule.last_sync_at, rule.last_result = row.last_sync_at, row.last_result
+        await session.commit()
+
+
+async def _run_parent(
+    rt: Any, device_id: int, template: dict[str, Any], *, first: bool
+) -> dict[str, Any]:
+    """One keep-in-sync of a parent: the child links follow its include tree (a removed include:
+    paused and kept), then its own tables, as a single template's. Each included template with
+    tables is kept in sync by its own row (turned on with the parent's)."""
+    from netmon.links import nested
+    from netmon.templates.apply import device_lock
+
+    tid = str(template["id"])
+    async with device_lock(device_id):
+        changes = await nested.reconcile_now(rt, device_id, template)
+    counts = {"includes_paused": len(changes["removed"]), "includes_back": len(changes["back"]),
+              "includes_new": len(changes["new"])}  # fmt: skip
+    if has_tables(template):
+        _t, plan = await _plan(rt, device_id, tid)
+        async with device_lock(device_id):
+            out = await _write(rt, device_id, tid, plan, first=first, template=template)
+    else:
+        await _mark(rt, device_id, tid, counts)
+        out = {"device_id": device_id, "template_id": tid, "added": [], "missing": [],
+               "back": [], "repointed": [], "stuck": [], "capped": [],
+               "failed_entries": []}  # fmt: skip
+    out["include_changes"] = changes
+    return out
+
+
 async def run(rt: Any, device_id: int, template_id: str, *, first: bool = False) -> dict[str, Any]:
     """One sync of (device, template). `first`: the sync that turns it on (the preview the user
     accepted): it adds the rows shown there and records every row as known. Serialized with
     apply-template / discovery import on the device (`device_lock`) only for the
     compare-and-write: the SNMP plan (up to the walk budget) is read before the lock, and the
     sensors are re-read under it, so an apply or import never waits for a walk."""
+    from netmon.links import nested
     from netmon.templates.apply import device_lock
 
+    parent = _parent(template_id)
+    if parent is not None:  # [1.11 H7]
+        return await _run_parent(rt, device_id, parent, first=first)
+    async with rt.sessionmaker() as session:
+        not_included = await nested.paused_child(session, device_id, template_id)
+    if not_included:  # [1.11 H7] its parent no longer includes it: paused and kept, not synced
+        await _mark(rt, device_id, template_id, {"error": NOT_INCLUDED})
+        return {"device_id": device_id, "template_id": template_id, "error": NOT_INCLUDED,
+                "added": [], "missing": [], "back": [], "repointed": [], "stuck": [],
+                "capped": [], "failed_entries": []}  # fmt: skip
     template, plan = await _plan(rt, device_id, template_id)
     async with device_lock(device_id):
         return await _write(rt, device_id, template_id, plan, first=first, template=template)
@@ -1005,11 +1133,13 @@ async def set_enabled(
 
 
 async def acknowledge(rt: Any, device_id: int, template_id: str) -> int:
-    """Clear the "new" marks of the template's sensors on the device."""
+    """Clear the "new" marks of the template's sensors on the device ([1.11 H7] a parent: of
+    every template of its tree)."""
     n = 0
+    mine = {origin(t) for t in tree_syncable(template_id)} | {origin(template_id)}
     async with rt.sessionmaker() as session:
         for s in await _sensors(session, device_id):
-            if s.origin == origin(template_id) and (s.state or {}).get(NEW_FLAG):
+            if s.origin in mine and (s.state or {}).get(NEW_FLAG):
                 state = dict(s.state)
                 state.pop(NEW_FLAG, None)
                 s.state = state
@@ -1042,7 +1172,8 @@ SELECT device_id, template_id FROM (
     FROM discovery_rules r JOIN template_bindings b ON b.id = r.link_id AND b.schema = 1
     JOIN devices d ON d.id = b.device_id
     WHERE r.kind = 'snmp_table' AND r.legacy_source = 'template_sync' AND r.auto_add = 'rules'
-      AND d.enabled AND (r.last_sync_at IS NULL OR r.last_sync_at <= :t)
+      AND d.enabled AND b.state <> 'paused'  -- [1.11 H7] a paused link never syncs
+      AND (r.last_sync_at IS NULL OR r.last_sync_at <= :t)
     UNION ALL
     SELECT s.device_id, s.template_id, s.last_sync_at FROM device_template_sync s
     JOIN devices d ON d.id = s.device_id

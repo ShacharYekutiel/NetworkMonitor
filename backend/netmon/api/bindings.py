@@ -17,7 +17,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
 from fastapi.responses import JSONResponse
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 
 from netmon.api.deps import DB, RT, Admin, Audit, Viewer
@@ -179,7 +179,9 @@ async def _probe(session: Any, device: Device, snapshot: dict[str, Any]) -> pv.P
         await runner.close()
 
 
-def _apply_probe(b: TemplateBinding, probe: pv.ProbeOutcome) -> None:
+def _apply_probe(b: TemplateBinding, probe: pv.ProbeOutcome | None) -> None:
+    if probe is None:  # [1.11 H7] not probed (a child added by an upgrade): the support pass
+        return
     b.detected_version = probe.text if probe.text else None
     b.detected_facts = svc.facts_of(probe, b.detected_facts)  # [infra-S1] + build
     b.detected_at = now_utc() if probe.result is not None else None
@@ -263,6 +265,8 @@ async def create_binding(
     await vhost_guard.check_vhost_credential(session, device, snapshot)  # [infra-S7] NL-V 5
     # [infra-S3] S3-12 companions: validated (422 at ["body","companions",i,...]) before anything
     comps = await _companions(session, rt, device, template, ikey, body.companions or [], list_cap)
+    # [1.11 H7] the templates it includes: one child binding each, with the bind's params
+    kids = await _include_children(session, rt, device, template, params, list_cap)
     # [infra-S4] S4-07 a cluster is read through its seed node only (never its own host)
     from netmon.infra.servers import cluster_bind
 
@@ -282,6 +286,17 @@ async def create_binding(
             device = await svc.device_or_404(session, device_id)
             cpv = await _preview(session, device, csnap, lang, ct, cparams)
             out["companions"].append({**cpv, "template_id": ct["id"]})
+        if kids:  # [1.11 H7] each included template's own preview (only for a parent)
+            out["includes"] = []
+            for n, kt, kparams, _kk, ksnap, existing in kids:
+                row: dict[str, Any] = {"template_id": n.template_id,
+                                       "parent_template_id": n.parent_id,
+                                       "linked": "own" if existing is not None else "child",
+                                       "binding_id": existing}  # fmt: skip
+                if ksnap is not None:
+                    device = await svc.device_or_404(session, device_id)
+                    row["preview"] = await _preview(session, device, ksnap, lang, kt, kparams)
+                out["includes"].append(row)
         return out
 
     # [infra-S1] S1-14 the `vsphere` body: checked, and a risk acceptance compared with a fresh
@@ -326,6 +341,7 @@ async def create_binding(
     for _ct, _cp, _ck, csnap in comps:
         device = await svc.device_or_404(session, device_id)
         comp_probes.append(await _probe(session, device, csnap))
+    kid_probes = await _children_probes(session, device_id, kids)  # [1.11 H7]
     # the session's transaction ended before the remote call: read the device again
     device = await svc.device_or_404(session, device_id)
     if await svc.find_binding(session, device.id, template["id"], ikey) is not None:
@@ -392,7 +408,11 @@ async def create_binding(
         await _create_companion(session, device, ct, cparams, ckey, csnap, cprobe, uid, lang, actx)
         for (ct, cparams, ckey, csnap), cprobe in zip(comps, comp_probes, strict=True)
     ]
+    kid_rows = await _create_children(session, device, b, kids, kid_probes, uid, lang, actx)
+    comp_ids += [r["binding_id"] for r in kid_rows if r["linked"] == "child"]
     out = await svc.binding_out(session, rt, b)
+    if kid_rows:  # [1.11 H7] only for a parent
+        out["includes"] = kid_rows
     # [infra-S6] the 201 also says it (non-blocking; `[]` when none)
     out["warnings"] = await kerberos_hosts.short_host_warnings(session, seed or device, snapshot)
     await session.commit()
@@ -405,6 +425,95 @@ async def create_binding(
     exchange_store.frame(rt, b.template_id, b.id, "created")  # [infra-S6]
     sharepoint_store.frame(rt, b.template_id, b.id, "created")  # [infra-S7]
     return JSONResponse(out, status_code=201)
+
+
+# ---------------------------------------------------------------- [1.11 H7] nested templates
+async def _include_children(
+    session: Any,
+    rt: Any,
+    device: Device,
+    template: dict[str, Any],
+    params: dict[str, Any],
+    list_cap: int,
+    skip: set[str] | None = None,
+) -> list[tuple[Any, dict[str, Any], dict[str, Any], str, dict[str, Any] | None, int | None]]:
+    """(node, template, params, instance key, snapshot | None, existing binding id | None) of
+    every template the bind's template includes (depth-first). Each takes the bind's params it
+    declares (the loader checked that the root declares every required one); a problem is a 422
+    at `["body","params",<key>]` naming the included template. One already bound to the device
+    with the same instance key keeps its own binding (no snapshot). `skip`: template ids that
+    are already the binding's children (an upgrade adds only the others)."""
+    from netmon.templates import includes, registry
+
+    by_id = registry.current().service_by_id
+    limit = await svc.setting(session, "infra_binding_snapshot_max_bytes")
+    out = []
+    for n in includes.tree(template, by_id):
+        if skip is not None and n.template_id in skip:
+            continue
+        t = by_id[n.template_id]
+        svc.require_feature(rt, svc.feature_of(t))
+        names = {p["key"] for p in t.get("params") or []}
+        try:
+            p = resolve.validate_params(
+                t, {k: v for k, v in params.items() if k in names}, list_max_items=list_cap
+            )
+        except resolve.ParamError as exc:
+            err = svc.params_error(exc, list_cap)
+            for d in err.details or []:
+                d["msg"] = f'included template "{t["id"]}": {d.get("msg")}'
+            raise err from None
+        k = resolve.instance_key(t, p)
+        existing = await svc.find_binding(session, device.id, t["id"], k)
+        snap = None if existing is not None else svc.snapshot_or_error(t, p, limit)
+        out.append((n, t, p, k, snap, int(existing.id) if existing is not None else None))
+    return out
+
+
+async def _create_children(
+    session: Any,
+    device: Device,
+    root: TemplateBinding,
+    children: list[Any],
+    probes: list[Any],
+    uid: int | None,
+    lang: str,
+    actx: Any,
+    links: dict[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """[1.11 H7] The child bindings in the caller's transaction (each as a companion is
+    created, then `parent_link_id` = the binding of the template that includes it). `links`:
+    template id -> binding id of the parent's existing children (an upgrade). Returns the
+    `includes` of the answer: `[{template_id, parent_template_id, binding_id, linked}]`."""
+    ids = {str(root.template_id): int(root.id), **(links or {})}
+    out = []
+    for (n, t, p, k, snap, existing), probe in zip(children, probes, strict=True):
+        if existing is not None:
+            ids[n.template_id] = existing
+            out.append({"template_id": n.template_id, "parent_template_id": n.parent_id,
+                        "binding_id": existing, "linked": "own"})  # fmt: skip
+            continue
+        bid = await _create_companion(session, device, t, p, k, snap, probe, uid, lang, actx)
+        parent = ids.get(n.parent_id, int(root.id))
+        await session.execute(
+            text("UPDATE template_bindings SET parent_link_id = :p WHERE id = :c"),
+            {"p": parent, "c": bid},
+        )
+        ids[n.template_id] = bid
+        out.append({"template_id": n.template_id, "parent_template_id": n.parent_id,
+                    "binding_id": bid, "linked": "child"})  # fmt: skip
+    return out
+
+
+async def _children_probes(session: Any, device_id: int, children: list[Any]) -> list[Any]:
+    out = []
+    for _n, _t, _p, _k, snap, existing in children:
+        if existing is not None or snap is None:
+            out.append(None)
+            continue
+        device = await svc.device_or_404(session, device_id)
+        out.append(await _probe(session, device, snap))
+    return out
 
 
 async def _companions(
@@ -828,10 +937,29 @@ async def unbind(
     devices: str | None,
     *,
     keep_history: bool = False,
+    children_ok: bool = False,
 ) -> dict[str, Any]:
     """The unbind of `DELETE /api/bindings/{id}` ([1.11 stage B] also the unlink of a schema-2
     link: `keep_history` leaves the measurements of deleted sensors to the history retention).
-    Returns `{template_id, device_id, device_name, sensor_count, deleted}`."""
+    Returns `{template_id, device_id, device_name, sensor_count, deleted}`. [1.11 H7] A binding
+    with child links (its template includes others) is unbound only through the previewed
+    unlink (`children_ok`, which unbinds its children first): otherwise `409 has_child_links`."""
+    if not children_ok:
+        child = (
+            await session.execute(
+                select(TemplateBinding.id)
+                .where(TemplateBinding.parent_link_id == binding_id)
+                .limit(1)
+            )
+        ).first()
+        if child is not None:
+            raise ApiError(
+                409,
+                "has_child_links",
+                "This template includes other templates: unlink it from the device's Templates "
+                "tab, which shows what happens to each included template",
+                [{"field": "binding_id"}],
+            )
     # lock order root first: a bounded loop of attempts (infra.inventory.locks.lock_unbind); a
     # plan that moved rolls back every lock and the whole read path restarts from scratch, with a
     # backoff; 409 unbind_plan_changed only once the restarts run out
@@ -1009,6 +1137,10 @@ async def upgrade_apply(
     binding_id: int, body: UpgradeApply, user: Admin, rt: RT, session: DB, actx: Audit
 ) -> dict[str, Any]:
     lang = user.language if user.language in ("en", "he") else "en"
+    uid = user.id  # read before a probe ends the transaction (that expires `user`)
+    # [1.11 H7] the templates the new version includes that the binding has no child for yet:
+    # prepared and probed before the binding is locked (a probe ends the transaction)
+    kids, kid_probes, kid_links = await _upgrade_children(session, rt, binding_id)
     b = await _binding(session, rt, binding_id, lock="self")
     t = svc.registry_template(b.template_id)
     if (
@@ -1031,9 +1163,23 @@ async def upgrade_apply(
     }
     if before_params != b.params:  # params hold no secrets (schema-2 refuses secret names)
         changes["params"] = [before_params, b.params]
+    kid_rows = []
+    if kids:  # [1.11 H7] the new includes, as a bind creates them (previewed: `includes_added`)
+        kid_rows = await _create_children(session, device, b, kids, kid_probes, uid, lang, actx,
+                                          kid_links)  # fmt: skip
+        changes["includes_added"] = [None, [r["template_id"] for r in kid_rows]]
+    if res.get("includes_paused"):
+        changes["includes_paused"] = [None, res["includes_paused"]]
     await audit.record(session, actx, "binding.upgrade", _entity(b, device.name), changes)
     out = await svc.binding_out(session, rt, b)
     await session.commit()
+    for r in kid_rows:
+        if r["linked"] == "child":
+            rt.config_changed("binding", r["binding_id"], "created")
+            svc.run_soon(rt, r["binding_id"])
+    for cid in res.get("includes_paused_ids") or []:
+        rt.config_changed("binding", cid, "updated")
+        svc.collector_changed(rt, cid)
     from netmon.services import events as events_svc
 
     events_svc.published(rt, res["events"])
@@ -1041,6 +1187,28 @@ async def upgrade_apply(
     rt.config_changed("device", b.device_id, "updated")
     svc.after_upgrade(rt, b.id)  # the sets sync with the new definitions at the next collection
     return out
+
+
+async def _upgrade_children(session: Any, rt: Any, binding_id: int) -> tuple[list, list, dict]:
+    """[1.11 H7] (children to create, their probes, template id -> binding id of the existing
+    children) of an upgrade to the registry's version of the binding's template."""
+    from netmon.links import nested
+
+    b = await session.get(TemplateBinding, binding_id)
+    t = svc.registry_template(b.template_id) if b is not None else None
+    if b is None or t is None or not t.get("include"):
+        return [], [], {}
+    have = {
+        str(c.template_id): int(c.id)
+        for c in await nested.descendants(session, int(b.id))
+        if int(c.schema) == 2 and str(c.state) != "paused"
+    }
+    device = await svc.device_or_404(session, b.device_id)
+    cap = int(await svc.setting(session, "infra_param_list_max_items"))
+    params = up.new_params(t, b.params)
+    kids = await _include_children(session, rt, device, t, params, cap, skip=set(have))
+    probes = await _children_probes(session, device.id, kids)
+    return kids, probes, have
 
 
 @router.post("/api/bindings/{binding_id}/upgrade/skip")

@@ -26,7 +26,7 @@ Base: release-1.10 3c94f71b (alembic head `0049`). Concepts follow the usual "te
 3. **Unlink** — per link: *keep* (sensors become standalone with their current values) or *remove* (sensors deleted, history kept per the history retention). Always with a preview that lists every sensor and what happens to it. Today's "pause" choice stays as a third option.
 4. **Discovery rule** — a template item that finds objects (SNMP table rows, interfaces, disks, schema‑2 instance sets, VMs/datastores) and creates sensors from **prototypes**. Objects no longer found are marked **gone** and their sensors are paused — **never silently deleted**. Default `keep_days = 0` = keep forever. Automatic removal after N days is an explicit per‑rule opt‑in (bounded by a setting), and every removal writes one event.
 5. **Thresholds** on the prototype (template) and on the sensor. Sensor value NULL = "follow the template"; any set value is an override and survives upgrades. Same rule for both schemas.
-6. **Nested templates** — a template may `include:` other templates. Linking the parent creates child links (`parent_link_id`). Cycles and duplicate items are refused at load and in preview.
+6. **Nested templates** — a template may `include:` other templates. Linking the parent creates child links (`parent_link_id`). Cycles and duplicate items are refused at load and in preview. Built (H7): no migration and no toggle (nothing changes until a file uses `include:`; no shipped template does); depth limit = setting `template_include_max_depth` (default 3); an include removed = the child link paused and kept; an include added is linked by the next apply, never by a sync. Contract: api.md § [1.11 H7], data-model.md § [1.11 H7].
 
 ## 2. Data model change
 

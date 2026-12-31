@@ -183,6 +183,43 @@ export function UnlinkDialog({
                 </ul>
               </div>
             )}
+            {!!p.child_links?.length && (
+              <div data-testid="unlink-child-links">
+                <h3 className="m-0 mb-1 text-[14px] font-semibold">
+                  {t('links.unlink.childLinks')}
+                </h3>
+                <p className="m-0 mb-1 text-[13px] text-ink-muted">
+                  {t('links.unlink.childLinksHint')}
+                </p>
+                <ul className="m-0 grid list-none gap-2 p-0 text-[13.5px]">
+                  {p.child_links.map((c) => (
+                    <li
+                      key={c.link_id}
+                      className="grid gap-1 rounded-lg bg-surface-sunken px-3 py-1.5"
+                      data-testid="unlink-child-link"
+                      data-template={c.template_id}
+                    >
+                      <b dir="auto">{linkName(c.template_name, i18n.language)}</b>
+                      <ul className="m-0 grid list-none gap-0.5 p-0">
+                        {[...c.sensors, ...c.status_sensors].map((s) => (
+                          <li
+                            key={s.id}
+                            className="flex flex-wrap items-center justify-between gap-2"
+                            data-testid="unlink-sensor"
+                            data-action={s.action}
+                          >
+                            <bdi dir="auto">{s.name}</bdi>
+                            <span className={cx(TAG, ACTION_TONE[s.action])}>
+                              {t(`links.unlink.action.${s.action}`)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <p className="m-0 text-[13px] text-ink-muted" data-testid="unlink-history">
               {p.history === 'kept_until_retention'
                 ? t('links.unlink.historyRetention')

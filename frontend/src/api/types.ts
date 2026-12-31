@@ -1714,6 +1714,20 @@ export type DeviceTemplate = {
   replaces?: SensorType[];
   /** [infra-F0] absent on a schema-1 template (a schema-2 list item is `ServiceTemplateListItem`) */
   schema?: 1;
+  /** [1.11 H7] the templates it includes (present only when it includes some) */
+  include?: string[];
+  /** [1.11 H7] the whole tree it includes, depth-first */
+  includes?: TemplateInclude[];
+};
+
+/** [1.11 H7] one template of a parent's include tree */
+export type TemplateInclude = {
+  id: string;
+  name: L10n;
+  /** the template that includes it */
+  parent: string;
+  depth: number;
+  schema: 1 | 2;
 };
 
 /** [2b-2] */
@@ -1724,6 +1738,8 @@ export type TemplateLoadError = {
   template_id: string | null;
   path: string;
   message: string;
+  /** [1.11 H7] the same message in both languages (include problems) */
+  message_l10n?: L10n;
 };
 export type TemplateLibraryStatus = {
   loaded_at: string;
@@ -1753,6 +1769,8 @@ export type ServiceTemplateListItem = Pick<
   | 'source'
   | 'overrides_builtin'
   | 'file'
+  | 'include'
+  | 'includes'
 > & { schema: 2 };
 /** One item of GET /api/device-templates: a schema-1 template, or (infra areas ON) a service summary. */
 export type DeviceTemplateListItem = DeviceTemplate | ServiceTemplateListItem;
@@ -1779,11 +1797,24 @@ export const SKIP_REASONS: SkipReason[] = [
 ];
 export type SkippedSensor = { name: string; type: SensorType; reason: SkipReason; message: string };
 
+/** [1.11 H7] one included template of an apply */
+export type ApplyIncludeResult = {
+  template_id: string;
+  parent_template_id: string;
+  link_id: number | null;
+  /** child: linked under its parent; own: already linked on its own (kept as it is) */
+  linked: 'root' | 'child' | 'own' | 'none';
+  created: number;
+  skipped: number;
+};
 export type ApplyTemplateResult = {
   device_id: number;
   template_id: string;
-  created: { sensor_id: number; name: string; type: SensorType }[];
+  /** [1.11 H7] `template_id`: the template of the tree that made it (a parent's apply) */
+  created: { sensor_id: number; name: string; type: SensorType; template_id?: string }[];
   skipped: SkippedSensor[];
+  /** [1.11 H7] the included templates (a parent's apply only) */
+  includes?: ApplyIncludeResult[];
   /** [1.3] interface sensors removed (remove_unselected_interfaces) */
   removed?: { sensor_id: number; name: string }[];
   /** [template-switch] sensors this template replaces, deleted (remove_sensor_ids) */

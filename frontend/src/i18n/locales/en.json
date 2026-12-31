@@ -1169,7 +1169,18 @@
     "matchOidPrefixes": "sysObjectID {{list}}",
     "matchDescr": "sysDescr matches {{re}}",
     "details": "Details",
-    "shortInterfaces": "Interfaces"
+    "shortInterfaces": "Interfaces",
+    "includes": {
+      "title": "Includes",
+      "hint": "Linking this template also links each template it includes, as a child link under it.",
+      "by": "included by {{name}}",
+      "from": "from {{name}}",
+      "service": "A service template: bound as a child binding with this template's parameters.",
+      "noEntries": "This template is not installed or creates nothing.",
+      "resultTitle": "Included templates",
+      "resultChild": "linked under {{parent}}: {{created}} created",
+      "resultOwn": "already linked on its own, kept as it is: {{created}} created"
+    }
   },
   "discovery": {
     "title": "Discovery",
@@ -8231,7 +8242,9 @@
       "changedFields": "Changed here: {{fields}}",
       "ownThresholds": "Own thresholds: {{channels}}",
       "unlink": "Unlink",
-      "noSensors": "This link has no sensors."
+      "noSensors": "This link has no sensors.",
+      "includedBy": "Included by {{name}}",
+      "notIncluded": "No longer included: paused and kept"
     },
     "unlink": {
       "title": "Unlink {{name}}",
@@ -8256,7 +8269,9 @@
       "confirm": "Unlink",
       "changed": "The template or its sensors changed since the preview. The preview was loaded again: check it and confirm again.",
       "done": "Template unlinked",
-      "loading": "Loading the preview…"
+      "loading": "Loading the preview…",
+      "childLinks": "Included templates, unlinked with it",
+      "childLinksHint": "Each template this one includes is unlinked too, with the same choice."
     },
     "add": {
       "groupFits": "Fits this device ({{kind}})",
@@ -8281,6 +8296,7 @@
       "on": "On",
       "off": "Off",
       "everyCollection": "Checked at every collection",
+      "linkPaused": "Paused with its template link: not checked",
       "capped": "Limit reached",
       "legacy": {
         "template_sync": "From \"Keep templates in sync\"",

@@ -159,7 +159,27 @@ def rule_out(rule: DiscoveryRule, link: Any, counts: dict[str, int]) -> dict[str
         "editable": list(EDITABLE.get(kind, ())),
         "monitor_choices": list(MONITOR.get(kind, ())),
         "counts": counts,
+        **_paused(link),
     }
+
+
+def _paused(link: Any) -> dict[str, Any]:
+    """[1.11 H7] A rule of a paused link never runs (the scheduler skips it, run and turning ON
+    answer 409 `link_paused`): it says so, and why. Only present when the link is paused
+    (`not_included`: its parent template no longer includes it; `paused`: paused by a user)."""
+    if str(getattr(link, "state", "active")) != "paused":
+        return {}
+    reason = "not_included" if getattr(link, "parent_link_id", None) is not None else "paused"
+    return {"link_paused": True, "paused_reason": reason}
+
+
+def _refuse_paused(link: Any) -> None:
+    if _paused(link):
+        raise ApiError(
+            409,
+            "link_paused",
+            "This template link is paused: its discovery rules do not run until it is active",
+        )
 
 
 async def _device(session: Any, device_id: int) -> Device:
@@ -390,6 +410,8 @@ async def patch_rule(
         return {"rule": await _view(session, rt, rule_id), "result": None}
     was_on = rule.auto_add == "rules"
     want_on = body.auto_add == "rules" if "auto_add" in given else was_on
+    if want_on and not was_on:
+        _refuse_paused(link)  # [1.11 H7] turning ON runs a first sync: never for a paused link
     tid, device_id = str(link.template_id), int(link.device_id)
     device = await session.get(Device, device_id)
     name = f"{tid} {kind} on {device.name if device else device_id}"
@@ -453,6 +475,7 @@ async def run_rule(rule_id: int, user: Admin, rt: RT, session: DB) -> Any:
         return JSONResponse(status_code=202, content={"rule_id": rule_id, "queued": True})
     if rule.auto_add != "rules":
         raise ApiError(409, "sync_off", "This discovery rule is off")
+    _refuse_paused(link)  # [1.11 H7]
     tid, device_id = str(link.template_id), int(link.device_id)
     await session.rollback()
     if kind == store.KIND_TABLE:

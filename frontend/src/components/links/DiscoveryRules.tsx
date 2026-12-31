@@ -146,7 +146,9 @@ function RuleRow({ rule, deviceId }: { rule: Rule; deviceId: number }) {
   const [turningOn, setTurningOn] = useState(false);
   const [open, setOpen] = useState(false);
   const snmp = rule.kind !== 'instance_set';
-  const canToggle = isAdmin && rule.editable.includes('auto_add');
+  // [1.11 H7] a rule of a paused link never runs: no switch, no "Run now", no "On"
+  const paused = !!rule.link_paused;
+  const canToggle = isAdmin && !paused && rule.editable.includes('auto_add');
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: qkRules.device(deviceId) });
     void qc.invalidateQueries({ queryKey: qkRules.objectsOf(rule.rule_id) });
@@ -179,7 +181,19 @@ function RuleRow({ rule, deviceId }: { rule: Rule; deviceId: number }) {
       <div className="flex flex-wrap items-center gap-2">
         <b dir="auto">{name}</b>
         <Chip>{t(`links.disc.kind.${rule.kind}`)}</Chip>
-        {snmp ? (
+        {paused ? (
+          <span
+            className={cx(TAG, TAG_TONE.warning)}
+            data-testid="rule-state"
+            data-on="false"
+            data-paused={rule.paused_reason}
+          >
+            <span aria-hidden="true">Ⅱ</span>
+            {rule.paused_reason === 'not_included'
+              ? t('links.tab.notIncluded')
+              : t('links.disc.linkPaused')}
+          </span>
+        ) : snmp ? (
           <span
             className={cx(TAG, rule.on ? TAG_TONE.up : TAG_TONE.neutral)}
             data-testid="rule-state"
@@ -223,7 +237,7 @@ function RuleRow({ rule, deviceId }: { rule: Rule; deviceId: number }) {
               />
             </>
           )}
-          {isAdmin && rule.on && (
+          {isAdmin && rule.on && !paused && (
             <Button
               size="sm"
               variant="ghost"

@@ -9598,6 +9598,158 @@ Resource and change rows add `provider`, `network` and `location`; `vpc_id` and 
 the same values in 1.11. Graph nodes add the generic `kind` (`account` / `network` / `subnet` / `interface` /
 `instance` / `gateway` / `internet` / `external`). Connection, account and traffic-source answers are unchanged
 (their tables gain a `provider` column, always `aws` in 1.11, not in the answer). The sensor type `aws_tgw_attachment` is now `cloud_resource_state` (config `provider` = `aws`,
+`resource_type` = `tgw_attachment` | `tgw` | `nat_gateway` | `instance`, `account_id`, `resource_id`,
+`location` optional; channel `available`); it exists only while `cloud_inventory` is ON, as in 1.10.
+
+## [1.11 H7] Nested templates (`include:`)
+
+Design: docs/design-1.11.md §1 item 6, §2 row "Template YAML", §7 row "(in 1.11, H7)". Data: data-model.md
+§ [1.11 H7]. **No migration and no toggle**: nothing changes until a template file uses `include:`, and no shipped
+template does. A template without `include:` loads, lists, applies, syncs and unlinks exactly as before (its API
+answers carry no new key).
+
+### The template file
+
+Schema 1 and schema 2 gain one optional top-level key:
+
+```yaml
+include: [qa_psu, qa_fans]   # 1 to 100 distinct template ids of the same schema
+```
+
+- A schema-1 parent may have no entries of its own (`entries` may then be omitted or empty); a schema-2 parent
+  without queries of its own writes `collects: false` and `queries: []` as before.
+- An included template is a normal template of the library (shipped or user file); it can still be linked on its
+  own.
+- Refused at load (`GET /api/device-templates` → `library.errors`, the Templates page error panel) and in the import
+  preview (`POST /api/device-templates/import` with `dry_run`, `ok: false`), never silently fixed. Each error has
+  `path: "include[<i>]"`, `message` (English) and `message_l10n: {en, he}`:
+  - a cycle: `include cycle: a -> b -> a` (a template including itself too);
+  - a missing template, one that does not load itself, or one of the other schema:
+    `included template "x" (in "a") not found or not loaded` / `... is not a device template` /
+    `... is not a service template`;
+  - a depth over the setting: `include depth N ("a -> b -> ...") is over the limit M (setting
+    template_include_max_depth)`;
+  - a duplicate item across the tree (two templates of the tree create the same item: the same sensor identity,
+    the same table walk, a second `snmp_interfaces` entry, or the same schema-2 sensor / instance set / rollup id):
+    `duplicate item <label>: in "a" and in "b"`, naming both templates and the item;
+  - the same template included twice in one tree (by two parents): `duplicate: template "x" is included twice
+    (by "a" and by "b")`;
+  - schema 2: an included template's parameter that the parent declares with another type, or a required one the
+    parent does not declare: `included template "x" needs parameter p, which "a" does not declare`.
+  A refused template is not loaded (a refused user file that overrides a shipped template leaves the shipped one
+  in place); a parent whose included template is refused is refused too (`included template "x" was refused: ...`).
+
+### Setting
+
+`template_include_max_depth` (`GET` / `PUT /api/settings`, admin): how many levels of `include:` a tree may have.
+Default **3**, range 1 – 10000 (the upper bound is only a sanity bound, not a product ceiling). Reason: a deeper
+tree is almost always a mistake and makes the provenance hard to follow; an installation that needs more raises
+it. Changing it reloads the template library at once (like `POST /api/device-templates/reload`). It has no screen
+of its own in 1.11 (as the `template_sync_*` keys); the load error names it.
+
+### Template answers
+
+`GET /api/device-templates` (each item) and `GET /api/device-templates/{id}`, for a template that includes
+others only:
+
+```json
+"include": ["qa_psu", "qa_fans"],
+"includes": [
+  {"id": "qa_psu",  "name": {"en": "...", "he": "..."}, "parent": "qa_box", "depth": 1, "schema": 1},
+  {"id": "qa_fans", "name": {"en": "...", "he": "..."}, "parent": "qa_box", "depth": 1, "schema": 1}
+]
+```
+
+`includes` is the whole tree, depth-first (`parent` = the template that includes it). `GET
+/api/devices/{id}/apply-template/interfaces` and `.../replaces` read the whole tree (an included template may own
+the `snmp_interfaces` entry; the tree's own sensors are never offered as "replaced").
+
+### Apply / link a parent (schema 1)
+
+`POST /api/devices/{id}/apply-template`, `POST /api/devices/{id}/template-links` and the `template.apply`
+operation, for a parent:
+
+- One link per template of the tree: the parent's link, and a **child link** per included template with
+  `parent_link_id` = the link of the template that includes it. Each template's items are created and linked to
+  its own link (`origin = template:<its id>`), so keep-in-sync and the row follow (NET-257 / NET-259) work per
+  template exactly as for a single template.
+- A template of the tree already linked to the device on its own keeps its link as it is (`linked: "own"`, never
+  taken over); its missing items are still created into its link.
+- `interfaces` / `remove_unselected_interfaces` apply to the template that owns the `snmp_interfaces` entry;
+  `remove_sensor_ids` to the parent's apply.
+- The result gains (a parent only):
+  ```json
+  "includes": [{"template_id": "qa_psu", "parent_template_id": "qa_box", "link_id": 41,
+                "linked": "child" | "own", "created": 2, "skipped": 0}],
+  "include_changes": {"removed": [], "back": [], "new": [], "moved": []}
+  ```
+  and each `created` / `skipped` item carries `template_id` (the template of the tree that made it). The
+  `template.apply` operation stores the same: an `included` result item per child link (`item_type:
+  template_link`, `name` = template id, `detail: {parent_template_id, linked, created}`) and `detail.template_id`
+  on its `created` / `skipped` items.
+- An apply again of a parent whose file changed links the templates it now includes (an include added) and
+  pauses the child links of templates it no longer includes (below).
+
+### Keep in sync through the tree
+
+`GET /api/devices/{id}/template-sync` lists the parent's link (even without tables of its own) with `includes`
+(the tree's templates with tables); a child row has `included_by` (the parent template) and `included` (false while
+its include was removed). `PUT .../{parent}` with `enabled` turns the parent's and every tree template's sync on or
+off together and runs the children's first syncs (`result.includes`: one sync result each). `POST
+.../{parent}/preview` adds `includes` (each child's own preview) and `include_changes` (what the next sync does to
+the child links; nothing is written). A sync of the parent (scheduled or `POST .../run`) answers `include_changes`:
+
+- `removed`: a child link whose template the parent no longer includes: **paused and kept** — its enabled sensors
+  are paused with "No longer included by its parent template: paused" (`state.template_include_removed`), the
+  link's `state` is `paused`; nothing is deleted. Its own sync then does nothing (`error: "not_included"`).
+- `back`: included again: resumed (only the sensors this pause paused).
+- `new`: a template the parent now includes that has no child link yet: listed only — it is linked by the next
+  apply of the parent, never by a sync (nothing starts silently).
+- `moved`: a child link re-parented under another linked parent that still includes it.
+One `system` event per sync that changed something ("Template <name> on <device>: <x> is no longer included: N
+sensors paused and kept"), and an audit entry `template_link.include_changed`.
+
+**A paused link never claims to sync.** A list item whose link is paused gains `paused: true` (absent otherwise); the
+UI shows "No longer included: paused and kept" (he "כבר לא נכללת: מושהית ונשמרת") in place of "In sync" / "Off",
+without "Run now" or "Preview". The scheduler skips the rules of a paused link (table and interface rules alike, any
+origin). In `/api/devices/{id}/discovery-rules` and `/api/discovery-rules/{id}`, a rule of a paused link gains
+`link_paused: true` and `paused_reason`: `not_included` (a child link whose include was removed) or `paused` (a link
+paused by a user, e.g. a schema-2 binding paused with `PATCH /api/bindings/{id}`); absent for an active link, so
+those answers are unchanged. `POST /api/discovery-rules/{id}/run` and turning an SNMP rule ON (`PATCH` with
+`auto_add: "rules"`) answer `409 link_paused` for such a rule; turning it OFF is allowed. The UI shows the paused
+wording ("Paused with its template link: not checked" for `paused`) in place of "On" / "Checked at every
+collection", without the switch and "Run now".
+
+**After an unlink** the `device_template_sync` rows of the unlinked templates are kept with `enabled` false
+(data-model.md § Sensors, stage B: their `ignored` rows hold for a new link) but are **not listed** by `GET
+/api/devices/{id}/template-sync` while no link and no sensor of the template remain: the list holds "the templates
+the device's sensors came from and those kept in sync" (§ [idea-S5]), and such a row is neither. A row with
+`enabled` true, or of a template still linked, is listed as before. Nothing is deleted, so nothing is audited.
+
+### Templates tab and unlink
+
+`GET /api/devices/{id}/template-links`: each item already has `parent_link_id`; it gains `included`: `null` for a
+link that is not a child, else whether its parent still includes it (`false` = paused and kept). The UI lists each
+child link right under its parent ("Included by ...").
+
+`GET /api/template-links/{id}/unlink` for a parent: the preview gains `child_links` (each child link's own
+`sensors`, `status_sensors`, `counts`, `keep_in_sync_turned_off`, `devices_kept`, deepest last); `counts` sums the
+tree; the `token` covers every link of the tree (a change in any of them → `409 preview_changed`). `POST` unlinks
+the children (deepest first) and then the parent with the same `choice`; one event names the included templates.
+A child link may still be unlinked alone (its parent keeps the others).
+
+### Schema 2
+
+`POST /api/devices/{id}/bindings` of a parent: `dry_run: true` adds `includes: [{template_id, parent_template_id,
+linked, binding_id, preview}]` (each child's own preview); the bind creates one child binding per included template
+(`parent_link_id` set) with the parent's params that the child declares (validated by the child's rules: an error
+is `422` at `["body","params",<key>]`, "included template "x": ..."), and answers `includes: [{template_id,
+parent_template_id, binding_id, linked}]`. A child already bound on its own is kept (`linked: "own"`).
+`DELETE /api/bindings/{id}` of a parent is refused with `409 has_child_links` (use the unlink with its preview).
+An upgrade preview (`GET /api/bindings/{id}/upgrade`) of a parent whose new version changes its includes adds
+`includes_added` / `includes_removed` (and is then not `only_adds`, so it is never applied automatically); the
+upgrade binds the added ones as child bindings and pauses (keeps) the child bindings of removed ones.
+
 `resource_type` = `tgw_attachment` | `tgw` | `nat_gateway` | `instance` | `vpn_connection` ([1.11]), `account_id`,
 `resource_id`, `location` optional; channel `available`); it exists only while `cloud_inventory` is ON, as in 1.10.
 Nothing creates such a sensor by itself; an admin adds it to a device. For a `vpn_connection` the status follows the

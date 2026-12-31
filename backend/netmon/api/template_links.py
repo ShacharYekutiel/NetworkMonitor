@@ -199,32 +199,48 @@ async def unlink(
     view = await dl.plan(session, link, body.choice)
     if view["token"] != body.token:
         raise _changed()
+    kids = view.get("child_links") or []  # [1.11 H7] the parent's child links go with it
     if int(link.schema) == 2:
         from netmon.api.bindings import unbind
 
         sensors = {"keep": "keep", "pause": "pause", "remove": "delete"}[body.choice]
         await session.rollback()  # the unbind takes its locks root first (locks.py)
         session.expunge_all()
-        done = await unbind(
-            session,
-            rt,
-            actx,
-            link_id,
-            sensors,
-            "keep" if view["devices_kept"] else None,
-            keep_history=True,
-        )
+        done: dict[str, Any] = {}
+        for k in [*reversed(kids), view]:  # the deepest child first, the parent last
+            done = await unbind(
+                session,
+                rt,
+                actx,
+                int(k["link_id"]),
+                sensors,
+                "keep" if k["devices_kept"] else None,
+                keep_history=True,
+                children_ok=True,
+            )
+            session.expunge_all()
         msg = dl.event_message({**view, "device_name": done["device_name"]})
         await events_svc.write_system_event(rt, msg, device_id=view["device_id"])
         return {"link_id": link_id, "choice": body.choice, "counts": view["counts"]}
     # schema 1: root first (groups, devices), then the link and the sensors; the plan again
-    ids = [i["id"] for i in view["sensors"]]
+    ids = [i["id"] for i in view["sensors"]] + [i["id"] for k in kids for i in k["sensors"]]
     await lock_roots(session, ids, dependents=body.choice == "remove")
     link = await _link(session, rt, link_id, lock=True)
     view = await dl.plan(session, link, body.choice)
     if view["token"] != body.token:
         raise _changed()
-    evs, deleted = await dl.apply_schema1(session, rt, actx, link, view)
+    evs, deleted = [], []
+    for k in reversed(view.get("child_links") or []):  # the deepest child first
+        child = await _link(session, rt, int(k["link_id"]), lock=True)
+        cev, cdel = await dl.apply_schema1(
+            session, rt, actx, child, {**k, "choice": body.choice,
+                                       "device_name": view["device_name"]}
+        )  # fmt: skip
+        evs += cev
+        deleted += cdel
+    pev, pdel = await dl.apply_schema1(session, rt, actx, link, view)
+    evs += pev
+    deleted += pdel
     ev = await events_svc.add_event(
         session, "system", dl.event_message(view), device_id=view["device_id"]
     )
