@@ -73,7 +73,8 @@ export function useTemplateFeatureOn(template: string | undefined): {
     staleTime: 60_000,
   });
   const t = tpls.data?.items.find((x) => x.id === template);
-  const feature = t?.requires?.feature ?? null;
+  // [1.11 F] an empty `requires.feature` needs nothing (as the server's Features.enabled(''))
+  const feature = t?.requires?.feature || null;
   const loaded = !!tpls.data && !!pub.data;
   // [1.11 stage D] an area is always available (no switch any more)
   const on =
@@ -171,7 +172,11 @@ export function BindingListField({
       )}
       {gate.loaded && !gate.on && (
         <p className="m-0 text-[13px] text-ink-muted" data-testid="blist-feature-off">
-          {ti('s7.blist.featureOff', { feature: featureName || template })}
+          {/* [1.11 F] the template is not offered here (not installed, or its collector switch is
+              OFF: the list then does not name it), or a switch it needs is OFF */}
+          {featureName
+            ? ti('s7.blist.featureOff', { feature: featureName })
+            : ti('s7.blist.templateUnavailable', { template })}
         </p>
       )}
       {ids.length === 0 ? (

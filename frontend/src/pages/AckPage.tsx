@@ -157,7 +157,13 @@ export function AckPage() {
                         </bdi>
                       </Link>
                       <p className="m-0 text-ink-muted">
-                        <bdi dir="auto">{localize(sensor.status_message)}</bdi>
+                        <bdi dir="auto">
+                          {localize(
+                            sensor.status_message,
+                            sensor.status_message_l10n,
+                            sensor.status_message_code,
+                          )}
+                        </bdi>
                       </p>
                     </>
                   )

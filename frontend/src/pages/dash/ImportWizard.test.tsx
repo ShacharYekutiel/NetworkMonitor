@@ -368,7 +368,7 @@ const IPREVIEW: DashboardImportPreview = {
   warnings: [
     '2 widgets use bindings that could not be matched',
     '1 widget uses templates not installed here',
-    '1 widget needs an infrastructure feature that is OFF',
+    '1 widget needs a feature that is OFF (Settings › Features)',
   ],
 };
 
@@ -606,7 +606,7 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     expect(lines.map((x) => x.textContent)).toEqual([
       '2 וידג׳טים משתמשים בשיוכים שלא הותאמו',
       'וידג׳ט אחד משתמש בתבניות שלא מותקנות כאן',
-      '1 widget needs an infrastructure feature that is OFF',
+      '1 widget needs a feature that is OFF (Settings › Features)',
     ]);
     expect(lines[0].getAttribute('dir')).toBe('auto');
     await i18n.changeLanguage('en');

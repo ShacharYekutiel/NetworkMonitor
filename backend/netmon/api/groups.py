@@ -14,12 +14,13 @@ from netmon.models import Device, Group, Sensor
 from netmon.operations.kinds.existing import too_many
 from netmon.poller.sensor_types import SENSOR_TYPES
 from netmon.schemas import CopyFromProfileIn, GroupCreate, GroupPatch, TreeMoveIn
-from netmon.services import alert_grouping, audit, conn_profiles, secretbox
+from netmon.services import alert_grouping, audit, conn_profiles, secretbox, status_codes
 from netmon.services import dependencies as deps
 from netmon.services import noise_override as noise_ov
 from netmon.services.retention import delete_sensor_measurements
 from netmon.services.serialize import group_out, iso, page
 from netmon.services.status import load_inventory
+from netmon.services.status_codes import sensor_code
 from netmon.services.tree_move import apply_move, plan_move, preview_effects
 
 router = APIRouter()
@@ -372,6 +373,7 @@ async def tree(_: Viewer, rt: RT, session: DB) -> dict:
             "enabled": s.enabled,
             "status": s.status,
             "status_message": s.status_message,
+            **status_codes.field("status_message_code", sensor_code(s)),  # [1.11 F]
             **_message_l10n(s),  # finding 8: infra sensors only
             "primary_channel": primary,
             "primary_value": ch.last_value if ch else None,

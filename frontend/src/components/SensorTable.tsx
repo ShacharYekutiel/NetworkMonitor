@@ -246,7 +246,7 @@ export function SensorTable({
             key={c.id}
             dir="auto"
             className={cx(td, CELL_TRUNCATE, 'text-ink-muted')}
-            title={localize(s.status_message, s.status_message_l10n)}
+            title={localize(s.status_message, s.status_message_l10n, s.status_message_code)}
             data-testid="sensor-message"
           >
             {/* [grouping] the held notification above the message, with its countdown */}
@@ -257,6 +257,7 @@ export function SensorTable({
                   <StatusMessage
                     message={s.status_message}
                     l10n={s.status_message_l10n}
+                    code={s.status_message_code}
                     status={s.status}
                     deviceId={s.device_id}
                   />
@@ -266,6 +267,7 @@ export function SensorTable({
               <StatusMessage
                 message={s.status_message}
                 l10n={s.status_message_l10n}
+                code={s.status_message_code}
                 status={s.status}
                 deviceId={s.device_id}
               />

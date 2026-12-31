@@ -7,7 +7,7 @@ and collection are exactly as before until an administrator turns one on. Contra
 
 ## Turning a collector on
 
-Settings › Features › Infrastructure and dashboards: turn on **Server and hardware collectors**, then the collector
+Settings › Features › Dashboards, cloud and server collectors: turn on **Server and hardware collectors**, then the collector
 you need under it. Then link its template to the device (device kind: hypervisor for Hyper-V, server or VM for
 Linux, BMC for Redfish and IPMI) and give the device a credential:
 

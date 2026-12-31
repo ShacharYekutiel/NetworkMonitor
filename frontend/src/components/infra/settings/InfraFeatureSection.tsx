@@ -1,4 +1,4 @@
-// [dash-D1] [teams-T] Settings › Features: the section "Infrastructure and dashboards" with one
+// [dash-D1] [teams-T] Settings › Features: the section "Dashboards, cloud and server collectors" with one
 // switch per infrastructure toggle (D1-F12), from INFRA_FEATURE_NAMES. Written through
 // PUT /api/settings like the network switches; OFF by default.
 import { useEffect, useRef, useState } from 'react';

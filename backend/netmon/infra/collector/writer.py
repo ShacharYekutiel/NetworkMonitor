@@ -35,6 +35,7 @@ from netmon.infra import sensor_texts
 from netmon.infra.collector.interface import WHY_SUFFIX, CollectResult, QueryResult
 from netmon.infra.sets.rules import rule_matches
 from netmon.poller.types import ChannelEval, EvaluatedResult, breach_message, channel_status, worst
+from netmon.services import status_codes
 
 log = logging.getLogger("netmon.infra.writer")
 
@@ -1024,6 +1025,9 @@ async def apply_batch(rt: Any, batch: list[WriteItem], *, unknown_on_failure: bo
                         "device_id": s.device_id,
                         "status": s.status,
                         "status_message": s.status_message,
+                        **status_codes.field(
+                            "status_message_code", status_codes.sensor_code(s)
+                        ),  # [1.11 F]
                         # finding 8: en / he of the message (as GET /api/sensors)
                         "status_message_l10n": sensor_texts.status_message_l10n(s.status_message),
                         "last_check_at": iso(at),

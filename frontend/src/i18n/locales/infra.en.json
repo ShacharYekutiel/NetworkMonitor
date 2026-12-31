@@ -518,7 +518,7 @@
     }
   },
   "features": {
-    "title": "Infrastructure and dashboards",
+    "title": "Dashboards, cloud and server collectors",
     "intro": "Each feature here is off by default; turning one off keeps its data. Infrastructure monitoring has no switch: it is in use once a service template is linked on a device with “Apply template”.",
     "name": {
       "dashboards": "Dashboards",
@@ -2991,12 +2991,13 @@
       "add": "Add an instance…",
       "addLabel": "Add to {{label}}",
       "empty": "None picked.",
-      "featureOff": "Cannot be picked while {{feature}} is off.",
+      "featureOff": "Cannot be picked while “{{feature}}” is off (Settings › Features).",
       "idOnly": "Binding #{{id}}",
       "missing": "This binding no longer exists or is not visible to you. Remove it.",
       "paused": "paused",
       "remove": "Remove {{label}}",
-      "cap": "At most {{max}}: the limit set by the template."
+      "cap": "At most {{max}}: the limit set by the template.",
+      "templateUnavailable": "Cannot be picked: the service template “{{template}}” is not offered here (it is not installed, or its collector is off in Settings › Features)."
     },
     "cdb": {
       "pickInstances": "Pick the SQL Server instances to see how many databases match.",

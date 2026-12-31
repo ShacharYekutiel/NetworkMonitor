@@ -7707,7 +7707,7 @@ deep links and wins over the preference; choosing a tab writes the preference an
 
 #### IT.3.12 Templates page additions
 
-**Infrastructure protections in Settings.** Settings › Features › "Infrastructure and dashboards" gains a subheading
+**Infrastructure protections in Settings.** Settings › Features › "Dashboards, cloud and server collectors" (1.10: "Infrastructure and dashboards") gains a subheading
 **"Protections"** (shown while any `infra_*` toggle is ON) with switches: `infra_user_sql_allowed` (OFF) — warning
 text: "Allows imported and admin-written templates to send their own SQL statements to monitored databases.
 NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the

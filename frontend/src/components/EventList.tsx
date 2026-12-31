@@ -269,7 +269,7 @@ export function useEventMessage() {
     // [infra] the server's own text in the viewer's language (`message_l10n`), else `message`
     const own = ev.message_l10n?.[i18n.language.startsWith('he') ? 'he' : 'en'];
     if (own) return own;
-    if (ev.kind !== 'sensor_flapping') return localize(ev.message);
+    if (ev.kind !== 'sensor_flapping') return localize(ev.message, null, ev.message_code);
     const status = ev.new_status ? t(`status.${ev.new_status}`) : '';
     return t(ev.flap_end ? 'noise.flapEnded' : 'noise.flapOngoing', {
       count: ev.flap_count ?? 0,

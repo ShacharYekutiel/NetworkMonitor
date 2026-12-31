@@ -1,4 +1,4 @@
-// [dash-D1] D1-F12: the "Infrastructure and dashboards" switches in Settings › Features.
+// [dash-D1] D1-F12: the "Dashboards, cloud and server collectors" switches in Settings › Features.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import i18n from '../../../i18n';
@@ -60,7 +60,7 @@ describe('[dash-D1] infra feature switches', () => {
         <InfraFeatureSection settings={base} />
       </DashWrap>,
     );
-    expect(screen.getByText('Infrastructure and dashboards')).toBeInTheDocument();
+    expect(screen.getByText('Dashboards, cloud and server collectors')).toBeInTheDocument();
     const sw = screen.getAllByRole('switch');
     expect(sw.map((s) => s.getAttribute('aria-label'))).toEqual([
       'Dashboards',
@@ -110,7 +110,7 @@ describe('[dash-D1] infra feature switches', () => {
         <InfraFeatureSection settings={base} />
       </DashWrap>,
     );
-    expect(screen.getByText('תשתיות ולוחות מחוונים')).toBeInTheDocument();
+    expect(screen.getByText('לוחות מחוונים, ענן ואוספי שרתים')).toBeInTheDocument();
     expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
       'לוחות מחוונים',
       'צוותי משתמשים',

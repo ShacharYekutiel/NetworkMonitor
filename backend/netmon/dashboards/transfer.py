@@ -443,8 +443,12 @@ def preview_templates(
         if t is None:
             state = "not_installed"
         else:
-            feature = str((t.get("requires") or {}).get("feature") or "")
-            state = "available" if infra.feature_on(feature) else "feature_off"
+            req = t.get("requires") or {}
+            # [1.11 F] what the template needs that is a switch: its collector (stage E) and its
+            # `requires.feature` (an area since stage D: always available); empty = nothing
+            needs = [str(req.get(k) or "") for k in ("feature", "collector")]
+            on = all(infra.feature_on(f) for f in needs if f)
+            state = "available" if on else "feature_off"
         name = copy.deepcopy(t["name"]) if t is not None else None
         out.append({"template": tid, "name": name, "state": state, "widgets": wids})
     return out
@@ -552,10 +556,14 @@ def warnings_l10n(
             {
                 "en": _count_line(
                     n,
-                    "widget needs an infrastructure feature that is OFF",
-                    "widgets need an infrastructure feature that is OFF",
+                    "widget needs a feature that is OFF (Settings › Features)",
+                    "widgets need a feature that is OFF (Settings › Features)",
                 ),
-                "he": _count_he(n, "דורש תכונת תשתית כבויה", "דורשים תכונת תשתית כבויה"),
+                "he": _count_he(
+                    n,
+                    "דורש תכונה כבויה (הגדרות › תכונות)",
+                    "דורשים תכונה כבויה (הגדרות › תכונות)",
+                ),
             }
         )
     return out
@@ -613,7 +621,8 @@ async def infra_for(session: Any, rt: Any, lang: str, need_bindings: bool) -> In
     return Infra(
         bindings=bindings,
         templates=registry.current().service_by_id,
-        feature_on=lambda f: bool(f) and features is not None and bool(features.enabled(f)),
+        # [1.11 F] an empty name needs nothing (Features.enabled); no runtime = nothing is ON
+        feature_on=lambda f: features is not None and bool(features.enabled(f)),
         lang=lang if lang in ("en", "he") else "en",
     )
 

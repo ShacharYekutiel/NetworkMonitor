@@ -201,6 +201,8 @@ class FeatureManager:
 
     # ---------------------------------------------------------------- read
     def enabled(self, name: str) -> bool:
+        if not name:  # [1.11 F] no feature named (e.g. an empty `requires.feature`): nothing needed
+            return True
         if name in RETIRED_FEATURES:  # [1.11 stage D] removed toggles: always available
             return True
         parent = FEATURE_PARENT.get(name)  # [1.11 stage E] a nested switch needs its parent

@@ -14,7 +14,9 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from netmon.services import status_codes
 from netmon.services.status import Inventory, severity_key
+from netmon.services.status_codes import code_of
 
 KEY = "home_map"
 DEFAULT: dict[str, Any] = {
@@ -328,6 +330,7 @@ async def load_problems(session: AsyncSession, inv: Inventory) -> list[dict[str,
                 "name": r.name,
                 "status": r.status,
                 "message": r.status_message or "",
+                **status_codes.field("message_code", code_of(r.status_message)),  # [1.11 F]
                 "acked": bool(r.acked),
                 "since": r.last_status_change_at.timestamp() if r.last_status_change_at else None,
             }

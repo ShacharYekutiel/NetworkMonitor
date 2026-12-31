@@ -21,6 +21,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.services import status_codes
+from netmon.services.status_codes import code_of
 from netmon.dashboards.data.engine import WidgetCtx, result
 from netmon.dashboards.data.selector import PROBLEM_ORDER, Item, _cap, resolve
 from netmon.services.serialize import iso
@@ -150,6 +152,9 @@ def _row(ctx: WidgetCtx, i: Item, detail: dict[int, Any], values: dict[int, Any]
         "value": {"channel": v[0], "value": v[1], "unit": v[2]} if v is not None else None,
         "since": iso(d.last_status_change_at) if d is not None else None,
         "message": d.status_message if d is not None else None,
+        **status_codes.field(  # [1.11 F]
+            "message_code", code_of(d.status_message if d is not None else None, rtype)
+        ),
         "address": ctx.principal.address(host) if host is not None else None,
     }
 

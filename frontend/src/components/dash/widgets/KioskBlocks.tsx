@@ -65,7 +65,7 @@ function SensorRows({ d, kind }: { d: Dashboard; kind: 'problems' | 'acknowledge
                 <bdi>{s.device_name}</bdi> · <bdi>{s.name}</bdi>
               </span>
               <span dir="auto" className="truncate text-[13.5px] text-ink-muted">
-                {localize(s.status_message) || t(`status.${s.status}`)}
+                {localize(s.status_message, null, s.status_message_code) || t(`status.${s.status}`)}
               </span>
             </span>
             <Since iso={s.last_status_change_at} now={now} />

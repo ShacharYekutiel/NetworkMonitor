@@ -15,7 +15,7 @@ from netmon.models import Device, Event, Sensor
 from netmon.poller import guard
 from netmon.poller.checks import PLUGINS
 from netmon.poller.types import CheckContext, CheckResult, EvaluatedResult, evaluate
-from netmon.services import dependencies
+from netmon.services import dependencies, status_codes
 from netmon.services import events as events_svc
 from netmon.services.sensors import channel_thresholds, effective_paused, lock_roots
 from netmon.services.serialize import event_out, iso, now_utc
@@ -203,6 +203,9 @@ async def _persist(
             "device_id": sensor.device_id,
             "status": sensor.status,
             "status_message": sensor.status_message,
+            **status_codes.field(
+                "status_message_code", status_codes.sensor_code(sensor)
+            ),  # [1.11 F]
             "last_check_at": iso(sensor.last_check_at),
             "status_changed": event is not None,
             "acknowledged": sensor.ack_at is not None,

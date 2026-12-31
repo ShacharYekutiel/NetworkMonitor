@@ -3061,7 +3061,8 @@
     "flow_records_enabled": "לשמור רשומות זרימה גולמיות לחיפוש",
     "flow_records_enabledHint": "כבוי כברירת מחדל. מופעל: כל רשומת NetFlow‏, IPFIX ו־sFlow נשמרת גם לזמן קצר, כך שהחיפוש מוצא גם זרימות קטנות. כבוי: החיפוש מוצא רק את השיחות המובילות בכל דקה, כמו קודם.",
     "flow_records_retention_hours": "שמירת רשומות זרימה גולמיות (שעות)",
-    "flow_records_max_per_day": "מספר מרבי של רשומות זרימה גולמיות ביום"
+    "flow_records_max_per_day": "מספר מרבי של רשומות זרימה גולמיות ביום",
+    "flow_top_limit_max": "רשימת המובילים הגדולה ביותר (שורות)"
   },
   "configBackup": {
     "title": "גיבויי תצורה",
@@ -8738,6 +8739,63 @@
       "nat_gateway": "שער NAT",
       "tgw": "Transit Gateway",
       "vpn_connection": "חיבור VPN"
+    }
+  },
+  "statusMessages": {
+    "sync_missing": "כבר לא קיים בהתקן",
+    "sync_back": "קיים שוב בהתקן",
+    "apply_gone": "כבר לא קיים בהתקן: מושהה",
+    "apply_back": "קיים שוב בהתקן: חודש",
+    "include_gone": "כבר לא כלול בתבנית האב שלו: מושהה",
+    "include_back": "כלול שוב בתבנית האב שלו: חודש",
+    "area_switch_removed": "מושהה: מתג התחום הוסר בגרסה 1.11. יש לחדש כדי לאסוף",
+    "binding_paused": "קישור התבנית מושהה",
+    "cmdlets_off": "פקודות הניהול כבויות",
+    "collector_off": "רכיב האיסוף {{collector}} כבוי (הגדרות › תכונות)",
+    "cluster_no_members": "עדיין אין נתונים: לאשכול אין צומת חבר פעיל לאסוף דרכו",
+    "condition_off": "התנאי כובה",
+    "if_wrap32": "מוני 32 סיביות מתאפסים מהר יותר ממרווח הבדיקה במהירות הזאת, ולכן לא מוצג קצב תעבורה; יש להשתמש ב-SNMP v2c/v3 (מונים של 64 סיביות) או במרווח קצר יותר",
+    "if_repoint_blocked": "הממשק {{name}} נמצא עכשיו ב-ifIndex {{new}} בהתקן, אבל חיישן אחר של קישור התבנית מחזיק ב-ifIndex הזה: החיישן הזה נשאר על ifIndex {{old}} (אין ערך עד שהחיישן האחר יעבור או שגילוי הממשקים יכוון אותם מחדש)",
+    "cloud_inventory_off": "מלאי הענן כבוי: אין מצב להציג",
+    "cloud_unknown_type": "{{provider}} {{type}}: לא משאב עם מצב ידוע",
+    "cloud_not_in_inventory": "{{resource}} לא נמצא במלאי הענן של החשבון {{account}}",
+    "cloud_deleted": "{{resource}} נמחק",
+    "cloud_state_tunnels_stale": "{{label}}: {{state}} (מנהרות פעילות: {{up}} מתוך {{total}}) (ייתכן שלא עדכני: הרענון האחרון של המלאי לא הצליח לקרוא {{resource_type}})",
+    "cloud_state_stale": "{{label}}: {{state}} (ייתכן שלא עדכני: הרענון האחרון של המלאי לא הצליח לקרוא {{resource_type}})",
+    "cloud_state_tunnels": "{{label}}: {{state}} (מנהרות פעילות: {{up}} מתוך {{total}})",
+    "cloud_state": "{{label}}: {{state}}",
+    "events_off": "התראות האירועים כבויות",
+    "flap_off": "זיהוי ההתנדנדות של יציאות כבוי",
+    "cleared_by_admin": "נוקה על ידי מנהל",
+    "idle_trap": "מקבל traps",
+    "idle_syslog": "מקבל syslog",
+    "idle_port_flap": "אין יציאות מתנדנדות",
+    "idle_config_backup": "גיבוי התצורה תקין",
+    "idle_new_mac": "אין התקנים חדשים",
+    "config_backup_off": "גיבוי התצורה כבוי",
+    "newdev_off": "התראות על התקנים חדשים כבויות",
+    "sync_summary": "תבנית {{template}} ב-{{device}}: {{parts}}",
+    "part_renumbered": "{{count}} מוספרו מחדש בהתקן (אותו חיישן, ifIndex חדש)",
+    "part_added": "{{count}} נוספו",
+    "part_missing": "{{count}} כבר לא קיימים (מושהים)",
+    "part_back": "{{count}} קיימים שוב",
+    "part_moved": "{{count}} עברו אחרי השורה שלהם שמוספרה מחדש ({{names}})",
+    "interfaces_summary": "ממשקים של תבנית {{template}} ב-{{device}}: {{parts}}",
+    "include_summary": "תבנית {{template}} ב-{{device}}: {{parts}}",
+    "part_not_included": "{{template}} כבר לא כלולה: {{count}} חיישנים הושהו ונשמרו",
+    "part_included_again": "{{template}} כלולה שוב: {{count}} חיישנים חודשו",
+    "cloudNoun": {
+      "tgw_attachment": "צירופים",
+      "tgw": "Transit Gateways",
+      "nat_gateway": "שערי NAT",
+      "instance": "מכונות",
+      "vpn_connection": "חיבורי VPN"
+    },
+    "collectorName": {
+      "Hyper-V": "Hyper-V",
+      "Linux over SSH": "Linux דרך SSH",
+      "Redfish": "Redfish",
+      "IPMI": "IPMI"
     }
   }
 }

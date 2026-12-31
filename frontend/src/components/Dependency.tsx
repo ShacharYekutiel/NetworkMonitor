@@ -15,6 +15,7 @@ import {
   InfraModeLabel,
   useInfraDependencyMode,
 } from './infra/vsphere/InfraDependency';
+import type { MessageCode } from '../lib/statusMessages';
 
 /** Device select from the tree; shows a search box when the list is long. */
 export function DevicePicker({
@@ -292,6 +293,7 @@ export function StatusMessage({
   deviceId,
   className,
   l10n,
+  code,
 }: {
   message: string;
   status: string;
@@ -299,6 +301,8 @@ export function StatusMessage({
   className?: string;
   /** finding 8: the sensor's `status_message_l10n` (infra sensors) */
   l10n?: L10n | null;
+  /** [1.11 F] the sensor's `status_message_code` */
+  code?: MessageCode | null;
 }) {
   const { data } = useTree();
   const localize = useLocalizeMessage(); // [1.3.2] named-map texts in the viewer's language
@@ -306,7 +310,7 @@ export function StatusMessage({
   if (!parsed)
     return (
       <bdi dir="auto" className={className}>
-        {localize(message, l10n)}
+        {localize(message, l10n, code)}
       </bdi>
     );
   const parentId = allDevices(data?.groups ?? []).find((x) => x.device.id === deviceId)?.device

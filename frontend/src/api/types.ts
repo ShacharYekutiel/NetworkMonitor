@@ -1,4 +1,5 @@
 // Hand-written mirror of docs/api.md. Field names are exact.
+import type { MessageCode } from '../lib/statusMessages';
 import type { NotificationLogCreated } from './notificationLog';
 import type { Operation, OperationSummary } from './operations';
 import type { Severity, SeverityCounts } from './severity';
@@ -544,6 +545,8 @@ export type Sensor = {
   status_message: string;
   /** ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (null otherwise) */
   status_message_l10n?: L10n | null;
+  /** [1.11 F] the stable code of a system message (api.md § [1.11 F] "Message codes") */
+  status_message_code?: MessageCode | null;
   /** [1.10.0] owner item 3: GET /api/sensors/{id} only, while the message is a connection
    * failure (absent otherwise) */
   status_cause?: string;
@@ -643,6 +646,8 @@ export type NmEvent = {
    * `infra_attr_change`); null for every other event; absent on an older server
    */
   message_l10n?: L10n | null;
+  /** [1.11 F] the stable code of a system text (absent for any other message) */
+  message_code?: MessageCode | null;
   /** [2b-1] */
   in_maintenance: boolean;
   /** [severity] stored when written (null while the feature was OFF, and for most kinds) */
@@ -743,6 +748,7 @@ export type TreeSensor = {
   status: Status;
   status_message: string;
   status_message_l10n?: L10n | null; // finding 8 (infra sensors)
+  status_message_code?: MessageCode | null; // [1.11 F]
   primary_channel: string;
   primary_value: number | null;
   primary_unit: string;
@@ -1293,6 +1299,7 @@ export type WsMessage =
         status: Status;
         status_message: string;
         status_message_l10n?: L10n | null; // finding 8 (infra sensors)
+        status_message_code?: MessageCode | null; // [1.11 F]
         last_check_at: string | null;
         status_changed: boolean;
         channels: { key: string; value: number | null; status: ChannelStatus }[];
@@ -1838,6 +1845,7 @@ export type ReplaceCandidate = {
   type: SensorType;
   status: Status;
   status_message: string;
+  status_message_code?: MessageCode | null; // [1.11 F]
   reason: ReplaceReason;
   from_template: string | null;
   failing: boolean;
@@ -3132,6 +3140,8 @@ export type TimelineItem = {
   sensor_id: number | null;
   sensor_name: string | null;
   message: string;
+  /** [1.11 F] the stable code of a system text (absent otherwise) */
+  message_code?: MessageCode;
   ref: { type: 'event' | 'trap' | 'syslog' | 'audit'; id: number };
   actor: string | null;
 };

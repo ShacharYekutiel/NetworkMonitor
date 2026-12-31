@@ -215,6 +215,38 @@ describe('[infra-S7] BindingListField', () => {
     expect(screen.queryByTestId('blist-feature-off')).toBeNull();
   });
 
+  // [1.11 F] a template that is not offered (not installed, or its collector switch OFF: the list
+  // leaves it out) names the template, not an empty feature; an empty `requires.feature` needs nothing
+  it('template not offered: says so by name; an empty feature needs nothing', async () => {
+    const base = routes();
+    mockFetch((m: string, url: string) =>
+      url.startsWith('/api/device-templates') ? { status: 200, body: { items: [] } } : base(m, url),
+    );
+    mount();
+    expect(await screen.findByTestId('blist-feature-off')).toHaveTextContent(
+      'the service template “mssql_instance” is not offered here',
+    );
+  });
+
+  it('an empty requires.feature: available', async () => {
+    const base = routes();
+    mockFetch((m: string, url: string) =>
+      url.startsWith('/api/device-templates')
+        ? {
+            status: 200,
+            body: {
+              items: [
+                { id: 'mssql_instance', name: 'SQL Server', schema: 2, requires: { feature: '' } },
+              ],
+            },
+          }
+        : base(m, url),
+    );
+    mount();
+    expect(await screen.findByTestId('blist-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('blist-feature-off')).toBeNull();
+  });
+
   it('Hebrew', async () => {
     mockFetch(routes(true, 'he'));
     mount();

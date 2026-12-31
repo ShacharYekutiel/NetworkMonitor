@@ -3012,7 +3012,8 @@
     "flow_records_enabled": "Keep raw flow records for the search",
     "flow_records_enabledHint": "Off by default. On: every NetFlow, IPFIX and sFlow record is also kept for a short time, so the flow search finds small flows too. Off: the search finds the per-minute top conversations only, as before.",
     "flow_records_retention_hours": "Raw flow records kept (hours)",
-    "flow_records_max_per_day": "Raw flow records stored per day at most"
+    "flow_records_max_per_day": "Raw flow records stored per day at most",
+    "flow_top_limit_max": "Largest top list (rows)"
   },
   "configBackup": {
     "title": "Configuration backups",
@@ -8535,6 +8536,63 @@
       "nat_gateway": "NAT gateway",
       "tgw": "Transit gateway",
       "vpn_connection": "VPN connection"
+    }
+  },
+  "statusMessages": {
+    "sync_missing": "No longer present on the device",
+    "sync_back": "Present on the device again",
+    "apply_gone": "No longer present on the device: paused",
+    "apply_back": "Present on the device again: resumed",
+    "include_gone": "No longer included by its parent template: paused",
+    "include_back": "Included by its parent template again: resumed",
+    "area_switch_removed": "Paused: the area switch was removed in 1.11. Resume to collect",
+    "binding_paused": "Template binding paused",
+    "cmdlets_off": "Management cmdlets are off",
+    "collector_off": "{{collector}} collector is off (Settings › Features)",
+    "cluster_no_members": "No data yet: the cluster has no enabled member node to collect through",
+    "condition_off": "Condition turned off",
+    "if_wrap32": "32-bit counters wrap faster than the poll interval at this speed, so no traffic rate is shown; use SNMP v2c/v3 (64-bit counters) or a shorter interval",
+    "if_repoint_blocked": "Interface {{name}} is now ifIndex {{new}} on the device, but another sensor of the template link holds that ifIndex: this sensor stays on ifIndex {{old}} (no value until the other sensor moves or interface discovery re-points them)",
+    "cloud_inventory_off": "The cloud inventory is OFF: no state to show",
+    "cloud_unknown_type": "{{provider}} {{type}}: not a resource with a known state",
+    "cloud_not_in_inventory": "{{resource}} is not in the cloud inventory of account {{account}}",
+    "cloud_deleted": "{{resource}} was deleted",
+    "cloud_state_tunnels_stale": "{{label}}: {{state}} (tunnels up: {{up}} of {{total}}) (may be out of date: the last inventory refresh could not read {{resource_type}}s)",
+    "cloud_state_stale": "{{label}}: {{state}} (may be out of date: the last inventory refresh could not read {{resource_type}}s)",
+    "cloud_state_tunnels": "{{label}}: {{state}} (tunnels up: {{up}} of {{total}})",
+    "cloud_state": "{{label}}: {{state}}",
+    "events_off": "Event alerts are turned off",
+    "flap_off": "Port flapping detection is turned off",
+    "cleared_by_admin": "Cleared by admin",
+    "idle_trap": "Receiving traps",
+    "idle_syslog": "Receiving syslog",
+    "idle_port_flap": "No flapping ports",
+    "idle_config_backup": "Configuration backup OK",
+    "idle_new_mac": "No new devices",
+    "config_backup_off": "Configuration backup is turned off",
+    "newdev_off": "New-device alerts are turned off",
+    "sync_summary": "Template {{template}} on {{device}}: {{parts}}",
+    "part_renumbered": "{{count}} renumbered by the device (same sensor, new ifIndex)",
+    "part_added": "{{count}} added",
+    "part_missing": "{{count}} no longer present (paused)",
+    "part_back": "{{count}} present again",
+    "part_moved": "{{count}} followed their renumbered row ({{names}})",
+    "interfaces_summary": "Interfaces of template {{template}} on {{device}}: {{parts}}",
+    "include_summary": "Template {{template}} on {{device}}: {{parts}}",
+    "part_not_included": "{{template}} is no longer included: {{count}} sensors paused and kept",
+    "part_included_again": "{{template}} is included again: {{count}} sensors resumed",
+    "cloudNoun": {
+      "tgw_attachment": "attachment",
+      "tgw": "transit gateway",
+      "nat_gateway": "NAT gateway",
+      "instance": "instance",
+      "vpn_connection": "VPN connection"
+    },
+    "collectorName": {
+      "Hyper-V": "Hyper-V",
+      "Linux over SSH": "Linux over SSH",
+      "Redfish": "Redfish",
+      "IPMI": "IPMI"
     }
   }
 }

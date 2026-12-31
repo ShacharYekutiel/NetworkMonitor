@@ -245,7 +245,7 @@ async function markServiceCards(page: Page, ids: string[]): Promise<Record<strin
 
 // Direct comparison with 1.8.0: the SPA of the branch point with main, served to a second browser against
 // the same backend and data, renders every page the infra line touched exactly as this build does while the
-// toggles are OFF — the only allowed additions are the "Infrastructure and dashboards" card of Settings ›
+// toggles are OFF — the only allowed additions are the "Dashboards, cloud and server collectors" card of Settings ›
 // Features (the switches that turn the features on) and the always-on [ops] items of OPS_ADDITIONS (lib/dash.ts;
 // architecture § 18), the AWS line's AWS_ADDITIONS (the AWS tab; the OFF "AWS VPC Flow Logs" switch row of
 // Settings › Features) and the intended 1.9.0 fixes of FIXES_1_9_0, added to / applied on the 1.8.0 side by name;
