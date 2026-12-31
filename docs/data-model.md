@@ -11027,7 +11027,8 @@ Design: design-1.11.md §13; API: api.md § [1.11 stage E]. **No table or column
   `feature_linux_ssh_enabled`, `feature_redfish_enabled`, `feature_ipmi_enabled` (bool, absent = `false`); the
   bounds `infra_ssh_connect_timeout_s`, `infra_ssh_command_timeout_s`, `infra_redfish_timeout_s`,
   `infra_redfish_max_members`, `infra_ipmi_timeout_s`, `infra_ipmi_retries`, `infra_ipmi_max_processes` (int,
-  absent = the default). Nothing is written on upgrade.
+  absent = the default); [1.11] `infra_ipmi_backend` (string `auto` | `ipmitool` | `pyghmi`, absent = `auto`).
+  Nothing is written on upgrade.
 - **Credential kind `ipmi`** (node table `infra_node_credentials`, and `connection_profiles.kind = 'ipmi'`; the kind
   CHECK is the regex `^[a-z][a-z0-9_]{1,31}$`, so no constraint change): sealed JSON `{username, password, port,
   cipher_suite}` with owner AAD as every node kind; secret field `password` (`secretbox.NODE_TABLE_FIELDS`,

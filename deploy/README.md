@@ -126,6 +126,11 @@ It also adds the firewall rules `NetworkMonitor-Traps` (UDP 162), `NetworkMonito
 limits the senders) and warns when the Windows **SNMP Trap** service (`SNMPTRAP`) holds UDP 162:
 `Stop-Service SNMPTRAP; Set-Service SNMPTRAP -StartupType Disabled`, or re-run with `-DisableWindowsSnmpTrap`.
 
+**IPMI on Windows** needs no extra install: without `ipmitool` the IPMI collector uses its built-in client (pyghmi,
+installed with the package; the installer checks that it imports). `ipmitool` is used instead if it is on the
+service's PATH. The setting `infra_ipmi_backend` (`auto` by default, or `ipmitool` / `pyghmi`) chooses. The built-in
+client offers cipher suites 3 and 17 only (see [docs/upgrade-notes-1.11-servers.md](../docs/upgrade-notes-1.11-servers.md)).
+
 ### Traps and syslog
 
 NetworkMonitor receives SNMP traps on **UDP 162** and syslog on **UDP and TCP 514**. Everything is **off** after

@@ -23,9 +23,17 @@ Linux, BMC for Redfish and IPMI) and give the device a credential:
 
 ## Package: ipmitool
 
-The IPMI collector runs `ipmitool`. The Docker image includes it; `deploy/linux/install.sh` installs it (best
-effort). On a native install without it the IPMI collector reports *not installed* and nothing else changes
-(Debian / Ubuntu: `apt-get install ipmitool`; RHEL: `dnf install ipmitool`).
+The IPMI collector has two clients that run the same read commands and give the same answers: `ipmitool` and a
+built-in one (pyghmi, a Python dependency installed with NetworkMonitor). The setting `infra_ipmi_backend` chooses:
+`auto` (the default) uses `ipmitool` when it is installed and the built-in client otherwise; `ipmitool` or `pyghmi`
+forces one (`PUT /api/settings`).
+
+- **Docker and native Linux**: the image includes `ipmitool` and `deploy/linux/install.sh` installs it (best effort),
+  so `auto` uses `ipmitool`, as before.
+- **Native Windows**: nothing to install. There is no `ipmitool` there, so `auto` uses the built-in client.
+  `ipmitool` is used if you put it on the service's PATH.
+- The built-in client offers cipher suites 3 and 17 (the default) only; for a BMC that needs 8 or 12, install
+  `ipmitool`. The IPMI collector reports *not installed* only if neither client is available.
 
 ## Downgrade
 
@@ -54,8 +62,16 @@ Nothing to undo. An IPMI credential, if one was made, stays stored (encrypted) a
 
 ## חבילה: ipmitool
 
-אוסף ה-IPMI מריץ `ipmitool`. תמונת ה-Docker כוללת אותו, ו-`deploy/linux/install.sh` מתקין אותו (במידת האפשר). בהתקנה
-מקומית בלעדיו אוסף ה-IPMI מדווח *לא מותקן* ושום דבר אחר לא משתנה.
+לאוסף ה-IPMI שני לקוחות שמריצים את אותן פקודות קריאה ומחזירים את אותן תשובות: `ipmitool` ולקוח מובנה (pyghmi, תלות
+Python שמותקנת עם NetworkMonitor). ההגדרה `infra_ipmi_backend` בוחרת: `auto` (ברירת המחדל) משתמש ב-`ipmitool` כשהוא
+מותקן ובלקוח המובנה אחרת; `ipmitool` או `pyghmi` מכריחים אחד מהם (`PUT /api/settings`).
+
+- **Docker ו-Linux מקומי**: התמונה כוללת את `ipmitool` ו-`deploy/linux/install.sh` מתקין אותו (במידת האפשר), ולכן
+  `auto` משתמש ב-`ipmitool`, כמו קודם.
+- **Windows מקומי**: אין מה להתקין. אין שם `ipmitool`, ולכן `auto` משתמש בלקוח המובנה. אם תשימו `ipmitool` ב-PATH
+  של השירות, ייעשה בו שימוש.
+- הלקוח המובנה מציע רק את חבילות ההצפנה 3 ו-17 (ברירת המחדל); ל-BMC שדורש 8 או 12 התקינו `ipmitool`. אוסף ה-IPMI
+  מדווח *לא מותקן* רק אם אף אחד מהלקוחות אינו זמין.
 
 ## חזרה לגרסה קודמת
 

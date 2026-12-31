@@ -8015,7 +8015,7 @@ the suite never imports them. Versions and licences read from PyPI on 2026-12-02
 | `pyspnego` | 0.12.4 (2026-10-06) | MIT | S3 | Kerberos / NTLM / SSPI for WinRM |
 | `python-tds` | 1.17.1 (2025-09-13) | MIT | S5 | SQL Server (TDS) |
 | `PyMySQL` | 1.2.4 (2026-11-09) | MIT | later | MySQL / MariaDB |
-| `pyghmi` | 1.6.19 (2026-07-13) | Apache-2.0 | later (IPMI, OFF) | IPMI |
+| `pyghmi` | 1.6.20 (2026-12-04), pinned exactly | Apache-2.0 | 1.11 (IPMI) | the IPMI collector's built-in client where `ipmitool` is missing (native Windows); RMCP+ session only (`infra/ipmi/native.py`) |
 | `pywbem` | 1.9.1 (2026-08-31) | LGPL-2.1-or-later (used unmodified as a library) | later, on request | SMI-S |
 | `impacket` | 0.13.1 (2026-05-19) | "Apache modified" (Apache-1.1-style) | later, on request | WMI over DCOM |
 | `gssapi` | 1.12.0 (2026-08-26) | ISC | already an optional extra (`kerberos`) | Kerberos initiator for WinRM |
@@ -11633,7 +11633,11 @@ kind registry (`infra/kinds/__init__.py`); nothing new in the scheduler, the wri
 - **IPMI** — `infra/ipmi/runner.py` (`IpmiSession`: argv built only from `READ_COMMANDS`, `-L USER`, password via
   the environment, a process-wide semaphore of `infra_ipmi_max_processes`), `parse.py`, `conntest.py` (the
   connection test). `ipmitool` is installed in the image (Dockerfile) and by `deploy/linux/install.sh` (best
-  effort); without it the kind reports `not_installed`.
+  effort). [1.11] `native.py`: the built-in pyghmi client (RMCP+ session only; every IPMI request through an
+  allow-list per read command; it renders ipmitool's text, so `parse.py` serves both), used when `ipmitool` is not
+  on the PATH (`infra_ipmi_backend` = `auto`, e.g. native Windows) or when forced; a bounded thread pool of
+  `infra_ipmi_max_processes` under the same semaphore, one read per BMC at a time. The kind reports
+  `not_installed` only when neither client is available.
 - **Hyper-V** — the existing WinRM collector; only the template is new.
 - **Frontend** — the switches in the Infrastructure card (`lib/infraFeatures.ts`, nested), the seven bounds in
   `InfraLimits.tsx` (each with its (i)), the `ipmi` credential (`api/infraIpmi.ts`, `ipmiForm.ts`,

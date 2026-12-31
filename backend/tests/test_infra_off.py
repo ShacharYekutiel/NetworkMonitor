@@ -394,6 +394,7 @@ NEW_SETTINGS: dict[str, Any] = {
     "infra_ipmi_timeout_s": 10,
     "infra_ipmi_retries": 1,
     "infra_ipmi_max_processes": 4,
+    "infra_ipmi_backend": "auto",  # [1.11] ipmitool when installed, else the built-in client
 }
 ADDITIVE_KIOSK_SCREEN = {  # api.md § [dash-D1] Kiosk screens
     "dashboards": [],
