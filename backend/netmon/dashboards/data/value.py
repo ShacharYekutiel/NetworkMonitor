@@ -9,6 +9,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.services import status_codes
 from netmon.dashboards.data.engine import (
     WidgetCtx,
     WidgetProblem,
@@ -66,6 +67,9 @@ async def load_sensor_channel(
         "device_name": d["name"],
         "status": s["status"],
         "status_message": srow.status_message,
+        **status_codes.field(  # [1.11 F]
+            "status_message_code", status_codes.code_of(srow.status_message, s["type"])
+        ),
         "acknowledged": bool(s["acknowledged"]),
         "in_maintenance": bool(maint.in_maintenance(s["device_id"])) if maint else False,
     }

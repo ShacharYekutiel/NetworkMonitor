@@ -321,7 +321,18 @@ async def delete_exporter(exporter_id: int, _: Admin, rt: RT, session: DB, ctx: 
 
 
 # ================================================================ tops
-LimitQ = Query(default=10, ge=1, le=100)
+# [1.11 F] no fixed ceiling (design-1.11 §9): the largest limit is the setting
+# `flow_top_limit_max` (default 100, the former `le=100`), checked at the call with a 422 naming it
+LimitQ = Query(default=10, ge=1)
+TOP_LIMIT_KEY = "flow_top_limit_max"
+
+
+async def _top_limit(session: Any, limit: int) -> None:
+    from netmon.services import settings as settings_svc
+
+    mx = int(await settings_svc.get(session, TOP_LIMIT_KEY))
+    if limit > mx:
+        raise validation_error(["query", "limit"], f"must be 1-{mx} ({TOP_LIMIT_KEY})")
 
 
 @router.get("/api/flows/top/talkers")
@@ -340,6 +351,7 @@ async def talkers(
     cloud: Cloud = CloudQ,
     group: Literal["ip", "cidr", "eni", "subnet", "vpc"] | None = None,
 ) -> dict:
+    await _top_limit(session, limit)
     cloud.check(group)
     if cloud.cloud:
         from netmon.aws.flowlogs import api_flows
@@ -397,6 +409,7 @@ async def applications(
     limit: int = LimitQ,
     cloud: Cloud = CloudQ,
 ) -> dict:
+    await _top_limit(session, limit)
     cloud.check()
     if cloud.cloud:
         from netmon.aws.flowlogs import api_flows
@@ -455,6 +468,7 @@ async def conversations(
     limit: int = LimitQ,
     cloud: Cloud = CloudQ,
 ) -> dict:
+    await _top_limit(session, limit)
     cloud.check()
     if cloud.cloud:
         from netmon.aws.flowlogs import api_flows
@@ -535,6 +549,7 @@ async def flow_series(
     split: Literal["none", "app", "host"] = "none",
     cloud: Cloud = CloudQ,
 ) -> dict:
+    await _top_limit(session, limit)
     cloud.check()
     if cloud.cloud:
         from netmon.aws.flowlogs import api_flows

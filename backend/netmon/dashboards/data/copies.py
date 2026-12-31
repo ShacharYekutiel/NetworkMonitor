@@ -18,6 +18,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.services import status_codes
+from netmon.services.status_codes import code_of
 from netmon.dashboards.data.engine import WidgetCtx, result
 from netmon.dashboards.data.selector import PROBLEMS
 from netmon.services.serialize import iso
@@ -136,6 +138,13 @@ async def status_list(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
             {
                 **_base(ctx, sid, copies.item_ids.get(sid)),
                 "message": r.status_message if r is not None else None,
+                **status_codes.field(  # [1.11 F]
+                    "message_code",
+                    code_of(
+                        r.status_message if r is not None else None,
+                        (ctx.inv.sensors.get(sid) or {}).get("type"),
+                    ),
+                ),
                 "since": iso(r.last_status_change_at) if r is not None else None,
             }
         )
@@ -189,6 +198,12 @@ async def table(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
                 "value": {"channel": v[0], "value": v[1], "unit": v[2]} if v else None,
                 "since": iso(r.last_status_change_at) if r is not None else None,
                 "message": r.status_message if r is not None else None,
+                **status_codes.field(  # [1.11 F]
+                    "message_code",
+                    code_of(
+                        r.status_message if r is not None else None, ctx.inv.sensors[sid]["type"]
+                    ),
+                ),
                 "address": ctx.principal.address(host) if host is not None else None,
             }
         )

@@ -57,6 +57,7 @@ function SettingsForm<X = null>({
   anchor,
   helpKeys,
   helpBools,
+  helpNums,
 }: {
   settings: Settings;
   title: string;
@@ -65,6 +66,8 @@ function SettingsForm<X = null>({
   helpKeys?: boolean;
   /** [1.10.0 search, on-prem] these switches get their (i) help `help.settings.<key>` */
   helpBools?: BoolKey[];
+  /** [1.11 F] these number fields get their (i) help `help.settings.<key>` */
+  helpNums?: NumKey[];
   nums: NumField[];
   bools?: BoolKey[];
   time?: 'config_backup_time';
@@ -136,7 +139,7 @@ function SettingsForm<X = null>({
               <Field
                 key={f.key}
                 label={t(`${prefix}.${f.key}`)}
-                help={helpKeys ? `help.settings.${f.key}` : undefined}
+                help={helpKeys || helpNums?.includes(f.key) ? `help.settings.${f.key}` : undefined}
                 hint={
                   <span className={err ? 'text-status-down' : undefined}>
                     {f.zeroOk
@@ -268,7 +271,10 @@ export function FlowSettingsTab({ settings }: { settings: Settings }) {
           { key: 'flow_raw_retention_hours', min: 1, max: 168 },
           { key: 'flow_minute_retention_hours', min: 24, max: 336 },
           { key: 'flow_rollup_retention_days', min: 7, max: 400 },
+          // [1.11 F] the top lists' largest `limit` (design-1.11 §9: was a fixed 100)
+          { key: 'flow_top_limit_max', min: 10, max: 5000 },
         ]}
+        helpNums={['flow_top_limit_max']}
         bools={['flows_device_search_enabled']}
         helpBools={['flows_device_search_enabled']}
         extraFrom={(s) => overridesText(s.flow_app_overrides)}

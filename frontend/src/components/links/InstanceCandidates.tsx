@@ -3,7 +3,7 @@
 // infrastructure area is ON) and, per list, the objects its last sync found
 // (`/sensor-catalog/candidates?source=instance_set`). A candidate is monitored through the existing
 // instance endpoint (`monitor: on` creates its sensor now). Read-only toward the device.
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -20,6 +20,7 @@ export function InstanceCandidates({ deviceId, sets }: { deviceId: number; sets:
   const qc = useQueryClient();
   const toast = useToast();
   const [setId, setSetId] = useState<number>(sets[0].set_id);
+  const setFieldId = useId(); // [1.11 F] the set field's (i)
   const current = sets.find((s) => s.set_id === setId) ?? sets[0];
   const q = useQuery({
     queryKey: qkLinks.candidates(deviceId, 'instance_set', current.set_id),
@@ -53,8 +54,12 @@ export function InstanceCandidates({ deviceId, sets }: { deviceId: number; sets:
       <h3 className="m-0 text-[15px] font-semibold">{t('links.add.instances')}</h3>
       <p className="m-0 text-xs text-ink-muted">{t('links.add.instancesHint')}</p>
       {sets.length > 1 ? (
-        <Field label={t('links.add.instanceSet')}>
+        <Field
+          label={t('links.add.instanceSet')}
+          help={{ key: 'help.links.instanceSet', fieldId: setFieldId }}
+        >
           <Select
+            id={setFieldId}
             value={String(current.set_id)}
             onChange={(e) => setSetId(Number(e.target.value))}
             data-testid="add-instances-set"

@@ -710,6 +710,8 @@ export type Settings3 = {
   flow_records_retention_hours: number;
   /** raw records stored per UTC day at most (10 000–1 000 000 000, default 10 000 000) */
   flow_records_max_per_day: number;
+  /** [1.11 F] the largest `limit` of /api/flows/top/* and /api/flows/series (default 100) */
+  flow_top_limit_max: number;
   newdev_learning_days: number;
   newdev_learning_until: string | null;
   newdev_scope_group_ids: number[];

@@ -7,6 +7,8 @@ import { StatusBadge } from './Status';
 import { ChevronIcon, WrenchIcon } from './icons';
 import { StatusMessage } from './Dependency';
 import { useLocalizeMessage } from '../hooks/localize';
+import { UPGRADE_EVENT_LINKS } from '../api/upgradeReport';
+import { useAuthOptional } from '../hooks/auth';
 import { cx, Empty, GroupList, td, th } from './ui';
 import {
   CELL_PINNED_END,
@@ -173,6 +175,7 @@ export function EventsTable({
             ) : (
               message(ev)
             )}
+            <UpgradeEventLink ev={ev} />
           </td>
         );
       case 'actions':
@@ -260,6 +263,29 @@ export function EventSource({ ev }: { ev: NmEvent }) {
  * [if-noise] The message of an event; a flapping row is described in the UI language.
  * [grouping] `notification_held` / `alert_grouped` lines are built from their columns.
  */
+/** [1.11 F] After an upgrade event's text: where an admin reads more (the upgrade report, the
+ * protections). Nothing for any other event, nor for a viewer (the page is admin-only). */
+export function UpgradeEventLink({ ev }: { ev: NmEvent }) {
+  const { t } = useTranslation();
+  const isAdmin = useAuthOptional()?.isAdmin ?? false;
+  const go =
+    ev.kind === 'system' && ev.message_code ? UPGRADE_EVENT_LINKS[ev.message_code.code] : null;
+  if (!go || !isAdmin) return null;
+  return (
+    <>
+      {' '}
+      <Link
+        to={go.to}
+        className="text-accent-ink underline underline-offset-2"
+        data-testid="upgrade-event-link"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {t(go.label)}
+      </Link>
+    </>
+  );
+}
+
 export function useEventMessage() {
   const { t, i18n } = useTranslation();
   const localize = useLocalizeMessage();
@@ -269,7 +295,7 @@ export function useEventMessage() {
     // [infra] the server's own text in the viewer's language (`message_l10n`), else `message`
     const own = ev.message_l10n?.[i18n.language.startsWith('he') ? 'he' : 'en'];
     if (own) return own;
-    if (ev.kind !== 'sensor_flapping') return localize(ev.message);
+    if (ev.kind !== 'sensor_flapping') return localize(ev.message, null, ev.message_code);
     const status = ev.new_status ? t(`status.${ev.new_status}`) : '';
     return t(ev.flap_end ? 'noise.flapEnded' : 'noise.flapOngoing', {
       count: ev.flap_count ?? 0,

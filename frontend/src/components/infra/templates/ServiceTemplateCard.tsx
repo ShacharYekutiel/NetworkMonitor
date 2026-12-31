@@ -133,7 +133,7 @@ export function ServiceTemplateCard({
             </span>
           )}
           {/* [1.11 stage D] an area is no switch any more: only a feature that still is one is "needed" */}
-          {!isRetiredInfraFeature(info.requires.feature) && (
+          {!!info.requires.feature && !isRetiredInfraFeature(info.requires.feature) && (
             <span className={cx(TAG, TAG_TONE.neutral)}>
               {ti('f0.tpl.requires', { feature: ti(`features.name.${info.requires.feature}`) })}
             </span>

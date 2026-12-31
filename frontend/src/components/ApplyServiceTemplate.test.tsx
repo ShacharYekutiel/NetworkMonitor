@@ -83,7 +83,7 @@ describe('apply template with schema-2 service templates in the list', () => {
         expect([...select.options].map((o) => o.value)).not.toContain(id);
         // a one-line hint sends service templates to the device's bind section
         expect((await screen.findByTestId('apply-service-hint')).textContent).toContain(
-          lang === 'he' ? '„שיוך תבנית”' : '“Bind a template”',
+          lang === 'he' ? '„קישור תבנית”' : '“Link a template”',
         );
         // what the owner did (forced, as the old option list allowed)
         fireEvent.change(select, { target: { value: id } });

@@ -25,7 +25,7 @@ const PHASE3B_FEATURES = [
 const SEVERITY_FEATURES = ['alert_severity'];
 // [infra-F0] [dash-D1] [teams-T] the infrastructure line's toggles (api.md § [dash-D1] "Turning the toggles on",
 // data-model § [infra-F0] Settings keys): OFF on a fresh install; switched on the Features tab in their own section
-// "Infrastructure and dashboards" (frontend INFRA_FEATURE_NAMES), not in the overview of the network features
+// "Dashboards, cloud and server collectors" (frontend INFRA_FEATURE_NAMES), not in the overview of the network features
 const INFRA_FEATURES = [
   'dashboards', 'user_teams',
   'cloud_inventory', // [1.10] AWS inventory (not a template area; one switch, OFF on a fresh install)

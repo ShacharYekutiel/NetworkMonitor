@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netmon.poller.sensor_types import SENSOR_TYPES
+from netmon.services import status_codes
 from netmon.services.preferences import clean as _prefs_clean
 from netmon.services.status import Inventory, empty_counts
 
@@ -489,6 +490,8 @@ def sensor_out(
         "enabled": s.enabled,
         "status": s.status,
         "status_message": s.status_message,
+        # [1.11 F] the stable code of a system message (api.md § [1.11 F] "Message codes")
+        **status_codes.field("status_message_code", status_codes.sensor_code(s)),
         # ONTAP 9.12.1P5 round, finding 8: en / he of an infra sensor's message (read time);
         # the key only on an infra sensor (a network sensor's object is unchanged)
         **_message_l10n(s),
@@ -533,14 +536,8 @@ def _event_message_l10n(e: Any) -> dict[str, str] | None:
         from netmon.infra.event_texts import message_l10n
 
         return message_l10n(e.kind, e.message)
-    if e.kind == "system" and str(e.message or "").startswith("Cloud "):
-        # [1.11 cloud fixes] E: the cloud devices' own system events (netmon/cloud/texts.py), which
-        # exist only while cloud inventory is ON. Every other system event: absent, as before;
-        # the flow-log source events of the older flows feature stay English here (OFF-is-today:
-        # their 1.8.0 screens are unchanged), their Hebrew is left to the message-code stage.
-        from netmon.cloud.texts import message_l10n as cloud_l10n
-
-        return cloud_l10n(e.message)
+    # [1.11 F] the cloud layer's own system events (netmon/cloud/texts.py) read in the viewer's
+    # language from their message code (`status_codes.event_code`), not from here
     return None
 
 
@@ -576,6 +573,11 @@ def event_out(e: Any) -> dict[str, Any]:
     l10n = _event_message_l10n(e)
     if l10n is not None:
         out["message_l10n"] = l10n
+    # [1.11 F] the stable code of a system text (api.md § [1.11 F] "Message codes"); absent
+    # for any other message
+    code = status_codes.event_code(e.kind, e.message)
+    if code is not None:
+        out["message_code"] = code
     return out
 
 

@@ -33,6 +33,7 @@ from sqlalchemy import select
 
 from netmon.models import Sensor
 from netmon.poller.sensor_types import AUTO_SENSOR_TYPES, PASSIVE_TYPES
+from netmon.services import status_codes
 from netmon.templates.apply import identity
 
 if TYPE_CHECKING:
@@ -133,6 +134,9 @@ def candidates_for(
                 "type": s.type,
                 "status": s.status,
                 "status_message": s.status_message or "",
+                **status_codes.field(
+                    "status_message_code", status_codes.sensor_code(s)
+                ),  # [1.11 F]
                 "reason": reason,
                 "from_template": src,
                 "failing": is_failing(s.status, s.status_message or ""),

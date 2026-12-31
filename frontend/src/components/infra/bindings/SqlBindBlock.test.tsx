@@ -277,7 +277,7 @@ describe('[infra-S5] S5-F2 sql bind block', () => {
       { topology: 'standalone' as const, about: about({ instance_name: 'BI' }) },
       'Standalone, named instance BI.',
     ],
-    ['fci', { topology: 'fci' as const }, 'the owner node comes from the cluster binding'],
+    ['fci', { topology: 'fci' as const }, 'the owner node comes from the cluster template link'],
     [
       'ag_replica',
       { topology: 'ag_replica' as const },
@@ -376,7 +376,7 @@ describe('[infra-S5] S5-F2 sql bind block', () => {
     const dlg = await openPreview();
     const acc = await within(dlg).findByTestId('sql-bind-accept');
     expect(within(acc).getByTestId('sql-bind-blocked-note')).toHaveTextContent(
-      'Not accepted: the binding is created blocked.',
+      'Not accepted: the template link is created blocked.',
     );
     expect(within(dlg).getByTestId('vs-priv-excess')).toHaveTextContent('sysadmin');
     fireEvent.click(
@@ -397,7 +397,7 @@ describe('[infra-S5] S5-F2 sql bind block', () => {
     render();
     const dlg = await openPreview();
     expect(await within(dlg).findByTestId('sql-bind-blocked-note')).toHaveTextContent(
-      'the binding collects (the protection is off)',
+      'the template link collects (the protection is off)',
     );
   });
 

@@ -145,7 +145,7 @@ describe('[infra-S1] S1-F6 settings rows', () => {
     const cap = document.querySelector(
       '[data-limit="infra_vsphere_host_device_cap"]',
     ) as HTMLElement;
-    expect(cap).toHaveTextContent('A mistaken binding must not create a flood of devices.');
+    expect(cap).toHaveTextContent('A mistaken template link must not create a flood of devices.');
     expect(cap).toHaveTextContent('0–100,000');
     expect(document.querySelector('[data-limit="infra_object_picker_max"]')).not.toBeNull();
   });

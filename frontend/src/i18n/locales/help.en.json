@@ -63,7 +63,8 @@
     "flows_device_search_enabled": "Turns on the search for on-prem flows (NetFlow, IPFIX, sFlow) on the Flows page: a filter bar, saved filters, the matching conversation rows and their CSV export. It needs nothing new to be stored: it searches the per-minute top conversations the collector already keeps (setting flow_top_conversations), for flow_raw_retention_hours; small flows in “other” cannot be found. While it is off, the Flows page and its API are exactly as before.",
     "flow_records_enabled": "Keeps every received flow record (NetFlow, IPFIX, sFlow) for the search on the Flows page, besides the per-minute summaries, with bytes and packets corrected for sampling. Off by default because it needs disk space: roughly 100 bytes per record. The top views and graphs keep using the summaries.",
     "flow_records_retention_hours": "How long raw records are kept before they are deleted. Default 24, 1–720. A short retention keeps the table small; the summaries keep their own retention.",
-    "flow_records_max_per_day": "A size cap: after this many raw records in one day (UTC), new records are not stored until the next day, and the search status says so. The summaries are not affected. Default 10 000 000, 10 000–1 000 000 000."
+    "flow_records_max_per_day": "A size cap: after this many raw records in one day (UTC), new records are not stored until the next day, and the search status says so. The summaries are not affected. Default 10 000 000, 10 000–1 000 000 000.",
+    "flow_top_limit_max": "The most rows one top list or chart split may ask for (top talkers, applications, conversations, the flow chart). Default 100, 10–5000. The lists are read from the per-minute summaries, which keep at most “Conversations kept per minute” rows, so a larger number shows no more."
   },
   "smtp": {
     "host": "Host name or IP address of the mail server that NetworkMonitor sends its email through.",
@@ -524,8 +525,11 @@
     "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more. Default {{default}}, range {{min}}–{{max}}.",
     "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so. Default {{default}}, range {{min}}–{{max}}.",
     "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently. Default {{default}}, range {{min}}–{{max}}.",
-    "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
-    "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
-    "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
+    "infra_ipmi_timeout_s": "Seconds the IPMI client waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_retries": "Times the IPMI client tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_max_processes": "IPMI reads at the same time on this server (ipmitool processes or built-in client threads); more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
+  },
+  "links": {
+    "instanceSet": "The template's list of instances to choose from (for example databases or virtual machines). Each list has its own candidates read from the device; pick one to see and add its instances."
   }
 }

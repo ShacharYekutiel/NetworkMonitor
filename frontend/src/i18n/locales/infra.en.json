@@ -113,9 +113,9 @@
     },
     "bpick": {
       "search": "Search by device, address or instance",
-      "count_one": "One binding",
-      "count_other": "{{formatted}} bindings",
-      "none": "No binding of this template yet.",
+      "count_one": "One template link",
+      "count_other": "{{formatted}} template links",
+      "none": "No link to this template yet.",
       "paused": "{{label}} (paused)",
       "featureOff": "{{label}} — {{feature}} is off",
       "featureOffUnnamed": "{{label}} — its feature is off"
@@ -143,7 +143,7 @@
       "remove": "Remove picker",
       "inUse_one": "Used by 1 widget",
       "inUse_other": "Used by {{count}} widgets",
-      "notBound": "This device has no binding of this template."
+      "notBound": "This device has no link to this template."
     },
     "type": {
       "value": "Value",
@@ -450,15 +450,15 @@
         "sensor": "Sensor",
         "device": "Device",
         "group": "Group",
-        "binding": "Binding"
+        "binding": "Template link"
       },
       "widgets": "Widgets: {{count}}",
       "back": "Choose another file",
       "untitled": "{{type}} “{{id}}”",
       "variable": "variable {{label}}",
       "usedBy": "Used by:",
-      "findBindingAll": "Or choose a binding of this template:",
-      "findBinding": "Or find a binding of this template on a device here:",
+      "findBindingAll": "Or choose a link to this template:",
+      "findBinding": "Or find a link to this template on a device here:",
       "notBoundThere": "This template is not bound to that device.",
       "reason": {
         "no_device": "No device with this name or address here.",
@@ -518,7 +518,7 @@
     }
   },
   "features": {
-    "title": "Infrastructure and dashboards",
+    "title": "Dashboards, cloud and server collectors",
     "intro": "Each feature here is off by default; turning one off keeps its data. Infrastructure monitoring has no switch: it is in use once a service template is linked on a device with “Apply template”.",
     "name": {
       "dashboards": "Dashboards",
@@ -550,7 +550,7 @@
       "hyperv": "Hyper-V hosts over WinRM with the host's Windows credential: the management service, hypervisor CPU and each virtual machine's state and health. Read-only (WMI queries only). Off: the Hyper-V template is not offered and its links collect nothing.",
       "linux_ssh": "Linux servers over SSH with the device's SSH credential (a key by default, or a password): CPU, load, memory, file systems, interfaces, failed units. Only a fixed list of read commands is ever run; the host key is pinned like config backup's. Off: nothing is run.",
       "redfish": "Server hardware through the BMC's Redfish API (DMTF standard), HTTP GET only, with the HTTPS API credential: health, power, temperatures, fans, power supplies. Off: no Redfish request is made.",
-      "ipmi": "Server hardware over IPMI 2.0 (RMCP+), read commands only (sensors, chassis status, BMC info), with an IPMI credential at privilege level User. IPMI's own security is weaker than Redfish's: prefer Redfish where the BMC has it. Needs ipmitool on the server. Off: nothing is sent."
+      "ipmi": "Server hardware over IPMI 2.0 (RMCP+), read commands only (sensors, chassis status, BMC info), with an IPMI credential at privilege level User. IPMI's own security is weaker than Redfish's: prefer Redfish where the BMC has it. Uses ipmitool where it is installed on the server, otherwise a built-in client with the same read commands. Off: nothing is sent."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
@@ -680,7 +680,7 @@
     },
     "views": {
       "gone": "No longer exists",
-      "none": "No views yet. Bind a service template on the Templates tab.",
+      "none": "No views yet. Link a service template on the Templates tab.",
       "capped": "Showing the first rows only — narrow with the search.",
       "search": "Search",
       "prev": "Previous",
@@ -699,14 +699,14 @@
     },
     "bind": {
       "none": "No service templates are bound to this device.",
-      "add": "Bind a template",
-      "title": "Bind a service template",
+      "add": "Link a template",
+      "title": "Link a service template",
       "template": "Template",
       "choose": "— Choose a template —",
       "params": "Parameters",
       "preview": "Check against the device",
       "previewing": "Checking — this can take up to a minute…",
-      "apply": "Bind",
+      "apply": "Link",
       "applied": "The template was bound; the first collection starts now.",
       "warnings": "Notes",
       "kindChange": "Mark this device as “{{to}}”?",
@@ -798,12 +798,12 @@
       "paramsIntro": "The new version needs these settings. Check the values before updating:"
     },
     "unbind": {
-      "open": "Unbind",
-      "title": "Unbind “{{name}}”?",
+      "open": "Unlink",
+      "title": "Unlink “{{name}}”?",
       "keep": "Keep them collecting as detached sensors (they no longer follow template updates)",
       "pause": "Keep them, paused",
       "delete": "Delete them and their history",
-      "confirm": "Unbind",
+      "confirm": "Unlink",
       "body_one": "The template stops collecting from this device. Its item lists and tables are removed. What should happen to its sensor?",
       "body_other": "The template stops collecting from this device. Its item lists and tables are removed. What should happen to its {{count}} sensors?"
     },
@@ -1001,7 +1001,7 @@
       "doneNone": "Version re-checked: not detected.",
       "failed": "The version could not be re-checked: {{reason}}"
     },
-    "applyServiceHint": "Service templates (VMware, NetApp, Windows, SQL Server, …) are not applied here: bind them in the device's “{{tab}}” tab › “{{bind}}”.",
+    "applyServiceHint": "Service templates (VMware, NetApp, Windows, SQL Server, …) are not applied here: link them in the device's “{{tab}}” tab › “{{bind}}”.",
     "showAllCreds": "Show all connection types"
   },
   "protect": {
@@ -1114,9 +1114,9 @@
       "infra_lag_critical_s": "Delay counted as overloaded",
       "infra_first_collection_spread_s": "First collections spread over",
       "infra_first_collection_burst": "First collections at once",
-      "infra_unbind_max_rounds": "Unbind locking rounds",
-      "infra_unbind_max_restarts": "Unbind restarts",
-      "infra_unbind_backoff_ms": "Wait before an unbind restart",
+      "infra_unbind_max_rounds": "Unlink locking rounds",
+      "infra_unbind_max_restarts": "Unlink restarts",
+      "infra_unbind_backoff_ms": "Wait before an unlink restart",
       "infra_soon_queue_max": "Immediate collections kept during start-up",
       "infra_collect_threads_vsphere": "vSphere threads",
       "infra_vsphere_update_interval_s": "vSphere inventory update interval",
@@ -1223,11 +1223,11 @@
       "infra_lag_warning_s": "Delay (95th percentile) at which monitoring counts as degraded.",
       "infra_lag_critical_s": "Delay (95th percentile) at which monitoring counts as overloaded; above the degraded value.",
       "infra_first_collection_spread_s": "After a start, or when many devices are bound at once, their first collections are spread over this time (each still within its interval), so the database and open screens are not flooded. 0 = all at once.",
-      "infra_first_collection_burst": "How many first collections a bind or a resume may start at once within that time before further ones are spread. A single bind stays immediate.",
-      "infra_unbind_max_rounds": "Device-locking rounds one unbind attempt may take while its list of devices keeps growing, before it starts again.",
-      "infra_unbind_max_restarts": "How many times an unbind whose devices keep changing starts again from scratch before it answers “try again” (409).",
-      "infra_unbind_backoff_ms": "Wait before an unbind’s first restart, doubled for each next one, so a restart does not race the same change again. 0 = at once. The total wait is at most this × (2^restarts − 1), so at most 31 s.",
-      "infra_soon_queue_max": "Bindings whose immediate collection was asked (a bind, a resume, a sync now) while the collection is starting are kept, one per binding, and run as soon as it is up. A request beyond this many is logged, and its binding gets the normal start-up spread (within one interval).",
+      "infra_first_collection_burst": "How many first collections a link or a resume may start at once within that time before further ones are spread. A single link stays immediate.",
+      "infra_unbind_max_rounds": "Device-locking rounds one unlink attempt may take while its list of devices keeps growing, before it starts again.",
+      "infra_unbind_max_restarts": "How many times an unlink whose devices keep changing starts again from scratch before it answers “try again” (409).",
+      "infra_unbind_backoff_ms": "Wait before an unlink’s first restart, doubled for each next one, so a restart does not race the same change again. 0 = at once. The total wait is at most this × (2^restarts − 1), so at most 31 s.",
+      "infra_soon_queue_max": "Template links whose immediate collection was asked (a link, a resume, a sync now) while the collection is starting are kept, one per template link, and run as soon as it is up. A request beyond this many is logged, and its template link gets the normal start-up spread (within one interval).",
       "infra_collect_threads_vsphere": "Threads that run vSphere calls. Every vCenter uses one session, so more threads help only with many vCenters.",
       "infra_vsphere_update_interval_s": "How often each vCenter is asked for inventory changes; each call returns only what changed.",
       "infra_vsphere_resync_interval_s": "A full re-read of the inventory, a guard against a missed change.",
@@ -1237,7 +1237,7 @@
       "infra_vsphere_privilege_batch": "Entities per privilege-check call.",
       "infra_vsphere_tags_interval_s": "How often vSphere tags are read (for promotion rules and the VM list).",
       "infra_vsphere_poweroff_lookback_s": "How far back tasks and events are searched to explain a power-off.",
-      "infra_vsphere_host_device_cap": "A mistaken binding must not create a flood of devices.",
+      "infra_vsphere_host_device_cap": "A mistaken template link must not create a flood of devices.",
       "infra_vm_autopromote_cap": "A mistaken rule must not create thousands of devices.",
       "infra_inventory_removed_retention_days": "How long an object deleted at the source stays visible as “no longer exists”.",
       "infra_object_change_debounce_s": "A change of an inventory object is recorded as an event only when it lasts this long.",
@@ -1268,13 +1268,13 @@
       "infra_sql_privilege_check_interval_s": "How often the login's rights are checked again.",
       "infra_sql_privilege_db_batch": "Databases checked per call of the per-database rights check.",
       "infra_sql_browser_timeout_ms": "How long to wait for the SQL Server Browser's answer.",
-      "infra_sql_backup_full_warning_h": "Owner item 19 default: a database whose last full or differential backup is older turns yellow. A binding or sensor value overrides it.",
+      "infra_sql_backup_full_warning_h": "Owner item 19 default: a database whose last full or differential backup is older turns yellow. A template link or sensor value overrides it.",
       "infra_sql_backup_full_down_h": "Owner item 19 default: a database whose last full or differential backup is older turns red. At least the warning age.",
       "infra_sql_backup_log_warning_h": "Owner item 19 default: last log backup age (full or bulk-logged recovery only) for yellow.",
       "infra_sql_backup_log_down_h": "Owner item 19 default: last log backup age for red. At least the warning age.",
       "infra_sql_backup_skip_databases": "Owner item 19: databases whose backups are never checked (for example model and tempdb).",
       "infra_sql_database_sensor_max": "Owner item 20: databases per instance with their own sensor; the rest are rows covered by the summaries. Also limited by “Items per list (ceiling)”.",
-      "infra_sql_job_failed_status": "Owner item 21: the status of “jobs whose last run failed”. Jobs named in a binding's critical jobs are always down.",
+      "infra_sql_job_failed_status": "Owner item 21: the status of “jobs whose last run failed”. Jobs named in a template link's critical jobs are always down.",
       "infra_sql_ag_device_auto": "Owner item 22: off = an availability group device is only offered and an administrator confirms it; on = it is created automatically, with one event.",
       "infra_ldap_page_size": "Entries per LDAP page; Active Directory answers at most 1000 by default.",
       "infra_ldap_timeout_s": "The longest an LDAP search may take.",
@@ -1283,7 +1283,7 @@
       "infra_psrp_max_objects": "Objects kept from one cmdlet’s output (also limited by “Rows per query”).",
       "infra_exchange_privilege_check_interval_s": "How often the cmdlet account’s commands are checked again.",
       "infra_exchange_psrp_server_retry_s": "A server that failed to serve the cmdlets is tried again after this time; meanwhile the next server serves.",
-      "infra_exchange_queue_warning": "Owner item 24: a transport queue longer than this turns yellow. A binding or sensor value overrides it.",
+      "infra_exchange_queue_warning": "Owner item 24: a transport queue longer than this turns yellow. A template link or sensor value overrides it.",
       "infra_exchange_queue_down": "Owner item 24: a transport queue longer than this turns red. At least the warning length.",
       "infra_exchange_poison_warning": "Owner item 24: the poison queue turns yellow above this many messages (0 = from the first).",
       "infra_exchange_cert_warning_days": "Owner item 25: a certificate expiring within this many days turns yellow (time to coordinate a replacement).",
@@ -1309,9 +1309,9 @@
       "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more.",
       "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so.",
       "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently.",
-      "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry.",
-      "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry.",
-      "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU."
+      "infra_ipmi_timeout_s": "Seconds the IPMI client waits for each BMC answer before a retry.",
+      "infra_ipmi_retries": "Times the IPMI client tries again after a lost answer (IPMI runs over UDP); 0 = no retry.",
+      "infra_ipmi_max_processes": "IPMI reads at the same time on this server (ipmitool processes or built-in client threads); more read more BMCs at once and use more CPU."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"
@@ -1330,7 +1330,7 @@
       "stale": "The inventory may be out of date",
       "staleBody": "A vCenter is not collecting right now; the list shows what was read last.",
       "empty": "No virtual machines yet",
-      "emptyBody": "Bind the vCenter template to a vCenter device; its virtual machines are listed here after the first inventory read.",
+      "emptyBody": "Link the vCenter template to a vCenter device; its virtual machines are listed here after the first inventory read.",
       "noMatch": "No virtual machine matches the filters",
       "noMatchBody": "Change or clear the filters to see more.",
       "off": "Virtual machines are not monitored yet",
@@ -1490,9 +1490,9 @@
       "noTags": "vSphere tags could not be read with this account: tag filters of the VM list and of promotion rules will not match anything.",
       "accept": {
         "title": "This account has more than read rights",
-        "body": "NetworkMonitor only reads, but an account that can change vSphere is a risk if its password leaks. Without your acceptance the binding is created and collects nothing until an administrator accepts the risk.",
+        "body": "NetworkMonitor only reads, but an account that can change vSphere is a risk if its password leaks. Without your acceptance the template link is created and collects nothing until an administrator accepts the risk.",
         "check": "I accept the risk: collect with this account anyway",
-        "blockedNote": "Not accepted: the binding is created blocked.",
+        "blockedNote": "Not accepted: the template link is created blocked.",
         "changed": "The account's privileges changed since the preview. The preview was read again; review it and accept again if you still want to."
       },
       "hosts": {
@@ -1856,10 +1856,10 @@
       "capped": "{{set}}: the sensor limit of this list was reached — {{with_sensor}} of {{rows}} get their own sensor. The others are still read and counted in the summaries (for example “volumes full”). The limit is a setting of the list.",
       "accept": {
         "title": "This account can change the cluster",
-        "body": "NetworkMonitor only reads (GET requests only), but an account that can change the cluster is a risk if its password leaks. Without your acceptance the binding is created and collects nothing until an administrator accepts the risk.",
+        "body": "NetworkMonitor only reads (GET requests only), but an account that can change the cluster is a risk if its password leaks. Without your acceptance the template link is created and collects nothing until an administrator accepts the risk.",
         "check": "I accept the risk: collect with this account anyway",
-        "blockedNote": "Not accepted: the binding is created blocked.",
-        "warnNote": "Not accepted: the binding collects (the protection is off) and the cluster device keeps a warning mark.",
+        "blockedNote": "Not accepted: the template link is created blocked.",
+        "warnNote": "Not accepted: the template link collects (the protection is off) and the cluster device keeps a warning mark.",
         "changed": "The account's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
       }
     },
@@ -2092,8 +2092,8 @@
         "skip": "Skip"
       },
       "group": "Add to group",
-      "templates": "Templates to bind",
-      "templatesHint": "Up to {{max}}; each binding is checked before it is applied.",
+      "templates": "Templates to link",
+      "templatesHint": "Up to {{max}}; each template link is checked before it is applied.",
       "importSummary": "Computers to add or link: {{n}}",
       "import_one": "Import one computer",
       "import_other": "Import {{n}} computers",
@@ -2104,7 +2104,7 @@
         "created": "Devices added: {{n}}",
         "linked": "Linked to existing devices: {{n}}",
         "skipped": "Skipped: {{n}}",
-        "bindings": "Template bindings: {{ok}} applied, {{failed}} failed"
+        "bindings": "Template links: {{ok}} applied, {{failed}} failed"
       },
       "ldapFailed": "The directory could not be read.",
       "ldapStep": {
@@ -2162,10 +2162,10 @@
       "servicesNone": "No service matches.",
       "accept": {
         "title": "This account can change the server",
-        "body": "NetworkMonitor only reads (read-only WS-Management requests), but an account that can change the server is a risk if its password leaks. Without your acceptance the binding is created and collects nothing on this server until an administrator accepts the risk.",
+        "body": "NetworkMonitor only reads (read-only WS-Management requests), but an account that can change the server is a risk if its password leaks. Without your acceptance the template link is created and collects nothing on this server until an administrator accepts the risk.",
         "check": "I accept the risk: collect with this account anyway",
-        "blockedNote": "Not accepted: the binding is created blocked.",
-        "warnNote": "Not accepted: the binding collects (the protection is off) and the server keeps a warning mark.",
+        "blockedNote": "Not accepted: the template link is created blocked.",
+        "warnNote": "Not accepted: the template link collects (the protection is off) and the server keeps a warning mark.",
         "changed": "The account's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
       }
     },
@@ -2270,7 +2270,7 @@
       "reason": {
         "privileges_changed": "the rights changed since this list was read; review the server and accept again",
         "not_excess": "the account no longer has excess rights",
-        "not_found": "the server is gone or no longer has a WinRM binding"
+        "not_found": "the server is gone or no longer has a WinRM template link"
       },
       "close": "Close",
       "more": "Show more"
@@ -2322,7 +2322,7 @@
     },
     "companion": {
       "offer": "Also check web addresses on this server",
-      "hint": "Adds a second binding beside this one (web addresses on the same host, each with status, response time and an optional keyword); each binding has its own preview and audit entry.",
+      "hint": "Adds a second template link beside this one (web addresses on the same host, each with status, response time and an optional keyword); each template link has its own preview and audit entry.",
       "previewTitle": "{{name}} (companion)"
     }
   },
@@ -2332,7 +2332,7 @@
       "seed": "Read the cluster through this node",
       "seedHint": "A member server with WinRM monitoring; the cluster is read through its nodes, never through the cluster name.",
       "seedChoose": "Choose a server…",
-      "seedNone": "No server with WinRM monitoring yet: bind “Windows server” to a cluster node first.",
+      "seedNone": "No server with WinRM monitoring yet: link “Windows server” to a cluster node first.",
       "seedNotNode": "This server is not a member of a failover cluster (the cluster could not be read there). Choose one of the cluster's nodes.",
       "noRead": "The cluster could not be read through this node, so nothing was found.",
       "nodeCount_one": "one node",
@@ -2531,10 +2531,10 @@
       "noLogin": "The instance could not be read with this credential. The binding can still be created; it collects once the sign-in works.",
       "accept": {
         "title": "This login can change the server",
-        "body": "NetworkMonitor only reads (catalog queries), but a login that can change the server is a risk if its password leaks. Give it only the read grants of the setup guide, or accept the risk for exactly the rights listed. Without your acceptance the binding is created and collects nothing on this instance until an administrator accepts the risk.",
+        "body": "NetworkMonitor only reads (catalog queries), but a login that can change the server is a risk if its password leaks. Give it only the read grants of the setup guide, or accept the risk for exactly the rights listed. Without your acceptance the template link is created and collects nothing on this instance until an administrator accepts the risk.",
         "check": "I accept the risk: collect with this login anyway",
-        "blockedNote": "Not accepted: the binding is created blocked.",
-        "warnNote": "Not accepted: the binding collects (the protection is off) and the instance keeps a warning mark.",
+        "blockedNote": "Not accepted: the template link is created blocked.",
+        "warnNote": "Not accepted: the template link collects (the protection is off) and the instance keeps a warning mark.",
         "changed": "The login's rights changed since the preview. The preview was read again; review it and accept again if you still want to."
       }
     },
@@ -2542,9 +2542,9 @@
       "title": "Topology",
       "standalone": "Standalone, default instance.",
       "named": "Standalone, named instance {{instance}}.",
-      "fci": "Failover cluster instance: the owner node comes from the cluster binding of the Windows cluster.",
+      "fci": "Failover cluster instance: the owner node comes from the cluster template link of the Windows cluster.",
       "ag_replica": "Replica of an Always On availability group:",
-      "fci_ag": "Failover cluster instance and replica of an Always On availability group (the owner node comes from the cluster binding):",
+      "fci_ag": "Failover cluster instance and replica of an Always On availability group (the owner node comes from the cluster template link):",
       "unknown": "Not read yet.",
       "listener": "listener",
       "noDevice": "no device yet"
@@ -2574,7 +2574,7 @@
       "notRead": "Not read yet.",
       "express": "Express edition (no SQL Server Agent): no jobs are read.",
       "ownerNode": "Owner node:",
-      "ownerUnknown": "Owner node unknown: monitor the Windows cluster (cluster binding) to see it.",
+      "ownerUnknown": "Owner node unknown: monitor the Windows cluster (cluster template link) to see it.",
       "topo": {
         "standalone": "Standalone, default instance.",
         "named": "Standalone, named instance {{instance}}.",
@@ -2631,7 +2631,7 @@
       "effective": "In force:",
       "none": "none",
       "fromSetting": "from setting",
-      "fromParam": "from this binding's parameter",
+      "fromParam": "from this template link's parameter",
       "fromSensor": "set on this sensor"
     },
     "cap": {
@@ -2797,7 +2797,7 @@
     },
     "companion": {
       "offer": "Also check this server's endpoints and certificates",
-      "hint": "Adds the Exchange endpoints binding beside this one (OWA, ECP, EWS, Autodiscover, SMTP and the certificates' expiry); it has its own preview and audit entry."
+      "hint": "Adds the Exchange endpoints template link beside this one (OWA, ECP, EWS, Autodiscover, SMTP and the certificates' expiry); it has its own preview and audit entry."
     },
     "card": {
       "title": "Exchange organisation {{name}}",
@@ -2891,9 +2891,9 @@
       "choose": "Choose a server…",
       "groupBound": "SharePoint servers (identity stored)",
       "groupOther": "Other Windows servers (read once)",
-      "none": "No Windows server with a WinRM credential yet. Bind SharePoint Server to a server first, or add the servers by name below.",
+      "none": "No Windows server with a WinRM credential yet. Link SharePoint Server to a server first, or add the servers by name below.",
       "noCredential": "Nothing is typed here: no user name or password. The seed server's own stored credential is used.",
-      "notSharePoint": "This server has no SharePoint Server binding and no SharePoint installation was found on it. Choose another server.",
+      "notSharePoint": "This server has no SharePoint Server template link and no SharePoint installation was found on it. Choose another server.",
       "secretRequired": "The seed server has no stored WinRM credential, so the farm cannot be read through it. Add the credential on that server first.",
       "probe": "Also check the web applications once now",
       "probeHint": "One unauthenticated request to each web application from this preview (no credentials). Without it the preview sends none."
@@ -2909,8 +2909,8 @@
       "readVia": "Read through",
       "farmId": "Farm identity:",
       "farmIdNote": {
-        "unreadable": "The farm identity could not be read on the seed server (the server account may not read that registry key). The binding can still be created; add the servers by hand. No membership changes will be noticed automatically.",
-        "not_present": "No SharePoint farm identity was found on the seed server. The binding can still be created; add the servers by hand. No membership changes will be noticed automatically."
+        "unreadable": "The farm identity could not be read on the seed server (the server account may not read that registry key). The template link can still be created; add the servers by hand. No membership changes will be noticed automatically.",
+        "not_present": "No SharePoint farm identity was found on the seed server. The template link can still be created; add the servers by hand. No membership changes will be noticed automatically."
       },
       "step": {
         "resolve": "Name resolution failed",
@@ -2935,7 +2935,7 @@
       "memberCap": "{{n}} requests per pass in all, {{m}} of them to member servers; at most {{cap}} member requests per pass, set by",
       "memberCapOver": "{{m}} member requests per pass ({{n}} in all): more than the {{cap}} one pass may send to member servers. The rest are not checked, and the farm says so. Raise",
       "sqlTitle": "SQL Server instances",
-      "sqlHint": "The farm's databases are never read with SQL: the content databases are the stored rows of these SQL Server instance bindings.",
+      "sqlHint": "The farm's databases are never read with SQL: the content databases are the stored rows of these SQL Server instance template links.",
       "sqlNone": "No SQL Server instance picked.",
       "contentDbs_one": "{{n}} content database (pattern applied)",
       "contentDbs_other": "{{n}} content databases (pattern applied)",
@@ -2991,12 +2991,13 @@
       "add": "Add an instance…",
       "addLabel": "Add to {{label}}",
       "empty": "None picked.",
-      "featureOff": "Cannot be picked while {{feature}} is off.",
-      "idOnly": "Binding #{{id}}",
-      "missing": "This binding no longer exists or is not visible to you. Remove it.",
+      "featureOff": "Cannot be picked while “{{feature}}” is off (Settings › Features).",
+      "idOnly": "Template link #{{id}}",
+      "missing": "This template link no longer exists or is not visible to you. Remove it.",
       "paused": "paused",
       "remove": "Remove {{label}}",
-      "cap": "At most {{max}}: the limit set by the template."
+      "cap": "At most {{max}}: the limit set by the template.",
+      "templateUnavailable": "Cannot be picked: the service template “{{template}}” is not offered here (it is not installed, or its collector is off in Settings › Features)."
     },
     "cdb": {
       "pickInstances": "Pick the SQL Server instances to see how many databases match.",
@@ -3035,7 +3036,7 @@
       "remove": "Remove",
       "removeFor": "Remove {{name}} from the farm",
       "removeTitle": "Remove {{name}} from the farm?",
-      "removeBody": "Only the membership is removed. The device, its bindings and its history stay as they are.",
+      "removeBody": "Only the membership is removed. The device, its template links and its history stay as they are.",
       "removeDo": "Remove from the farm",
       "notice": {
         "new": "{{server}} reports this farm but is not a member: confirm it below.",
@@ -3044,9 +3045,9 @@
       "manualOnly": "The farm identity could not be read: servers are added by hand and changes are not noticed.",
       "membersOpen": "Confirm servers…",
       "membersTitle": "Servers of {{name}}",
-      "membersNone": "No server to confirm yet. Add servers by name above, or bind SharePoint Server to the servers first.",
+      "membersNone": "No server to confirm yet. Add servers by name above, or link SharePoint Server to the servers first.",
       "membersDone": "Linked {{linked}}, created {{created}}, skipped {{skipped}}.",
-      "webAppsNone": "No web application is checked. Add them in the binding's parameters.",
+      "webAppsNone": "No web application is checked. Add them in the template link's parameters.",
       "ms": "{{ms}} ms",
       "msNone": "no answer time",
       "health": "health score {{n}} / 10",
@@ -3060,7 +3061,7 @@
       "certsNone": "No certificate read yet.",
       "certLimits": "Yellow within {{warning}} days, red within {{down}} days:",
       "sqlNone": "No SQL Server instance linked: content databases cannot be shown.",
-      "sqlMissing": "A linked SQL Server instance binding no longer exists. Remove it in the binding's parameters.",
+      "sqlMissing": "A SQL Server instance template link it names no longer exists. Remove it in the template link's parameters.",
       "cdb": "Content databases",
       "cdbCount_one": "{{n}} content database",
       "cdbCount_other": "{{n}} content databases",
@@ -3086,7 +3087,7 @@
       "title": "SharePoint server",
       "status": "Status",
       "notRead": "Not read yet.",
-      "noViews": "This binding has no views to show.",
+      "noViews": "This template link has no views to show.",
       "shown": "Showing {{shown}} of {{total}}.",
       "openViews": "All rows in the Views tab",
       "view": {
@@ -3178,7 +3179,7 @@
     "help": "Also finds devices, VMs, Windows servers and AWS resources by IP address or by name.",
     "devices": "Devices",
     "vsphere": "VMs and ESXi hosts",
-    "cloud": "AWS",
+    "cloud": "Cloud",
     "windowsServer": "Windows server",
     "type": {
       "vm": "VM",

@@ -78,7 +78,9 @@ function Subject({ sensorId }: { sensorId: number }) {
           {s.status_message && (
             <>
               {' · '}
-              <bdi dir="auto">{localize(s.status_message)}</bdi>
+              <bdi dir="auto">
+                {localize(s.status_message, s.status_message_l10n, s.status_message_code)}
+              </bdi>
             </>
           )}
         </span>

@@ -162,7 +162,7 @@ class LinuxSession:
             self._facts["ssh_host_key"] = {**info, "changed": True}
             raise CollectFailure(
                 f"The SSH host key changed ({info.get('algorithm')} {info.get('fingerprint')}); "
-                "accept the new key on Config backups",
+                "accept the new key on the device page or on Config backups",
                 step="host_key",
                 cls="host_key_changed",
             ) from None

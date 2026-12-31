@@ -267,6 +267,7 @@ export function Card({
   className,
   bodyClassName,
   anchor,
+  keepTitleWords,
 }: {
   title?: ReactNode;
   actions?: ReactNode;
@@ -275,6 +276,8 @@ export function Card({
   bodyClassName?: string;
   /** `data-anchor` for in-page links (e.g. the Settings search). */
   anchor?: string;
+  /** [1.11 F] the title keeps its longest word whole; wide actions wrap below it on a phone */
+  keepTitleWords?: boolean;
 }) {
   return (
     <section
@@ -288,7 +291,16 @@ export function Card({
     >
       {(title || actions) && (
         <header className="flex min-h-[56px] flex-wrap items-center justify-between gap-2.5 px-[22px] pb-2 pt-4">
-          <h2 className="min-w-0 flex-1 text-[17px] font-semibold leading-snug">{title}</h2>
+          {/* [1.11 F] keepTitleWords: the title never gets narrower than its longest word (a long
+              word overlapped the actions at 390 px); the actions wrap to the next line instead */}
+          <h2
+            className={cx(
+              keepTitleWords ? 'min-w-min' : 'min-w-0',
+              'flex-1 text-[17px] font-semibold leading-snug',
+            )}
+          >
+            {title}
+          </h2>
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
       )}

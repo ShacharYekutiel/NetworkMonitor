@@ -24,6 +24,7 @@ from typing import Any
 from sqlalchemy import text
 
 from netmon.poller.types import CheckContext, CheckResult
+from netmon.services import status_codes
 
 TYPE = "cloud_resource_state"
 FEATURE = "cloud_inventory"
@@ -101,18 +102,20 @@ async def run(ctx: CheckContext) -> CheckResult:
         ).scalar()
     if row is None:
         return CheckResult(
-            False, f"{rid} was not found in cloud account {account}", values={"available": 0.0}
+            False,
+            status_codes.text("cloud_not_found", resource=rid, account=account),
+            values={"available": 0.0},
         )
     label = f"{row['name']} ({rid})" if row["name"] else rid
     if row["deleted_at"] is not None:
         return CheckResult(
-            False, f"{label} was deleted: no longer in cloud account {account}",
+            False, status_codes.text("cloud_deleted_gone", label=label, account=account),
             values={"available": 0.0},
         )  # fmt: skip
     state = str(row["state"] or "unknown")
     if state in deleted_states(provider, rtype):
         return CheckResult(
-            False, f"{label}: {state} (deleted or being deleted in cloud account {account})",
+            False, status_codes.text("cloud_deleting", label=label, state=state, account=account),
             values={"available": 0.0},
         )  # fmt: skip
     up = state == up_state

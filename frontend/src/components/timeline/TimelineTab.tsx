@@ -29,7 +29,7 @@ function ItemText({ it }: { it: TimelineItem }) {
           {it.old_status && <span className="text-ink-subtle rtl:rotate-180">→</span>}
           {it.status && <StatusBadge status={it.status} />}
           <bdi dir="auto" className="text-ink-muted">
-            {localize(it.message)}
+            {localize(it.message, null, it.message_code)}
           </bdi>
         </span>
       );
@@ -65,7 +65,7 @@ function ItemText({ it }: { it: TimelineItem }) {
       return (
         <span>
           {it.sensor_name && <span className="me-1 font-medium">{it.sensor_name}:</span>}
-          <bdi dir="auto">{localize(it.message)}</bdi>
+          <bdi dir="auto">{localize(it.message, null, it.message_code)}</bdi>
           {it.actor && (
             <span className="ms-2 text-xs text-ink-muted">
               {t('timeline.by', { actor: it.actor })}

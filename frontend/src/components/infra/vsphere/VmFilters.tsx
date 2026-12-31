@@ -111,6 +111,10 @@ function RefPicker({
   const id = `vm-filter-${kind}`;
   const listId = `${id}-list`;
   const shownName = value ? (name ?? (picked?.ref === value ? picked.name : null) ?? value) : '';
+  // the close a blur schedules (so a press on an option still lands) is cancelled by a new focus:
+  // a field left and entered again within the delay keeps its menu open
+  const blurClose = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(blurClose.current), []);
   const choose = (o: { ref: string; name: string; binding_id: number }) => {
     setPicked(o);
     onChange(o.ref, o.binding_id);
@@ -132,11 +136,15 @@ function RefPicker({
           value={open ? draft : shownName}
           placeholder={ti(kind === 'host' ? 's1.f.allHosts' : 's1.f.allClusters')}
           onFocus={() => {
+            clearTimeout(blurClose.current);
             setDraft('');
             setActive(0);
             setOpen(true);
           }}
-          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          onBlur={() => {
+            clearTimeout(blurClose.current);
+            blurClose.current = setTimeout(() => setOpen(false), 150);
+          }}
           onChange={(e) => {
             setDraft(e.target.value);
             setActive(0);

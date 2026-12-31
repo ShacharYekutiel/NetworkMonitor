@@ -347,7 +347,7 @@ describe('[infra-S3] S3-F2 bind dialog winrm block', () => {
     const dlg = await openPreview();
     const acc = await within(dlg).findByTestId('winrm-bind-accept');
     expect(within(acc).getByTestId('winrm-bind-blocked-note')).toHaveTextContent(
-      'Not accepted: the binding is created blocked.',
+      'Not accepted: the template link is created blocked.',
     );
     expect(within(dlg).getByTestId('priv-note')).toHaveAttribute('data-note', 'uac_filtered');
     fireEvent.click(

@@ -89,11 +89,11 @@ export function SafetySummaryView({ s }: { s: SafetySummary }) {
         </p>
       )}
       {/* [1.11 stage D] the removed area switches are not "needed" any more */}
-      {s.features_required.some((f) => !isRetiredInfraFeature(f)) && (
+      {s.features_required.some((f) => !!f && !isRetiredInfraFeature(f)) && (
         <p className="m-0">
           {ti('f0.tpl.safety.features')}:{' '}
           {s.features_required
-            .filter((f) => !isRetiredInfraFeature(f))
+            .filter((f) => !!f && !isRetiredInfraFeature(f))
             .map(feature)
             .join(', ')}
         </p>

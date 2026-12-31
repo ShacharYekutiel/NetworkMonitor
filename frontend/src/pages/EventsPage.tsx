@@ -17,6 +17,7 @@ import {
   EventSource,
   eventEntity,
   StatusTransition,
+  UpgradeEventLink,
   useEventMessage,
   useEventTitle,
 } from '../components/EventList';
@@ -199,6 +200,7 @@ function EventEntry({
         ) : (
           message(ev)
         )}
+        <UpgradeEventLink ev={ev} />
       </span>
     </TimelineEntry>
   );

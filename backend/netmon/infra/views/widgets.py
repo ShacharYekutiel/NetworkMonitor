@@ -29,6 +29,8 @@ from sqlalchemy import text
 
 from netmon.dashboards.data.engine import WidgetCtx, WidgetProblem, not_found, result
 from netmon.infra.views import engine
+from netmon.services import status_codes
+from netmon.services.status_codes import code_of
 
 VIEW_SETTING = "infra_view_max_rows"
 # the selector-table defaults the validator fills for a table (data-model § Options `table`);
@@ -413,6 +415,7 @@ async def view_status_list(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any]:
                 "name": m[0],
                 "status": r["status"],
                 "message": m[2].status_message,
+                **status_codes.field("message_code", code_of(m[2].status_message)),  # [1.11 F]
                 "since": r["since"],
                 "_since": m[2].last_status_change_at,
                 "acknowledged": bool(m[2].acked),

@@ -600,17 +600,17 @@ def test_import_warnings_l10n_counts() -> None:
             "he": "רכיב אחד משתמש בתבניות שאינן מותקנות כאן",
         },
         {
-            "en": "1 widget needs an infrastructure feature that is OFF",
-            "he": "רכיב אחד דורש תכונת תשתית כבויה",
+            "en": "1 widget needs a feature that is OFF (Settings › Features)",
+            "he": "רכיב אחד דורש תכונה כבויה (הגדרות › תכונות)",
         },
     ]
     assert [w["he"] for w in case(2, 2, 2)] == [
         "שני רכיבים משתמשים בשיוכי תבנית שלא נמצאה להם התאמה",
         "שני רכיבים משתמשים בתבניות שאינן מותקנות כאן",
-        "שני רכיבים דורשים תכונת תשתית כבויה",
+        "שני רכיבים דורשים תכונה כבויה (הגדרות › תכונות)",
     ]
     assert [w["en"] for w in case(2, 0, 11)] == [
         "2 widgets use bindings that could not be matched",
-        "11 widgets need an infrastructure feature that is OFF",
+        "11 widgets need a feature that is OFF (Settings › Features)",
     ]
     assert [w["he"] for w in case(0, 11, 0)] == ["11 רכיבים משתמשים בתבניות שאינן מותקנות כאן"]

@@ -34,6 +34,12 @@ DEFAULTS: dict[str, Any] = {
     "flow_records_enabled": False,
     "flow_records_retention_hours": 24,
     "flow_records_max_per_day": 10_000_000,
+    # [1.11 F] the largest `limit` the top lists and the series accept (`/api/flows/top/*`,
+    # `/api/flows/series`; design-1.11 §9, the no-hard-ceilings rule: was a fixed `le=100`). Default
+    # 100 = the old bound, so nothing changes; the answers are read from the per-minute summaries,
+    # which keep at most `flow_top_conversations` (≤ 5000) rows per minute, so a larger limit than
+    # that returns no more rows: the range ends there.
+    "flow_top_limit_max": 100,
 }
 KEYS = tuple(DEFAULTS)
 RETENTION_KEYS = (
@@ -51,6 +57,8 @@ RUNTIME_KEYS = (
     "flow_records_enabled",  # [1.11 stage I]
     "flow_records_max_per_day",
 )
+# [1.11 F] the setting's range (`PUT /api/settings`): see DEFAULTS
+TOP_LIMIT_RANGE = (10, 5000)
 
 
 class AppOverride(BaseModel):
@@ -82,6 +90,7 @@ class FlowSettingsMixin(BaseModel):
     flow_records_enabled: bool | None = None  # [1.11 stage I] H11
     flow_records_retention_hours: int | None = Field(default=None, ge=1, le=720)
     flow_records_max_per_day: int | None = Field(default=None, ge=10_000, le=1_000_000_000)
+    flow_top_limit_max: int | None = Field(default=None, ge=10, le=5000)  # [1.11 F]
 
 
 def values_of(stored: dict[str, Any]) -> dict[str, Any]:

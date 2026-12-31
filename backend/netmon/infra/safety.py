@@ -104,6 +104,11 @@ def summary(
         "hosts": "bound_device_only",
         "by_reference": by_reference,
         "user_sql": user_sql,
-        "features_required": [feature] if feature and feature not in RETIRED_FEATURES else [],
+        # [1.11 F] plus the collector switch (stage E `requires.collector`), which is one
+        "features_required": [
+            f
+            for f in (feature, requires.get("collector"))
+            if isinstance(f, str) and f and f not in RETIRED_FEATURES
+        ],
         "warnings": warnings,
     }

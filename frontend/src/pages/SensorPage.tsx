@@ -214,6 +214,7 @@ export function SensorPage() {
                 <StatusMessage
                   message={s.status_message}
                   l10n={s.status_message_l10n}
+                  code={s.status_message_code}
                   status={s.status}
                   deviceId={s.device_id}
                   className="font-medium text-ink"

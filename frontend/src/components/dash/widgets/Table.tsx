@@ -58,7 +58,7 @@ function Cell({ col, r, kiosk, now }: { col: string; r: TableRow; kiosk?: boolea
     case 'message':
       return (
         <span dir="auto" className="text-ink-muted">
-          {localize(r.message)}
+          {localize(r.message, null, r.message_code)}
         </span>
       );
     case 'address':

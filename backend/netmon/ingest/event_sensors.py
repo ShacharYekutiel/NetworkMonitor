@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from netmon.ingest.rules import IF_INDEX_OID, Rule, in_scope, sort_rules, unsafe_rule_patterns
 from netmon.models import Device, Event, Sensor, SensorChannel
 from netmon.services import events as events_svc
+from netmon.services import status_codes
 from netmon.services.serialize import iso
 
 if TYPE_CHECKING:
@@ -348,6 +349,9 @@ class EventSensors:
             "device_id": sensor.device_id,
             "status": sensor.status,
             "status_message": sensor.status_message,
+            **status_codes.field(
+                "status_message_code", status_codes.sensor_code(sensor)
+            ),  # [1.11 F]
             "last_check_at": iso(now),
             "status_changed": ev is not None,
             "acknowledged": sensor.ack_at is not None,

@@ -2,6 +2,7 @@
 // Paths, fields and error codes are exactly the contract's; nothing here is invented.
 import { api, buildUrl, parseError, ApiError, type Query } from './client';
 import type { Status, StatusCounts } from './types';
+import type { MessageCode } from '../lib/statusMessages';
 
 // ---------------------------------------------------------------------------------------------
 // Definition document (data-model § [dash-D1] Definition; the API returns the normalised form)
@@ -197,6 +198,8 @@ export type WidgetSensorRef = {
   device_name: string;
   status: Status;
   status_message: string;
+  /** [1.11 F] the stable code of a system message */
+  status_message_code?: MessageCode | null;
   acknowledged: boolean;
   in_maintenance: boolean;
 };
@@ -259,6 +262,7 @@ export type StatusListRow = {
   name: string;
   status: Status;
   message: string;
+  message_code?: MessageCode | null; // [1.11 F]
   since: string | null;
   acknowledged: boolean;
   device_id: number | null;
@@ -289,6 +293,7 @@ export type TableRow = {
   value: { channel: string; value: number | string | null; unit: string } | null;
   since: string | null;
   message: string;
+  message_code?: MessageCode | null; // [1.11 F]
   address: string | null;
   /** [infra-S3] a copy of a for_each sensor: its list item id */
   item_id?: string | null;

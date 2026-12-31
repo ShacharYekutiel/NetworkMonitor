@@ -75,7 +75,7 @@ describe('IncludedList', () => {
       ],
     });
     render(<IncludedList tpl={svc} all={[]} />);
-    expect(screen.getByText(/bound as a child binding/)).toBeTruthy();
+    expect(screen.getByText(/linked as a child, with this template/)).toBeTruthy();
   });
 
   it('treeEntries: the parent and every included template (the ports section reads it)', () => {

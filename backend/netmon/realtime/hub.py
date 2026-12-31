@@ -434,6 +434,13 @@ class Hub:
     def broadcast(self, type_: str, data: dict[str, Any], admin_only: bool = False) -> None:
         """Send to every socket; `admin_only` messages (discovery.*) only to admin sockets
         (the role at connect time; a role change closes the socket)."""
+        if type_ == "sensor.update" and "status_message_code" not in data:
+            # [1.11 F] a live sensor update carries the stable code of a system message (the
+            # writers that know the sensor type add it; any-sensor texts here). No code, no key:
+            # a frame with no system text stays exactly as in 1.10.
+            from netmon.services.status_codes import code_of, field
+
+            data = {**data, **field("status_message_code", code_of(data.get("status_message")))}
         for q in self.listeners:
             with contextlib.suppress(asyncio.QueueFull):
                 q.put_nowait({"type": type_, "data": data, "admin_only": admin_only})

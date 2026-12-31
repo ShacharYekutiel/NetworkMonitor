@@ -40,6 +40,76 @@ REASONS: dict[str, Reason] = {
     # the collection-status sensor
     "some_failed": Reason("Some queries failed: {queries}", "חלק מהשאילתות נכשלו: {queries}"),
 }
+# [1.11 F] the own texts of the stage E collectors (SSH, Redfish, IPMI) inside the parentheses:
+# translated too (a target's own answer, e.g. a command's first output line, stays verbatim)
+DETAILS: tuple[tuple[str, str], ...] = (
+    ("No IPMI credentials", "אין פרטי התחברות ל-IPMI"),
+    ("Collector not installed: ipmitool", "רכיב האיסוף לא מותקן: ipmitool"),
+    ("the BMC refused the login", "בקר ה-BMC דחה את ההתחברות"),
+    (
+        "the BMC does not offer this cipher suite (choose another one)",
+        "בקר ה-BMC לא מציע את חבילת ההצפנה הזאת (יש לבחור אחרת)",
+    ),
+    (
+        "the BMC account may not run this read command",
+        "לחשבון ב-BMC אין הרשאה להריץ את פקודת הקריאה הזאת",
+    ),
+    (
+        "no RMCP+ session (a wrong user name or password, a cipher suite the BMC does not offer, "
+        "IPMI over LAN off, or no answer)",
+        "אין חיבור RMCP+‎ (שם משתמש או סיסמה שגויים, חבילת הצפנה שה-BMC לא מציע, IPMI over LAN "
+        "כבוי, או שאין תשובה)",
+    ),
+    ("the BMC does not support this command", "בקר ה-BMC לא תומך בפקודה הזאת"),
+    ("no answer from the BMC", "אין תשובה מבקר ה-BMC"),
+    ("ipmitool failed", "ipmitool נכשל"),
+    ("no answer within {seconds} s", "אין תשובה בתוך {seconds} שניות"),
+    ("the answer is larger than {bytes} bytes", "התשובה גדולה מ-{bytes} בתים"),
+    ("the output is larger than {bytes} bytes", "הפלט גדול מ-{bytes} בתים"),
+    ("No usable SSH credentials", "אין פרטי התחברות SSH שאפשר להשתמש בהם"),
+    ("No SSH key or password", "אין מפתח SSH או סיסמה"),
+    (
+        "The SSH host key cannot be checked here (no pin context)",
+        "אי אפשר לבדוק כאן את מפתח המארח של SSH (אין מפתח מוצמד לבדיקה)",
+    ),
+    ("The SSH private key cannot be read", "אי אפשר לקרוא את המפתח הפרטי של SSH"),
+    (
+        "The SSH host key changed ({key}); accept the new key on the device page or on Config "
+        "backups",
+        "מפתח המארח של SSH השתנה ({key}); אפשר לאשר את המפתח החדש בדף ההתקן או בגיבויי התצורה",
+    ),
+    ("SSH login refused", "ההתחברות ב-SSH נדחתה"),
+    ("No SSH answer from {address}", "אין תשובת SSH מ-{address}"),
+    ("Connection refused by {address}", "החיבור נדחה על ידי {address}"),
+    ("Cannot connect over SSH: {error}", "אי אפשר להתחבר ב-SSH: {error}"),
+    ("The Redfish session is not open", "חיבור ה-Redfish לא פתוח"),
+    ("the BMC refused the login (401)", "בקר ה-BMC דחה את ההתחברות (401)"),
+    ("the BMC's account may not read this (403)", "לחשבון ב-BMC אין הרשאה לקרוא את זה (403)"),
+    ("{path} is not on this BMC (404)", "{path} לא קיים בבקר ה-BMC הזה (404)"),
+    ("{path}: not a JSON answer", "{path}: התשובה אינה JSON"),
+    ("{path}: not a JSON object", "{path}: התשובה אינה אובייקט JSON"),
+    ("cannot connect: {error}", "אי אפשר להתחבר: {error}"),
+)
+
+
+def _detail_rx(en: str) -> re.Pattern[str]:
+    parts = re.split(r"\{(\w+)\}", en)
+    rx = "".join(re.escape(p) if i % 2 == 0 else f"(?P<{p}>.+?)" for i, p in enumerate(parts))
+    return re.compile(f"^{rx}$", re.S)
+
+
+_DETAILS = [(_detail_rx(en), he) for en, he in DETAILS]
+
+
+def detail_he(detail: str) -> str:
+    """[1.11 F] a stage E collector's own text in Hebrew, else the detail as it is."""
+    for rx, he in _DETAILS:
+        m = rx.match(detail)
+        if m is not None:
+            return he.format(**m.groupdict())
+    return detail
+
+
 NEW_INSTANCE = Reason(
     "New instance, confirming at the next collection: ", "פריט חדש, יאומת באיסוף הבא: "
 )
@@ -68,7 +138,7 @@ def _he(message: str, depth: int = 0) -> str | None:
         g = {k: v for k, v in m.groupdict().items() if k != "detail"}
         out = r.he.format(**g)
         if m.groupdict().get("detail") is not None:
-            out += f" ({m.group('detail')})"
+            out += f" ({detail_he(m.group('detail'))})"
         return out
     return None
 

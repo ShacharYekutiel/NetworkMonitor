@@ -16,6 +16,8 @@ from typing import Any
 
 from sqlalchemy import text
 
+from netmon.services import status_codes
+from netmon.services.status_codes import code_of
 from netmon.dashboards.data.engine import WidgetCtx, result
 from netmon.services.serialize import iso
 
@@ -291,6 +293,14 @@ async def status_list_widget(ctx: WidgetCtx, w: dict[str, Any]) -> dict[str, Any
             "name": i.name,
             "status": i.status,
             "message": detail[i.id].status_message if i.id in detail else None,
+            # [1.11 F] the stable code of a system message (api.md § [1.11 F] "Message codes")
+            **status_codes.field(
+                "message_code",
+                code_of(
+                    detail[i.id].status_message if i.id in detail else None,
+                    (ctx.inv.sensors.get(i.id) or {}).get("type"),
+                ),
+            ),
             "since": iso(since(i)),
             "acknowledged": i.acknowledged,
             "device_id": i.device_id,

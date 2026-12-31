@@ -7,7 +7,7 @@ and collection are exactly as before until an administrator turns one on. Contra
 
 ## Turning a collector on
 
-Settings › Features › Infrastructure and dashboards: turn on **Server and hardware collectors**, then the collector
+Settings › Features › Dashboards, cloud and server collectors: turn on **Server and hardware collectors**, then the collector
 you need under it. Then link its template to the device (device kind: hypervisor for Hyper-V, server or VM for
 Linux, BMC for Redfish and IPMI) and give the device a credential:
 
@@ -16,7 +16,7 @@ Linux, BMC for Redfish and IPMI) and give the device a credential:
   checked against a real Hyper-V host in this build (simulator only).
 - **Linux**: the device's SSH credential (the same one config backup uses): a key (recommended) or a password. The
   account needs no sudo; every command only reads `/proc`, `/etc/os-release`, `df` and `systemctl list-units`. The
-  host key is pinned on first use and a changed key is refused (accept it on Config backups).
+  host key is pinned on first use and a changed key is refused (accept the new key on the device page or on Config backups).
 - **Redfish**: an HTTPS API credential with the *ReadOnly* role.
 - **IPMI**: a new IPMI credential (user at privilege level *User*, cipher suite 17 unless the BMC is older). IPMI's
   security is weaker than Redfish's: prefer Redfish where the BMC offers it.
@@ -49,13 +49,13 @@ Nothing to undo. An IPMI credential, if one was made, stays stored (encrypted) a
 
 ## הפעלת אוסף
 
-הגדרות › תכונות › תשתיות ולוחות מחוונים: הפעילו את **אוספי שרתים וחומרה**, ואז את האוסף הדרוש מתחתיו. קשרו את
+הגדרות › תכונות › לוחות מחוונים, ענן ואוספי שרתים: הפעילו את **אוספי שרתים וחומרה**, ואז את האוסף הדרוש מתחתיו. קשרו את
 התבנית שלו להתקן (סוג ההתקן: hypervisor ל-Hyper-V, שרת או VM ל-Linux, ‏BMC ל-Redfish ול-IPMI) ותנו להתקן פרטי גישה:
 
 - **Hyper-V**: פרטי גישה של WinRM עם הרשאת קריאה במרחב ה-WMI ‏`root/virtualization/v2` ‏(ניתנת ל-*Hyper-V
   Administrators*, או כהרשאת מרחב) ו-*Performance Monitor Users* למוני הביצועים. לא נבדק מול שרת Hyper-V אמיתי בגרסה זו.
 - **Linux**: פרטי ה-SSH של ההתקן (אותם שגיבוי התצורה משתמש בהם): מפתח (מומלץ) או סיסמה. אין צורך ב-sudo; כל פקודה רק
-  קוראת. מפתח השרת ננעל בשימוש הראשון ומפתח שהשתנה נדחה (אישור המפתח החדש בגיבויי תצורה).
+  קוראת. מפתח השרת ננעל בשימוש הראשון ומפתח שהשתנה נדחה (אישור המפתח החדש בדף ההתקן או בגיבויי תצורה).
 - **Redfish**: פרטי גישה של HTTPS API עם התפקיד *ReadOnly*.
 - **IPMI**: פרטי גישה חדשים מסוג IPMI ‏(משתמש ברמת הרשאה *User*, חבילת הצפנה 17 אלא אם ה-BMC ישן). האבטחה של IPMI
   חלשה מזו של Redfish: העדיפו Redfish כשה-BMC תומך בו.

@@ -7707,7 +7707,7 @@ deep links and wins over the preference; choosing a tab writes the preference an
 
 #### IT.3.12 Templates page additions
 
-**Infrastructure protections in Settings.** Settings › Features › "Infrastructure and dashboards" gains a subheading
+**Infrastructure protections in Settings.** Settings › Features › "Dashboards, cloud and server collectors" (1.10: "Infrastructure and dashboards") gains a subheading
 **"Protections"** (shown while any `infra_*` toggle is ON) with switches: `infra_user_sql_allowed` (OFF) — warning
 text: "Allows imported and admin-written templates to send their own SQL statements to monitored databases.
 NetworkMonitor checks that a statement looks read-only, but that check is not a guarantee: the real control is the
@@ -11507,6 +11507,36 @@ privileges, so the Docker runner uses the `rlimit` / `subreaper` modes; the runn
 
 `docs/dev/infra-s8-plan.md` (NL table; S8-01…09, S8-M, S8-D1…D5, S8-F1…F4, S8-Q0…Q6, S8-AR0, S8-AR). Migration
 **`infra_custom_scripts`** (provisional: the next free number, after 1.10.0's `0043_aws_connections` and `0044_aws_inventory`; numbers are taken in the order migrations land, so Flow Logs takes the next free one when it lands).
+
+## [1.11 stages A–D, H7, F] One template model, discovery, fewer toggles, message codes
+
+Design and plan: design-1.11.md §1–§7; contract: api.md and data-model.md § "[1.11 stage A]" to "[1.11 stage D]",
+"[1.11 H7]" and "[1.11 F] Message codes". Migrations 0050–0054 (backfills batched by `NETMON_MIGRATION_BATCH_SIZE`;
+every downgrade exact, refused while 1.11-only data exists unless `NETMON_FORCE_DOWNGRADE=1`).
+
+- **Template links (stage A)** — `template_bindings` is the link table of both schemas (`schema`, `parent_link_id`,
+  `discovery`); a linked sensor carries `link_id`, `item_key` and `overrides` (`netmon/links/schema1.py`,
+  `schema2.py`, `keys.py`, `thresholds.py`: a NULL threshold follows the template). `origin` is still written
+  (dual-write) so a downgrade is exact. The upgrade report is `upgrade_reports` (`netmon/links/report.py`,
+  `GET /api/upgrade-report`, shown on the admin page `/upgrade-report`). In the UI the object is a "template link" (stage F); the API keeps `/api/bindings`.
+- **Device kind and the Templates tab (stage B)** — `devices.kind` / `kind_source` / `kind_detected`
+  (`netmon/links/kind.py`), the per-kind sensor catalogue (`links/catalog.py`, `sensor_kinds.py`) and the device's
+  links and the unlink that keeps, pauses or removes the sensors after a preview (`links/device_links.py`,
+  `api/template_links.py`); `links/guard.py` keeps every 1.10 ORM path seeing only the schema-2 rows.
+- **Discovery (stage C)** — `discovery_rules` / `discovered_objects` are the runtime record of SNMP table rows,
+  interfaces and schema-2 instance sets (`netmon/links/discovery/`); the 1.10 instance-set tables are kept in step
+  by statement triggers for a downgrade. Gone objects pause their sensors and are kept; removal after `keep_days`
+  is opt-in per rule (bounded by `discovery_keep_days_max`) and writes one event per removal.
+- **Fewer toggles (stage D)** — the area toggles are `RETIRED_FEATURES` (`services/features.py`: always on, their
+  rows kept for a downgrade); protections 13 → 8 with per-area `protection_exceptions` (`api/fewer_toggles.py`);
+  links held by the upgrade are `upgrade_records` (`infra/holds.py`); Exchange cmdlets are a
+  `sensor_risk_acceptances` row per sensor.
+- **Nested templates (H7)** — `include:` resolved at load and apply (`links/nested.py`); depth
+  `template_include_max_depth`; a removed include pauses and keeps the child link.
+- **Message codes (stage F)** — `services/status_codes.py` holds the system's own sensor / event texts with a stable
+  code; the serializers read the code back from the stored English text at answer time (no migration; rows from
+  1.10 get codes too), and the UI renders `statusMessages.<code>` (`frontend/src/lib/statusMessages.ts`) only while
+  its English equals the shown message. A backend test keeps the writers' constants, the registry and en.json equal.
 
 ## [1.11 stage G] More unification (credentials, LDAP list, add devices, connection health)
 

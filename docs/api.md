@@ -203,6 +203,7 @@ type Sensor = { id: number; device_id: number; device_name: string; group_id: nu
   name: string; type: SensorType; config: Record<string, unknown>; interval_s: number;
   enabled: boolean; status: Status; status_message: string;
   status_message_l10n?: L10n | null;   // ONTAP 9.12.1P5 round, finding 8: infra sensors only (below)
+  status_message_code?: MessageCode;   // [1.11 F] only when the message is a system text (§ [1.11 F] Message codes)
   last_check_at: string | null; last_status_change_at: string | null;
   stuck?: true; stuck_since?: string;  // [1.10.0] only while not checked for N intervals (§ Poll robustness)
   primary_channel: string; channels: Channel[]; sort_order: number;
@@ -2104,7 +2105,7 @@ type FlowStatus = { receivers: ReceiverStatus[];           // kinds "netflow" | 
   queue: number; queue_capacity: number; templates: number; rollup: "cagg" | "table" | null;
   storage_bytes: number | null };                          // admins only (pg_total_relation_size), else null
 type FlowQuery = { exporter_id?: number; device_id?: number; if_index?: number; direction?: "in" | "out";
-  since?: string; until?: string; limit?: number };        // limit 1–100, default 10; range ≤ 31 d (conversations ≤ 24 h)
+  since?: string; until?: string; limit?: number };        // limit 1–`flow_top_limit_max` (setting, default 100; [1.11 F] was a fixed 100; above it 422 naming the key), default 10; range ≤ 31 d (conversations ≤ 24 h)
 type FlowTopItem = { key: string;                          // ip / "tcp/443" / conversation key
   label: string;                                          // "10.0.0.9 (srv1.example.net)" / "https (tcp/443)"
   ip?: string; hostname?: string | null; device_id?: number | null;     // talkers
@@ -5964,7 +5965,7 @@ dashboard list is refetched on focus and on `config.changed` entity `dashboard`)
 ## [dash-D1] Dashboard builder
 
 **Turning the toggles on** (`dashboards`, `user_teams`, and later the `infra_*` toggles): Settings › Features gains a
-section **"Infrastructure and dashboards"** with one switch per toggle, OFF by default, written through
+section **"Dashboards, cloud and server collectors"** with one switch per toggle, OFF by default, written through
 `PUT /api/settings` (`feature_<name>_enabled`) and readable by every user in `GET /api/settings/public` `features`
 (the backend registry already lists them). The section is rendered by an infrastructure component from its own list
 (`INFRA_FEATURE_NAMES`), not by adding to the network line's `FEATURE_NAMES`; the network rows, their order and their
@@ -6237,7 +6238,7 @@ type DashboardImportPreview = { name: string; widget_count: number; digest: stri
   `templates` lists every referenced template with its state and widgets — so a widget scoped to a group or device
   (no binding ref at all) whose template is not installed here is reported too. `warnings` holds one count line per
   problem class ("3 widgets use bindings that could not be matched", "2 widgets use templates not installed here",
-  "1 widget needs an infrastructure feature that is OFF"); the D1 text "… not available" is removed. The import
+  "1 widget needs a feature that is OFF (Settings › Features)"); the D1 text "… not available" is removed. The import
   wizard shows, before apply, each affected widget by title with its problem. After apply nothing is hidden: an
   unresolved binding scope is stored as `0` and the widget renders `not_found` ("not found — edit or remove"); an
   unresolved binding-variable default becomes `null` (`misconfigured / variable_unset` until the viewer picks one);
@@ -9075,7 +9076,7 @@ The report of the upgrade to 1.11 (migration 0050). `404` when no report exists 
 | `protection_exceptions` | always empty until stage D |
 | `discovery` | `{rules, objects, sync_not_mapped}`: counts |
 
-Names and ids only; no configuration values or secrets. One `system` event (counts only) is written when there is something to report.
+Names and ids only; no configuration values or secrets. One `system` event (counts only) is written when there is something to report. [1.11 F] The UI shows the report on the admin page `/upgrade-report` (en / he; "No upgrade report" on `404`), linked from that event.
 | `device_kinds` | [1.11 stage B] `{ambiguous: {count, items}}`: devices whose two 1.10 fields contradicted each other; migration 0051 set their kind to `unknown`. Each item is `{device_id, device_name, infra_kind, device_class}` |
 
 ## [1.11 stage B] Sensor per service, one binding
@@ -9611,8 +9612,9 @@ being deleted in cloud account …)" or "… was not found in cloud account …"
 (`enabled = false`) only when it has no enabled sensor (a paused device discards its checks and counts as
 `paused`, which would hide the alert); a device with a sensor stays active. When the resource comes back the link
 is restored and its watching sensors are checked at once; a paused device stays paused for an admin to resume.
-Nothing is deleted. The events' `message_l10n` (`{en, he}`) is present for these cloud events, read back from the
-stored English (`netmon/cloud/texts.py`); the flow-log sources' state-change events keep no `message_l10n` (OFF-is-today).
+Nothing is deleted. These cloud events carry a `message_code` (`cloud_gone_paused`, `cloud_gone_kept`, `cloud_gone`,
+`cloud_back_paused`, `cloud_back`; § [1.11 F] Message codes), read back from the stored English with the templates of
+`netmon/cloud/texts.py`.
 
 **[1.11 cloud fixes] C**: turning the setting ON (`PUT /api/settings`, OFF → ON, while `cloud_inventory` is ON)
 queues a refresh of every enabled account at once — the "refresh now" queue of `POST /api/cloud/refresh`,
@@ -9827,6 +9829,101 @@ is reported like every inventory call, by its name (`status.regions.<region>.err
 the other types are refreshed and the stored VPN rows stay unchanged. The rendered inventory policy (`GET` /
 `POST /api/cloud/policy` `for: inventory`) lists the action. VPN connections are not drawn on the map
 (graph node kind `gateway` reserved); they are listed and searched.
+
+
+## [1.11 F] Message codes
+
+The system's own sensor status messages and event texts are stored in English, as before: `status_message`
+and `Event.message` are unchanged for every client, notification and export. Since 1.11 an answer that
+carries such a text also carries its **stable code**, so the UI shows it in the viewer's language (en / he):
+
+```ts
+type MessageCode = { code: string; params?: Record<string, string | number | MessageCode[]> };
+```
+
+- `Sensor.status_message_code` (`GET /api/sensors`, `/api/sensors/{id}`, the tree, `GET /api/groups/…`,
+  the WebSocket `sensor.update`, the template "replaces" rows, dashboard value / gauge widgets);
+- `Event.message_code` (`GET /api/events`, the device and sensor event lists) and `message_code` on the
+  device timeline's event items (`GET /api/devices/{id}/timeline`);
+- `message_code` on the home map's problem rows, dashboard status lists, tables, selectors and copies,
+  and the infrastructure object widgets.
+
+The key is **absent** when the message is not a system text (a check's own result such as "Timed out",
+or a target's own error): a network-only answer is exactly as in 1.10. The code is read back from the
+stored text when the answer is built (`netmon/services/status_codes.py`), so rows written by 1.10 or before
+show in Hebrew too; nothing is migrated. A text that names a sensor type (the 32-bit counter note, the
+blocked re-point, the cloud resource state) is coded only for that type. The UI uses the code only while its
+English rendering equals the shown message (a live update that changes the message first shows the message
+as it is). Codes (en text = the stored text; `{x}` = a parameter):
+
+- `sync_missing`: No longer present on the device
+- `sync_back`: Present on the device again
+- `apply_gone`: No longer present on the device: paused
+- `apply_back`: Present on the device again: resumed
+- `include_gone`: No longer included by its parent template: paused
+- `include_back`: Included by its parent template again: resumed
+- `area_switch_removed`: Paused: the area switch was removed in 1.11. Resume to collect
+- `binding_paused`: Template binding paused
+- `cmdlets_off`: Management cmdlets are off
+- `collector_off`: {collector} collector is off (Settings › Features)
+- `cluster_no_members`: No data yet: the cluster has no enabled member node to collect through
+- `condition_off`: Condition turned off
+- `if_wrap32`: 32-bit counters wrap faster than the poll interval at this speed, so no traffic rate is shown; use SNMP v2c/v3 (64-bit counters) or a shorter interval
+- `if_repoint_blocked`: Interface {name} is now ifIndex {new} on the device, but another sensor of the template link holds that ifIndex: this sensor stays on ifIndex {old} (no value until the other sensor moves or interface discovery re-points them)
+- `cloud_inventory_off`: The cloud inventory is OFF: no state to show
+- `cloud_unknown_type`: {provider} {type}: not a resource with a known state
+- `cloud_not_in_inventory`: {resource} is not in the cloud inventory of account {account}
+- `cloud_deleted`: {resource} was deleted
+- `cloud_not_found`: {resource} was not found in cloud account {account} (any row: no type)
+- `cloud_deleted_gone`: {label} was deleted: no longer in cloud account {account} (any row: no type)
+- `cloud_deleting`: {label}: {state} (deleted or being deleted in cloud account {account}) (any row: no type)
+- `cloud_state_tunnels_stale`: {label}: {state} (tunnels up: {up} of {total}) (may be out of date: the last inventory refresh could not read {noun}s)
+- `cloud_state_stale`: {label}: {state} (may be out of date: the last inventory refresh could not read {noun}s)
+- `cloud_state_tunnels`: {label}: {state} (tunnels up: {up} of {total})
+- `cloud_state`: {label}: {state}
+- `events_off`: Event alerts are turned off
+- `flap_off`: Port flapping detection is turned off
+- `cleared_by_admin`: Cleared by admin
+- `idle_trap`: Receiving traps
+- `idle_syslog`: Receiving syslog
+- `idle_port_flap`: No flapping ports
+- `idle_config_backup`: Configuration backup OK
+- `idle_new_mac`: No new devices
+- `config_backup_off`: Configuration backup is turned off
+- `newdev_off`: New-device alerts are turned off
+- `sync_summary`: Template {template} on {device}: {parts}
+- `part_renumbered`: {count} renumbered by the device (same sensor, new ifIndex)
+- `part_added`: {count} added
+- `part_missing`: {count} no longer present (paused)
+- `part_back`: {count} present again
+- `part_moved`: {count} followed their renumbered row ({names})
+- `interfaces_summary`: Interfaces of template {template} on {device}: {parts}
+- `include_summary`: Template {template} on {device}: {parts}
+- `part_not_included`: {template} is no longer included: {count} sensors paused and kept
+- `part_included_again`: {template} is included again: {count} sensors resumed
+- `upgrade_links` (kind `system`): Upgrade to {version}: {total} template links ({device_templates} device templates, {service_templates} service templates), {standalone} template sensors stay standalone, {paused} links paused. Nothing was started or stopped. Admins: see the upgrade report.
+- `upgrade_kinds` (kind `system`): Upgrade to {version}: {count} devices have a device kind that could not be decided (their discovered class and their server kind disagree); they show as unknown until a kind is chosen. Nothing was started or stopped. Admins: see the upgrade report.
+- `upgrade_protections` (kind `system`): Upgrade to {version}: the protections were merged (13 -> 8). {count} areas keep the setting they had because it was turned off: {areas}. Nothing was started or stopped. Admins: see Settings > Protections.
+- **[1.11 F] the cloud layer's events** (kind `system`; the templates, en and he, are written once in
+  `netmon/cloud/texts.py`, and the frontend's catalogue is checked against them in both languages):
+  `cloud_gone_paused`, `cloud_gone_kept`, `cloud_gone`, `cloud_back_paused`, `cloud_back` ("Cloud {cloud_type} {id}
+  is no longer in the inventory…"; `cloud_type` is a name the UI translates, `statusMessages.cloudType.*`);
+  `flow_source_ok`, `flow_source_error`, `flow_source_warning`, `flow_raw_budget`, `flow_raw_error` and
+  `flow_limit` ("Flow-log source '{name}' {parts}. Raise {key} ({value}).", whose one part is a `flow_limit_*`
+  code: `vpcs`, `enis`, `keys`, `partitions`, `list_pages`, `object_mb`, `lookback`, `decompressed_mb`,
+  `cwl_pages`, `cwl_tail`). The `flow_*` codes are present **only while `cloud_traffic` is ON**: with it OFF those
+  events read exactly as before (they can exist from an earlier run). The flow-log source Test's successful steps
+  carry `detail_l10n` (`{en, he}`) as the cloud Tests do.
+- `upgrade_holds_both` / `upgrade_holds_links` / `upgrade_holds_sensors` (kind `system`): Upgrade to {version}: the area switches were removed. {links} template links and {sensors} detached sensors / {links} template links / {sensors} detached sensors on {device} collected nothing in 1.10 (their area was off) and stay paused. Resume them to collect.
+
+`sync_summary`, `interfaces_summary` (kind `infra_sync`) and `include_summary` (kind `system`) carry
+`params.parts`: a list of `part_*` codes, joined with ", " (`include_summary`: "; "). A summary with any part
+that is not in the list gets no code. The `upgrade_*` codes are the upgrade's own events (migrations 0050,
+0051, 0053, written once); the UI links `upgrade_links` / `upgrade_kinds` to the upgrade report page
+(`/upgrade-report`, admins) and `upgrade_protections` to the protections on Settings › Features. `resource_type` and `collector` are names the UI translates too
+(`statusMessages.cloudNoun.*`, `statusMessages.collectorName.*`). The en / he texts are
+`frontend/src/i18n/locales/{en,he}.json` `statusMessages`; a backend test checks that the English equals the
+server's text for every code.
 
 ## [1.11 stage E] Server and hardware collectors (Hyper-V, Linux, Redfish, IPMI)
 

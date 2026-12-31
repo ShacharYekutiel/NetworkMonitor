@@ -368,7 +368,7 @@ const IPREVIEW: DashboardImportPreview = {
   warnings: [
     '2 widgets use bindings that could not be matched',
     '1 widget uses templates not installed here',
-    '1 widget needs an infrastructure feature that is OFF',
+    '1 widget needs a feature that is OFF (Settings › Features)',
   ],
 };
 
@@ -606,7 +606,7 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     expect(lines.map((x) => x.textContent)).toEqual([
       '2 וידג׳טים משתמשים בשיוכים שלא הותאמו',
       'וידג׳ט אחד משתמש בתבניות שלא מותקנות כאן',
-      '1 widget needs an infrastructure feature that is OFF',
+      '1 widget needs a feature that is OFF (Settings › Features)',
     ]);
     expect(lines[0].getAttribute('dir')).toBe('auto');
     await i18n.changeLanguage('en');
@@ -681,7 +681,7 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     const find = (await within(row).findByTestId('import-binding-find')) as HTMLSelectElement;
     await waitFor(() => expect(find.options.length).toBe(3));
     expect(within(row).queryByTestId('import-binding-device')).toBeNull();
-    expect(find.getAttribute('aria-label')).toBe('Or choose a binding of this template:');
+    expect(find.getAttribute('aria-label')).toBe('Or choose a link to this template:');
     expect(calls.find((c) => c.url.startsWith('/api/bindings?'))!.url).toContain(
       'template=qa_appliance',
     );

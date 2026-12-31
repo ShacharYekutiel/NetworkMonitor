@@ -102,11 +102,15 @@ test('column chooser: Alias + IP + Vendor persist after a reload (account)', asy
   const H = (c: string) => T(`ports.col.${c}`).toLowerCase();
   expect(await heads()).toEqual(expect.arrayContaining([H('alias'), H('ip'), H('vendor')]));
   expect(await heads()).not.toContain(H('rxtx'));
-  // [prefs] saved in the account (debounced)
-  await expect.poll(async () => ((await getPrefs(page))['ports.columns'] as { shown?: string[] } | undefined)?.shown ?? []).toContain('vendor');
-  const stored = ((await getPrefs(page))['ports.columns'] as { shown: string[] }).shown;
-  expect(stored).toEqual(expect.arrayContaining(['alias', 'ip', 'vendor']));
-  expect(stored).not.toContain('rxtx');
+  // [prefs] saved in the account (debounced, 300 ms): under load the four changes can reach the
+  // server in more than one save, so wait for the last one (all three shown, rxtx hidden)
+  const shown = async () => ((await getPrefs(page))['ports.columns'] as { shown?: string[] } | undefined)?.shown ?? [];
+  await expect
+    .poll(async () => {
+      const s = await shown();
+      return ['alias', 'ip', 'vendor'].every((c) => s.includes(c)) && !s.includes('rxtx');
+    })
+    .toBe(true);
   await page.reload();
   await expect(list(page)).toBeVisible();
   expect(await heads()).toEqual(expect.arrayContaining([H('alias'), H('ip'), H('vendor')]));

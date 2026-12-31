@@ -149,7 +149,7 @@ class CwlPoll:
                         src,
                         "cloud_traffic_cwl_max_pages",
                         fls.num(self.cfg, "cloud_traffic_cwl_max_pages"),
-                        "a 10-second slice needs more pages",
+                        "cwl_pages",
                     )
                     raise make("cwl_slice_too_large")
                 mid = a + max(MIN_SLICE_MS, (b - a) // 2)
@@ -245,7 +245,8 @@ class CwlPoll:
                 self.src,
                 "cloud_traffic_cwl_tail_max",
                 fls.num(self.cfg, "cloud_traffic_cwl_tail_max"),
-                f"dropped {dropped} ids from the CloudWatch Logs tail",
+                "cwl_tail",
+                n=dropped,
             )
         if prep.newest_end and (st.newest_end is None or prep.newest_end > st.newest_end):
             st.newest_end = prep.newest_end

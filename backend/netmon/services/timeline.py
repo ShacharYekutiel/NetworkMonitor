@@ -13,6 +13,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from netmon.ingest.query import encode_cursor
+from netmon.services import status_codes
 from netmon.services.serialize import iso
 
 KINDS = (
@@ -135,6 +136,8 @@ async def _events(
                 sensor_name=r.sensor_name,
                 message=r.message,
                 actor=actor,
+                # [1.11 F] the stable code of a system text (api.md § [1.11 F] Message codes)
+                **status_codes.field("message_code", status_codes.event_code(r.kind, r.message)),
             )
         )
     return out

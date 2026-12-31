@@ -76,6 +76,6 @@ describe('[infra-F0] binding variable picker', () => {
     fireEvent.change(sel, { target: { value: '7' } });
     await waitFor(() => expect(onChange).toHaveBeenCalledWith('app', 31));
     fireEvent.change(sel, { target: { value: '8' } });
-    expect(await screen.findByText('This device has no binding of this template.')).toBeTruthy();
+    expect(await screen.findByText('This device has no link to this template.')).toBeTruthy();
   });
 });

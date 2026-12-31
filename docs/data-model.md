@@ -3841,6 +3841,7 @@ length ≠ 41 → `invalid`.
 | `flow_raw_retention_hours` | int | 24 | 1–168 |
 | `flow_minute_retention_hours` | int | 48 | 24–336 (must exceed the cagg start_offset 6 h; ≥ 24 enforced) |
 | `flow_rollup_retention_days` | int | 30 | 7–400 |
+| `flow_top_limit_max` | int | 100 | 10–5000. **[1.11 F]** the largest `limit` of `/api/flows/top/*` and `/api/flows/series` (was a fixed 100). The lists are read from the per-minute summaries, which keep at most `flow_top_conversations` (≤ 5000) rows, so a larger bound would show nothing more |
 | `flow_app_overrides` | object[] | [] | ≤ 200 `{protocol, port, name}` |
 | `newdev_*` | | | § [3] New-device alerts |
 | `kerberos` | object | above | |
@@ -8050,7 +8051,7 @@ data; comparisons case-insensitive):
 ## [infra-F0] Settings keys (`GET/PUT /api/settings`, admin; code defaults, strict parsing)
 
 Every key is registered in `services/settings.py` and writable through `schemas/infra_settings.py` (task IT-X6,
-backend 2). "Where" = the place in the UI (Settings › Features › "Infrastructure and dashboards"): **Toggles** (the
+backend 2). "Where" = the place in the UI (Settings › Features › "Dashboards, cloud and server collectors"): **Toggles** (the
 feature switches), **Protections** (§ IT.3.12), **Limits and tuning** (a collapsed "Advanced" subsection below them,
 admins, each field with its reason as help text; task IT-X7, frontend). Adaptive defaults are computed at start-up and
 shown as "automatic (N)" until the admin sets a value; `null` in a PUT returns a key to automatic.

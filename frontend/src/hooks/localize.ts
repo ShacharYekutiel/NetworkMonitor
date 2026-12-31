@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { L10n } from '../api/types';
+import { codeText, type MessageCode } from '../lib/statusMessages';
 import {
   localizeMessage,
   namedValueMapsVersion,
@@ -17,8 +18,9 @@ import {
 export function useLocalizeMessage(): (
   message: string | null | undefined,
   l10n?: L10n | null,
+  code?: MessageCode | null,
 ) => string {
-  const { i18n } = useTranslation();
+  const { i18n, t } = useTranslation();
   const lang = i18n.language;
   const version = useSyncExternalStore(
     subscribeNamedValueMaps,
@@ -27,9 +29,12 @@ export function useLocalizeMessage(): (
   );
   return useMemo(() => {
     void version; // a new function when the maps change
-    return (message: string | null | undefined, l10n?: L10n | null) =>
+    const en = i18n.getFixedT('en');
+    // [1.11 F] a system text by its stable code first (lib/statusMessages), else as before
+    return (message: string | null | undefined, l10n?: L10n | null, code?: MessageCode | null) =>
+      codeText(t, en, message, code, i18n.dir(lang) === 'rtl') ??
       localizeMessage(withL10n(message, l10n, lang), lang);
-  }, [lang, version]);
+  }, [lang, version, t, i18n]);
 }
 
 /**

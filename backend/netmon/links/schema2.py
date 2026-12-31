@@ -20,7 +20,31 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("netmon.links")
 
+# [1.11 F] Never waits, in the lock order of every binding write (the binding root, then its
+# sensors by ascending id; netmon.infra.inventory.locks): the schema-2 bindings FOR KEY SHARE
+# (what the link_id foreign key check takes anyway) SKIP LOCKED, so a binding an unbind holds is
+# left for the next reload; then their unlinked sensors FOR UPDATE SKIP LOCKED, so two reloads at
+# once (or a sensor a writer holds) never wait on each other. Only the locked rows are updated;
+# the ranking still counts every unlinked sensor, so a skipped lowest id keeps its item key for
+# the next reload and a duplicate is never linked in its place. (Without this, two reloads at
+# once deadlocked with each other and with DELETE /api/bindings, a 500; e2e i33 on PostgreSQL.)
 LINK_PENDING_SQL = f"""
+WITH lb AS (
+    SELECT b.id FROM template_bindings b
+    WHERE b.schema = 2 AND EXISTS (
+        SELECT 1 FROM sensors s
+        WHERE s.link_id IS NULL AND jsonb_typeof(s.config->'binding_id') = 'number'
+          AND s.config->>'binding_id' = b.id::text
+    )
+    ORDER BY b.id
+    FOR KEY SHARE SKIP LOCKED
+), mine AS (
+    SELECT s.id FROM sensors s
+    WHERE s.link_id IS NULL AND jsonb_typeof(s.config->'binding_id') = 'number'
+      AND s.config->>'binding_id' IN (SELECT id::text FROM lb)
+    ORDER BY s.id
+    FOR UPDATE OF s SKIP LOCKED
+)
 UPDATE sensors t SET link_id = x.link_id, item_key = x.item_key
 FROM (
     SELECT s.id, b.id AS link_id, {SCHEMA2_ITEM_KEY_SQL} AS item_key,
@@ -29,7 +53,7 @@ FROM (
     JOIN template_bindings b ON b.schema = 2 AND b.id::text = s.config->>'binding_id'
     WHERE s.link_id IS NULL AND jsonb_typeof(s.config->'binding_id') = 'number'
 ) x
-WHERE t.id = x.id AND x.rn = 1
+WHERE t.id = x.id AND x.rn = 1 AND t.id IN (SELECT id FROM mine)
   AND NOT EXISTS (
       SELECT 1 FROM sensors o WHERE o.link_id = x.link_id AND o.item_key = x.item_key
   )

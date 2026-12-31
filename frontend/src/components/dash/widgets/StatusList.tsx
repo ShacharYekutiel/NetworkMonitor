@@ -74,7 +74,7 @@ export function StatusListWidget({
               </span>
               {r.message && (
                 <span dir="auto" className="truncate text-[13px] text-ink-muted">
-                  {localize(r.message)}
+                  {localize(r.message, null, r.message_code)}
                 </span>
               )}
             </span>

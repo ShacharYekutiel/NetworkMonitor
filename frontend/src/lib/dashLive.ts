@@ -24,6 +24,7 @@ import type {
 } from '../api/dashboards';
 import type { DashboardDefinition, DashWidget } from '../api/dashboards';
 import type { Status } from '../api/types';
+import type { MessageCode } from './statusMessages';
 
 /** The WebSocket message type (a protocol name, not an i18n key: backticks keep it out of that check). */
 export const INFRA_INSTANCES = `infra.instances` as const;
@@ -33,6 +34,7 @@ export type SensorFrame = {
   device_id: number;
   status: Status;
   status_message: string;
+  status_message_code?: MessageCode | null; // [1.11 F]
   status_changed: boolean;
   channels: { key: string; value: number | null; status: string }[];
   acknowledged?: boolean;
@@ -97,6 +99,7 @@ function patchValue<T extends SensorValuePayload | GaugePayload>(
       ...p.sensor,
       status: f.status,
       status_message: f.status_message,
+      status_message_code: f.status_message_code ?? null,
       ...ackOf(f),
     },
     channel: c ? { ...p.channel, value: c.value, status: c.status as Status } : p.channel,
@@ -254,6 +257,7 @@ export function applyFrame(
                       ...i,
                       status: f.status,
                       message: f.status_message,
+                      message_code: f.status_message_code ?? null,
                       ...(f.status_changed ? { since: frame.ts } : {}),
                       ...ackOf(f),
                     }
@@ -280,6 +284,7 @@ export function applyFrame(
                 ...i,
                 status: f.status,
                 message: f.status_message,
+                message_code: f.status_message_code ?? null,
                 ...(f.status_changed ? { since: frame.ts } : {}),
                 value: c && i.value ? { ...i.value, value: c.value } : i.value,
               };
