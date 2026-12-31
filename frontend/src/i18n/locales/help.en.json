@@ -525,5 +525,8 @@
     "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
     "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
     "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
+  },
+  "links": {
+    "instanceSet": "The template's list of instances to choose from (for example databases or virtual machines). Each list has its own candidates read from the device; pick one to see and add its instances."
   }
 }

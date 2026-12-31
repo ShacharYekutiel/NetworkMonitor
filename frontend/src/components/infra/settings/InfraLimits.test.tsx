@@ -165,7 +165,7 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(spread.textContent).toContain('default 60');
     expect(spread.textContent).toContain('s');
     const burst = sec.querySelector('[data-limit="infra_first_collection_burst"]')!;
-    expect(burst.textContent).toContain('A single bind stays immediate');
+    expect(burst.textContent).toContain('A single link stays immediate');
     expect(burst.textContent).toContain('1–10,000');
     fireEvent.change(field('infra_first_collection_spread_s'), { target: { value: '0' } });
     fireEvent.change(field('infra_first_collection_burst'), { target: { value: '0' } });
@@ -189,7 +189,7 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     expect(spread.textContent).toContain('פיזור האיסופים הראשונים על פני');
     expect(
       document.querySelector('[data-limit="infra_first_collection_burst"]')!.textContent,
-    ).toContain('שיוך בודד מתבצע מיד');
+    ).toContain('קישור בודד מתבצע מיד');
     await i18n.changeLanguage('en');
   });
   it('IT.3.14: the three unbind-loop rows with their reasons, ranges, defaults and units', async () => {
@@ -198,17 +198,17 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     const sec = screen.getByTestId('infra-limits');
     expect(sec.querySelectorAll('[data-limit]')).toHaveLength(LIMITS.length - 1);
     const rounds = sec.querySelector('[data-limit="infra_unbind_max_rounds"]')!;
-    expect(rounds.textContent).toContain('Unbind locking rounds');
+    expect(rounds.textContent).toContain('Unlink locking rounds');
     expect(rounds.textContent).toContain('keeps growing');
     expect(rounds.textContent).toContain('1–20');
     expect(rounds.textContent).toContain('default 3');
     const restarts = sec.querySelector('[data-limit="infra_unbind_max_restarts"]')!;
-    expect(restarts.textContent).toContain('Unbind restarts');
+    expect(restarts.textContent).toContain('Unlink restarts');
     expect(restarts.textContent).toContain('“try again” (409)');
     expect(restarts.textContent).toContain('0–5');
     expect(restarts.textContent).toContain('default 3');
     const backoff = sec.querySelector('[data-limit="infra_unbind_backoff_ms"]')!;
-    expect(backoff.textContent).toContain('Wait before an unbind restart');
+    expect(backoff.textContent).toContain('Wait before an unlink restart');
     expect(backoff.textContent).toContain('0 = at once');
     expect(backoff.textContent).toContain('(2^restarts − 1), so at most 31 s');
     expect(backoff.textContent).toContain('0–1,000');
@@ -241,7 +241,7 @@ describe('[infra-F0] IT-X7 limits and tuning', () => {
     await i18n.changeLanguage('he');
     show({ feature_infra_servers_enabled: true, ...AUTO, ...UNBIND });
     const row = (k: string) => document.querySelector(`[data-limit="${k}"]`)!.textContent!;
-    expect(row('infra_unbind_max_rounds')).toContain('סבבי נעילה בביטול שיוך');
+    expect(row('infra_unbind_max_rounds')).toContain('סבבי נעילה בניתוק');
     expect(row('infra_unbind_max_rounds')).toContain('1–20');
     expect(row('infra_unbind_max_restarts')).toContain('„נסו שוב” (409)');
     expect(row('infra_unbind_max_restarts')).toContain('0–5');

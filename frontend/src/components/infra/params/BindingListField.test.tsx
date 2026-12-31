@@ -191,7 +191,7 @@ describe('[infra-S7] BindingListField', () => {
     mount({ initial: '61\n99', error: e });
     const items = await screen.findAllByTestId('blist-item');
     await waitFor(() => expect(items[0]).toHaveTextContent('SQL1 / SQL Server'));
-    expect(items[1]).toHaveTextContent('Binding #99');
+    expect(items[1]).toHaveTextContent('Template link #99');
     expect(within(items[1]).getByTestId('blist-item-error')).toHaveTextContent(
       'binding 99 is not a mssql_instance binding',
     );

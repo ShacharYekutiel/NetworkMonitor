@@ -122,7 +122,7 @@ describe('[infra-F0] IT-X21 binding picker on GET /api/bindings', () => {
       return page(TWO, 120, 'c2');
     });
     bar();
-    await waitFor(() => expect(screen.getByText('120 bindings')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('120 template links')).toBeTruthy());
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(sel().options[1].textContent).toBe('z / SQL Server'));
     expect(calls.some((c) => c.url.includes('cursor=c2'))).toBe(true);
@@ -158,7 +158,7 @@ describe('[infra-F0] IT-X21 binding picker on GET /api/bindings', () => {
     setup((url) => (url.startsWith('/api/bindings?') ? page([]) : undefined));
     bar();
     expect((await screen.findByTestId('dash-var-db-none')).textContent).toBe(
-      'No binding of this template yet.',
+      'No link to this template yet.',
     );
   });
 
@@ -175,7 +175,7 @@ describe('[infra-F0] IT-X21 binding picker on GET /api/bindings', () => {
     bar(null, vi.fn(), true);
     fireEvent.click(await screen.findByTestId('dash-vars-open'));
     const dlg = await screen.findByRole('dialog');
-    await waitFor(() => expect(within(dlg).getByText('120 שיוכים')).toBeTruthy());
+    await waitFor(() => expect(within(dlg).getByText('120 קישורים')).toBeTruthy());
     expect(within(dlg).getByTestId('dash-var-db-search').getAttribute('placeholder')).toBe(
       'חיפוש לפי התקן, כתובת או מופע',
     );

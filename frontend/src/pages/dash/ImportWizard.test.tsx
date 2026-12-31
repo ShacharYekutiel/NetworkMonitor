@@ -681,7 +681,7 @@ describe('[infra-F0] IT-X18 import: what will not work, before apply', () => {
     const find = (await within(row).findByTestId('import-binding-find')) as HTMLSelectElement;
     await waitFor(() => expect(find.options.length).toBe(3));
     expect(within(row).queryByTestId('import-binding-device')).toBeNull();
-    expect(find.getAttribute('aria-label')).toBe('Or choose a binding of this template:');
+    expect(find.getAttribute('aria-label')).toBe('Or choose a link to this template:');
     expect(calls.find((c) => c.url.startsWith('/api/bindings?'))!.url).toContain(
       'template=qa_appliance',
     );

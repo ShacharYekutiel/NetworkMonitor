@@ -389,7 +389,7 @@ describe('[infra-S3] S3-F5 AD import wizard', () => {
     });
     expect('password' in body).toBe(false);
     expect(screen.getByTestId('ad-result-bindings')).toHaveTextContent(
-      'Template bindings: 1 applied, 1 failed',
+      'Template links: 1 applied, 1 failed',
     );
   });
 

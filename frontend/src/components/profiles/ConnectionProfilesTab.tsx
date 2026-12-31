@@ -387,6 +387,7 @@ export function ConnectionProfilesTab() {
       <Card
         title={t('profiles.title')}
         anchor={cardAnchor('connectionProfiles')}
+        keepTitleWords
         actions={
           <>
             <ColumnsMenu layout={layout} labelOf={(id) => labelOf(cols, id)} />

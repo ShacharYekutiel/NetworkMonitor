@@ -315,7 +315,7 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
     const dlg = await openPreview();
     const acc = await within(dlg).findByTestId('sto-bind-accept');
     expect(within(acc).getByTestId('sto-bind-blocked-note')).toHaveTextContent(
-      'Not accepted: the binding is created blocked.',
+      'Not accepted: the template link is created blocked.',
     );
     expect(within(dlg).getByTestId('vs-priv-blocking')).toHaveAttribute('data-blocking', 'true');
     fireEvent.click(within(dlg).getByTestId('bind-apply'));
@@ -345,7 +345,7 @@ describe('[infra-S2] S2-F2 bind dialog storage block', () => {
     render();
     const dlg = await openPreview();
     expect(await within(dlg).findByTestId('sto-bind-blocked-note')).toHaveTextContent(
-      'the binding collects (the protection is off)',
+      'the template link collects (the protection is off)',
     );
   });
 

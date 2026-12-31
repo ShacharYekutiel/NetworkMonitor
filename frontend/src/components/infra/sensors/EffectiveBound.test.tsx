@@ -154,7 +154,7 @@ describe('[infra-S5] ThresholdEditor: setting-backed bounds', () => {
       '/settings?tab=features#infra-limit-infra_sql_backup_full_warning_h',
     );
     const d = lines.find((l) => l.dataset.bound === 'down_max')!;
-    expect(d).toHaveTextContent("In force: 400 h · from this binding's parameter");
+    expect(d).toHaveTextContent("In force: 400 h · from this template link's parameter");
     expect(input('warning_max').value).toBe('');
     expect(input('warning_max').disabled).toBe(false);
   });

@@ -2,7 +2,7 @@
 // /api/connection-profiles[/{id}]/test`, kind `ipmi`): target, optional port (empty = the
 // credential's, 623 by default), one read (`mc info`) reported as the step `auth`, and the BMC's IPMI
 // version and firmware. A test stores nothing.
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import {
@@ -51,6 +51,7 @@ export function IpmiTestDialog({
   const [dev, setDev] = useState<number | null>(deviceId ?? null);
   const [host, setHost] = useState('');
   const [port, setPort] = useState('');
+  const portId = useId(); // [1.11 F] the port field's (i)
   const run = useMutation({
     mutationFn: (body: IpmiTestInput) =>
       profileId !== undefined
@@ -130,8 +131,13 @@ export function IpmiTestDialog({
             />
           </Field>
         )}
-        <Field label={ti('e.ipmi.port')} hint={ti('e.ipmi.portHint')}>
+        <Field
+          label={ti('e.ipmi.port')}
+          hint={ti('e.ipmi.portHint')}
+          help={{ key: 'help.ipmi.port', fieldId: portId }}
+        >
           <Input
+            id={portId}
             value={port}
             onChange={(e) => setPort(e.target.value)}
             inputMode="numeric"
