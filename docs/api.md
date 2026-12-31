@@ -9706,6 +9706,23 @@ the child links; nothing is written). A sync of the parent (scheduled or `POST .
 One `system` event per sync that changed something ("Template <name> on <device>: <x> is no longer included: N
 sensors paused and kept"), and an audit entry `template_link.include_changed`.
 
+**A paused link never claims to sync.** A list item whose link is paused gains `paused: true` (absent otherwise); the
+UI shows "No longer included: paused and kept" (he "כבר לא נכללת: מושהית ונשמרת") in place of "In sync" / "Off",
+without "Run now" or "Preview". The scheduler skips the rules of a paused link (table and interface rules alike, any
+origin). In `/api/devices/{id}/discovery-rules` and `/api/discovery-rules/{id}`, a rule of a paused link gains
+`link_paused: true` and `paused_reason`: `not_included` (a child link whose include was removed) or `paused` (a link
+paused by a user, e.g. a schema-2 binding paused with `PATCH /api/bindings/{id}`); absent for an active link, so
+those answers are unchanged. `POST /api/discovery-rules/{id}/run` and turning an SNMP rule ON (`PATCH` with
+`auto_add: "rules"`) answer `409 link_paused` for such a rule; turning it OFF is allowed. The UI shows the paused
+wording ("Paused with its template link: not checked" for `paused`) in place of "On" / "Checked at every
+collection", without the switch and "Run now".
+
+**After an unlink** the `device_template_sync` rows of the unlinked templates are kept with `enabled` false
+(data-model.md § Sensors, stage B: their `ignored` rows hold for a new link) but are **not listed** by `GET
+/api/devices/{id}/template-sync` while no link and no sensor of the template remain: the list holds "the templates
+the device's sensors came from and those kept in sync" (§ [idea-S5]), and such a row is neither. A row with
+`enabled` true, or of a template still linked, is listed as before. Nothing is deleted, so nothing is audited.
+
 ### Templates tab and unlink
 
 `GET /api/devices/{id}/template-links`: each item already has `parent_link_id`; it gains `included`: `null` for a

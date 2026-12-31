@@ -30,6 +30,8 @@ export type TemplateSyncItem = {
   /** [1.11 H7] a child: the template that includes it, and whether it still does */
   included_by?: string;
   included?: boolean;
+  /** [1.11 H7] its link is paused (never synced while paused) */
+  paused?: boolean;
 };
 /** [1.11 H7] what a parent's sync does to its child links */
 export type IncludeChange = { template_id: string; link_id: number; sensors?: number[] };

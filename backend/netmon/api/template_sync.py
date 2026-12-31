@@ -102,7 +102,12 @@ async def list_sync(device_id: int, _: Admin, session: DB) -> dict[str, Any]:
     parents = {
         tid for tid, r in links.items() if r.parent_link_id is None and ts._parent(tid) is not None
     }
-    ids = sorted(set(await ts.applied_templates(session, device_id)) | set(rows) | parents)
+    # [1.11 H7] a row kept by an unlink (`enabled` false, no link, no sensor from it any more) is
+    # neither a template the sensors came from nor one kept in sync: not listed. The row stays
+    # (its `ignored` rows hold for a new link); nothing is deleted.
+    applied = set(await ts.applied_templates(session, device_id))
+    kept = {tid for tid, r in rows.items() if r.enabled or tid in links}
+    ids = sorted(applied | kept | parents)
     sensors = (
         (await session.execute(select(Sensor).where(Sensor.device_id == device_id))).scalars().all()
     )
@@ -117,6 +122,8 @@ async def list_sync(device_id: int, _: Admin, session: DB) -> dict[str, Any]:
         if link is not None and link.parent_link_id is not None:
             extra["included_by"] = link.parent
             extra["included"] = link.state != "paused"
+        if link is not None and link.state == "paused":  # never synced while paused
+            extra["paused"] = True
         items.append(
             {
                 **extra,

@@ -12,6 +12,7 @@ import {
   type SyncPreview,
   type TemplateSyncItem,
 } from '../../api/templateSync';
+import { useTranslation } from 'react-i18next';
 import { useInfraT } from '../../i18n/infra';
 import { formatDateTime, formatRelative } from '../../lib/format';
 import { useToast } from '../toast';
@@ -184,6 +185,7 @@ function PreviewDialog({
 
 function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
   const ti = useInfraT();
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [previewing, setPreviewing] = useState(false);
   const done = () => {
@@ -203,15 +205,23 @@ function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
     onSuccess: done,
   });
   const lr = item.last_result;
+  // [1.11 H7] a paused link (e.g. no longer included) is never synced: nothing claims it is
+  const paused = !!item.paused || item.included === false;
   return (
     <li className="py-3" data-testid={`tsync-row-${item.template_id}`}>
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">
           <bdi dir="auto">{item.name}</bdi>
         </span>
-        <span className={cx(TAG, item.enabled ? TAG_TONE.up : TAG_TONE.neutral)}>
-          {item.enabled ? ti('tsync.on') : ti('tsync.off')}
-        </span>
+        {paused ? (
+          <span className={cx(TAG, TAG_TONE.warning)} data-testid="tsync-paused">
+            {item.included === false ? t('links.tab.notIncluded') : t('links.disc.linkPaused')}
+          </span>
+        ) : (
+          <span className={cx(TAG, item.enabled ? TAG_TONE.up : TAG_TONE.neutral)}>
+            {item.enabled ? ti('tsync.on') : ti('tsync.off')}
+          </span>
+        )}
         {item.included_by && (
           <span className="text-xs text-ink-muted" data-testid="tsync-included-by">
             {item.included === false
@@ -220,7 +230,7 @@ function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
           </span>
         )}
         <span className="ms-auto flex gap-1">
-          {item.enabled ? (
+          {paused ? null : item.enabled ? (
             <>
               <Button
                 size="sm"

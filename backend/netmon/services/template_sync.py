@@ -1172,7 +1172,8 @@ SELECT device_id, template_id FROM (
     FROM discovery_rules r JOIN template_bindings b ON b.id = r.link_id AND b.schema = 1
     JOIN devices d ON d.id = b.device_id
     WHERE r.kind = 'snmp_table' AND r.legacy_source = 'template_sync' AND r.auto_add = 'rules'
-      AND d.enabled AND (r.last_sync_at IS NULL OR r.last_sync_at <= :t)
+      AND d.enabled AND b.state <> 'paused'  -- [1.11 H7] a paused link never syncs
+      AND (r.last_sync_at IS NULL OR r.last_sync_at <= :t)
     UNION ALL
     SELECT s.device_id, s.template_id, s.last_sync_at FROM device_template_sync s
     JOIN devices d ON d.id = s.device_id

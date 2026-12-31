@@ -163,3 +163,28 @@ describe('[idea-S5] keep templates in sync', () => {
     expect(await screen.findByText('סנכרון תבניות')).toBeInTheDocument();
   });
 });
+
+describe('[1.11 H7] a row of a paused link (no longer included)', () => {
+  it.each([
+    ['en', 'No longer included: paused and kept'],
+    ['he', 'כבר לא נכללת: מושהית ונשמרת'],
+  ])('%s: says paused, never "In sync"; no run or preview', async (lang, text) => {
+    await i18n.changeLanguage(lang);
+    const row: TemplateSyncItem = {
+      ...ITEM,
+      enabled: true,
+      included_by: 'qa_box',
+      included: false,
+      paused: true,
+    };
+    mockFetch((_m, url) =>
+      url === '/api/devices/7/template-sync' ? { status: 200, body: { items: [row] } } : undefined,
+    );
+    wrap();
+    const r = await screen.findByTestId('tsync-row-dell_idrac');
+    expect(within(r).getByTestId('tsync-paused')).toHaveTextContent(text);
+    expect(r).not.toHaveTextContent(i18n.t('infra.tsync.on'));
+    expect(within(r).queryByText(i18n.t('infra.tsync.runNow'))).toBeNull();
+    expect(within(r).queryByTestId('tsync-preview-btn')).toBeNull();
+  });
+});

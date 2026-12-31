@@ -11,6 +11,7 @@ import copy
 import shutil
 import sys
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -355,6 +356,21 @@ async def test_include_removed_is_paused_and_kept(
     assert "PSU 3" not in await _sensors(rt, dev["id"])
     tab = (await admin.get(f"/api/devices/{dev['id']}/template-links")).json()["items"]
     assert next(x for x in tab if x["template_id"] == PSU)["included"] is False
+    # nothing claims it syncs: its rule and its sync row say paused (not included), its rule
+    # is not scheduled, and run / turning it ON are refused
+    rules = (await admin.get(f"/api/devices/{dev['id']}/discovery-rules")).json()["rules"]
+    rule = next(r for r in rules if r["template_id"] == PSU and r["kind"] == "snmp_table")
+    assert rule["link_paused"] is True and rule["paused_reason"] == "not_included"
+    assert all("link_paused" not in r for r in rules if r["template_id"] != PSU)
+    r = await admin.post(f"/api/discovery-rules/{rule['rule_id']}/run")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "link_paused", r.text
+    async with rt.sessionmaker() as ss:
+        due = await ts.due(ss, datetime.now(UTC) + timedelta(days=1), 60)
+    assert (dev["id"], PSU) not in due and (dev["id"], PAR) in due
+    items = (await admin.get(url)).json()["items"]
+    row = next(x for x in items if x["template_id"] == PSU)
+    assert row["paused"] is True and row["included"] is False
+    assert all("paused" not in x for x in items if x["template_id"] != PSU)
     # included again: resumed (only what this pause paused)
     reg.by_id[PAR] = validate_template(_t(PAR, [SYS], [PSU, PING]), PAR)
     back = await ts.run(rt, dev["id"], PAR)
@@ -372,6 +388,8 @@ async def test_unlink_parent_with_preview(
     dev = await _box_device(admin, box, "inc-unlink")
     out = await _apply(admin, dev["id"])
     links = await _links(rt, dev["id"])
+    r = await admin.put(f"/api/devices/{dev['id']}/template-sync/{PAR}", json={"enabled": True})
+    assert r.status_code == 200, r.text
     pv = (
         await admin.get(f"/api/template-links/{out['link_id']}/unlink", params={"choice": "keep"})
     ).json()
@@ -398,6 +416,18 @@ async def test_unlink_parent_with_preview(
         "System": (None, "manual"), "PSU 1": (None, "manual"), "Ping": (None, "manual")
     }  # fmt: skip
     assert links  # (the links existed before)
+    # the sync rows the unlink kept (enabled false, their ignored rows held for a new link) are
+    # not listed: no link, no sensor from the template any more
+    sync = (await admin.get(f"/api/devices/{dev['id']}/template-sync")).json()["items"]
+    assert sync == []
+    async with rt.sessionmaker() as ss:
+        kept = (
+            await ss.execute(
+                text("SELECT template_id, enabled FROM device_template_sync WHERE device_id = :d"),
+                {"d": dev["id"]},
+            )
+        ).all()
+    assert sorted(kept) == [(PAR, False), (PSU, False)]
 
 
 @requires_db
@@ -654,3 +684,22 @@ async def _audit(rt: Any) -> dict[str, Any]:
             )
         ).scalar_one()  # fmt: skip
     return row
+
+
+def test_rule_of_a_paused_link_says_so() -> None:
+    """A rule of a paused link (any origin: an include dropped, or a user pause of a schema-2
+    binding) says it is paused and why; an active link's rule answer is unchanged. The scheduled
+    interface rules skip paused links too."""
+    from types import SimpleNamespace
+
+    from netmon.api.discovery_rules import _paused
+    from netmon.links.discovery import runner
+
+    assert _paused(SimpleNamespace(state="active", parent_link_id=3)) == {}
+    assert _paused(SimpleNamespace(state="paused", parent_link_id=3)) == {
+        "link_paused": True, "paused_reason": "not_included"
+    }  # fmt: skip
+    assert _paused(SimpleNamespace(state="paused", parent_link_id=None)) == {
+        "link_paused": True, "paused_reason": "paused"
+    }  # fmt: skip
+    assert "b.state <> 'paused'" in runner.DUE_SQL and "b.state <> 'paused'" in ts.DUE_SQL

@@ -747,3 +747,42 @@ describe('[1.11 stage C] discovery rules on the Templates tab', () => {
     expect(within(dlg).getByTestId('rule-baseline-note')).toHaveTextContent('קו בסיס');
   });
 });
+
+describe('[1.11 H7] a rule of a paused link', () => {
+  it('says it is paused and why (no "On", no switch, no "Run now"), en and he', async () => {
+    setup({
+      rules: deviceRules({
+        rules: [
+          { ...tableRule, link_paused: true, paused_reason: 'not_included' },
+          { ...setRule, link_paused: true, paused_reason: 'paused' },
+        ],
+      }),
+    });
+    await renderTab();
+    const table = await ruleRow('snmp_table');
+    const st = within(table).getByTestId('rule-state');
+    expect(st).toHaveTextContent('No longer included: paused and kept');
+    expect(st).not.toHaveTextContent('On');
+    expect(st.dataset.paused).toBe('not_included');
+    expect(within(table).queryByRole('switch')).toBeNull();
+    expect(within(table).queryByTestId('rule-run')).toBeNull();
+    expect(within(table).getByTestId('rule-open')).toBeInTheDocument();
+    const set = await ruleRow('instance_set');
+    expect(within(set).getByTestId('rule-state')).toHaveTextContent(
+      'Paused with its template link: not checked',
+    );
+    expect(within(set).getByTestId('rule-state')).not.toHaveTextContent('every collection');
+    vi.unstubAllGlobals();
+    document.body.innerHTML = '';
+    setup({
+      lang: 'he',
+      rules: deviceRules({
+        rules: [{ ...tableRule, link_paused: true, paused_reason: 'not_included' }],
+      }),
+    });
+    await i18n.changeLanguage('he');
+    await renderTab();
+    const he = await ruleRow('snmp_table');
+    expect(within(he).getByTestId('rule-state')).toHaveTextContent('כבר לא נכללת: מושהית ונשמרת');
+  });
+});
