@@ -165,3 +165,71 @@ async def test_schema2_sensors_get_their_link(rt: Runtime, admin: httpx.AsyncCli
         "query": "svc", "set": "services", "instance": "x",
     }  # fmt: skip
     assert got["a-dup"] == (None, None) and got["det"] == (None, None)
+
+
+async def test_link_pending_never_waits(rt: Runtime, admin: httpx.AsyncClient) -> None:
+    """[1.11 F] `link_pending` takes the binding, then its sensors, and skips what another
+    transaction holds: two plan reloads at once, or a reload during an unbind (which holds the
+    binding, then its sensors), never wait on each other (they deadlocked: DELETE
+    /api/bindings answered 500). A skipped lowest id keeps its item key for the next reload."""
+    import asyncio
+    import json
+
+    from netmon.links.schema2 import link_pending, link_pending_in
+
+    dev = await make_device(admin, name="srv", host="127.0.0.1")
+    ids: dict[str, int] = {}
+    async with rt.sessionmaker() as session:
+        bid = await session.scalar(
+            text(
+                "INSERT INTO template_bindings (device_id, template_id, template_version, "
+                "template_source, resolved, resolved_digest) VALUES (:d, 'windows_server', 1, "
+                "'builtin', '{}', :g) RETURNING id"
+            ),
+            {"d": dev["id"], "g": "0" * 64},
+        )
+        for name, cfg in (
+            ("a", {"binding_id": bid, "query": "os", "sensor": "uptime"}),
+            ("a-dup", {"binding_id": bid, "query": "os", "sensor": "uptime"}),
+            ("b", {"binding_id": bid, "query": "svc", "set": "services", "instance": "x"}),
+        ):
+            ids[name] = int(
+                await session.scalar(
+                    text(
+                        "INSERT INTO sensors (device_id, name, type, config, origin) VALUES "
+                        "(:d, :n, 'win_query', CAST(:c AS jsonb), 'template:windows_server') "
+                        "RETURNING id"
+                    ),
+                    {"d": dev["id"], "n": name, "c": json.dumps(cfg)},
+                )
+            )
+        await session.commit()
+
+    async def linked() -> dict[str, int | None]:
+        async with rt.sessionmaker() as s:
+            rows = await s.execute(text("SELECT name, link_id FROM sensors"))
+            return {r.name: r.link_id for r in rows}
+
+    # an unbind holds the binding: the reload leaves it alone at once
+    async with rt.sessionmaker() as holder:
+        await holder.execute(
+            text("SELECT id FROM template_bindings WHERE id = :b FOR UPDATE"), {"b": bid}
+        )
+        assert await asyncio.wait_for(link_pending(rt), 10) == 0
+        await holder.rollback()
+    # a writer holds the lowest id: the others are linked, the duplicate is not linked in its place
+    async with rt.sessionmaker() as holder:
+        await holder.execute(
+            text("SELECT id FROM sensors WHERE id = :s FOR UPDATE"), {"s": ids["a"]}
+        )
+        assert await asyncio.wait_for(link_pending(rt), 10) == 1
+        await holder.rollback()
+    assert await linked() == {"a": None, "a-dup": None, "b": bid}
+    # two reloads at once: the second skips what the first holds, without waiting
+    async with rt.sessionmaker() as first, rt.sessionmaker() as second:
+        assert await link_pending_in(first) == 1
+        assert await asyncio.wait_for(link_pending_in(second), 10) == 0
+        await first.commit()
+        await second.rollback()
+    assert await linked() == {"a": bid, "a-dup": None, "b": bid}
+    assert await link_pending(rt) == 0
