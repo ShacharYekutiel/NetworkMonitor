@@ -326,10 +326,12 @@ async def test_account_test_probes_it_without_max_results(rt: Runtime, lab: Any)
 @requires_db
 async def test_devices_router_join_pending_and_gone(rt: Runtime, lab: Any) -> None:
     c, fake, acct = lab
-    r = await c.put("/api/settings", json={cdev.SETTING: True})
-    assert r.status_code == 200, r.text
+    # the devices exist before the setting goes on: turning it on asks for a refresh at once
+    # (1.11 cloud fixes C), and that refresh must not run the device sync before they exist
     both = await make_device(c, name="to-office", host="198.51.100.10")
     ip_only = await make_device(c, name="edge-fw", host="203.0.113.5")
+    r = await c.put("/api/settings", json={cdev.SETTING: True})
+    assert r.status_code == 200, r.text
     async with rt.sessionmaker() as s:
         sensors = int((await s.execute(text("SELECT count(*) FROM sensors"))).scalar_one())
     third = vpn_item("vpn-0c3", None, [("192.0.2.77", "UP")])
