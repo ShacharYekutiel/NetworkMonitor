@@ -407,7 +407,8 @@
     "sensor_flapping": "Sensor flapping",
     "alert_grouped": "Grouped alert",
     "notification_held": "Notification held",
-    "infra_vendor_event": "Vendor event"
+    "infra_vendor_event": "Vendor event",
+    "infra_sync": "Template sync"
   },
   "pagination": {
     "range": "{{from}}–{{to}} of {{total}}",

@@ -417,7 +417,8 @@
     "sensor_flapping": "חיישן מהבהב",
     "alert_grouped": "התראה מקובצת",
     "notification_held": "הודעה מושהית",
-    "infra_vendor_event": "אירוע יצרן"
+    "infra_vendor_event": "אירוע יצרן",
+    "infra_sync": "סנכרון תבנית"
   },
   "pagination": {
     "range": "{{from}}–{{to}} מתוך {{total}}",
