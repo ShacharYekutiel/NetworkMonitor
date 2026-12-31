@@ -86,12 +86,20 @@ permissions); nothing of 1.10 is copied, the tables are renamed in place.
   record, kept `flow_records_retention_hours` (24) and at most `flow_records_max_per_day` (10 000 000) per day.
 - **Cloud devices** (H12, `cloud_inventory_devices_enabled`, OFF): instances, NAT and transit gateways and
   site-to-site VPN connections in the device list; joined to an existing device automatically only when both an
-  address and the name match one device, otherwise "Matches to approve". A resource deleted in the cloud pauses its
-  device, never deletes it. No sensor is added.
+  address and the name match one device, otherwise "Matches to approve". A resource deleted in the cloud never
+  deletes its device (below: when it stays active). No sensor is added.
 - **VPN connections** in the inventory (`ec2:DescribeVpnConnections`, read-only); the answer's pre-shared keys and
   customer gateway configuration are dropped while reading.
 - Settings › AWS is Settings › **Cloud** (one part per provider); `?tab=aws` opens it. The transit gateway attachment
   sensor is the **cloud resource state** sensor.
+- A deleted or missing cloud resource now takes its resource-state sensors down and raises a normal alert; a linked
+  cloud device with an enabled sensor stays active so the down is visible, and a device with no sensor is paused as
+  before.
+- Turning cloud devices on refreshes the inventory at once; the card shows the refresh and the next one.
+- The device page shows its linked cloud resource (new card, only with cloud inventory on).
+- A row that matches a device by name only now says so.
+- Cloud events and Test steps read in Hebrew; in flow search a NAT gateway, load balancer or endpoint interface is
+  named after its owner.
 
 ## Server and hardware collectors (stage E)
 
@@ -118,8 +126,10 @@ changes until a file does.
   the blocked interface re-point, the cloud resource state, the template sync summaries, "collector is off" and the
   others) carry a stable code, so the UI shows them in the viewer's language. The stored English text stays the
   API's text for notifications, exports and scripts; rows written before 1.11 show in Hebrew too (nothing is
-  migrated). The collectors' own details (SSH, Redfish, IPMI) are translated as well. Contract:
-  [api.md § Message codes](api.md).
+  migrated). The collectors' own details (SSH, Redfish, IPMI) are translated as well, and so are the cloud
+  events (one set of templates for both languages). The flow-log source events (state, limits, record store) and
+  the flow-log source Test's step details read in Hebrew while cloud traffic logs are on; with them off, those
+  events read exactly as before. Contract: [api.md § Message codes](api.md).
 - **Names:** "template link" everywhere in the UI (Link a template / Unlink), as on the device's Templates tab; the
   Features card is "Dashboards, cloud and server collectors"; "Open Settings › Cloud".
 - **Dashboard import** says "widget needs a feature that is OFF (Settings › Features)", also when a template's
@@ -266,6 +276,14 @@ downgrade refusals and the forced downgrade included).
 מקורות (H11) ורשומות זרימה גולמיות (כבוי); התקני ענן ברשימת ההתקנים (H12, כבוי), שמצורפים להתקן קיים רק כשגם כתובת
 וגם השם תואמים; חיבורי VPN במלאי. הגדרות › AWS נקראת עכשיו הגדרות › **ענן**.
 
+- משאב ענן שנמחק או לא נמצא מוריד עכשיו את חיישני מצב המשאב שלו לתקלה ומעלה התראה רגילה; התקן ענן מקושר עם חיישן
+  פעיל נשאר פעיל כדי שהתקלה תיראה, והתקן בלי חיישן מושהה כמו קודם.
+- הפעלת התקני הענן מרעננת את המלאי מיד; הכרטיס מציג את הרענון ואת הרענון הבא.
+- דף ההתקן מציג את משאב הענן המקושר אליו (כרטיס חדש, רק כשמלאי הענן פועל).
+- שורה שמתאימה להתקן לפי השם בלבד אומרת זאת עכשיו.
+- אירועי הענן ושלבי הבדיקה מוצגים בעברית; בחיפוש הזרימות, שער NAT, מאזן עומסים או ממשק נקודת קצה נקראים על שם
+  הבעלים שלהם.
+
 ## אוספי שרתים וחומרה (שלב E)
 
 ארבעה אוספים לקריאה בלבד, כל אחד במתג משלו (כבוי): ‏Hyper-V ‏(WinRM), ‏Linux דרך SSH ‏(מפתח או סיסמה מוצפנת, H4),
@@ -282,7 +300,8 @@ downgrade refusals and the forced downgrade included).
 
 - **ההודעות של המערכת עצמה בעברית:** הודעות מצב של חיישנים ואירועים שהמערכת כותבת (למשל "כבר לא קיים בהתקן",
   הערת מוני 32 הסיביות, סיכומי סנכרון התבניות) מוצגות בשפת המשתמש. הטקסט באנגלית נשאר הטקסט של ה-API, ושורות
-  מלפני 1.11 מוצגות גם הן בעברית.
+  מלפני 1.11 מוצגות גם הן בעברית. כך גם אירועי הענן, ואירועי מקורות יומני הזרימה (מצב, מגבלות, שמירת רשומות) ושלבי
+  הבדיקה של מקור יומני זרימה כשיומני התעבורה בענן פועלים; כשהם כבויים, האירועים האלה מוצגים בדיוק כמו קודם.
 - **שמות:** "קישור תבנית" בכל הממשק (קישור תבנית / ניתוק); כרטיס התכונות נקרא "לוחות מחוונים, ענן ואוספי שרתים".
 - **ייבוא לוח מחוונים:** "רכיב דורש תכונה כבויה (הגדרות › תכונות)", גם כשרכיב האיסוף של תבנית כבוי.
 - **`/api/flows/top/*` ו-`/api/flows/series`:** ה-`limit` המרבי הוא ההגדרה `flow_top_limit_max` ‏(ברירת מחדל 100).
