@@ -31,10 +31,22 @@ from netmon.templates.selection import REFRESH_WAIT_S, interface_choices
 router = APIRouter()
 
 
+def _with_includes(item: dict[str, Any], t: dict[str, Any], by_id: dict[str, Any]) -> None:
+    """[1.11 H7] A template that includes others carries `include` (its file's list) and
+    `includes` (the tree: `[{id, name, parent, depth, schema}]`); no other item changes."""
+    from netmon.templates import includes
+
+    if includes.includes(t):
+        item["include"] = includes.includes(t)
+        item["includes"] = includes.view(t, by_id)
+
+
 @router.get("/api/device-templates")
 async def device_templates(user: Viewer, rt: RT) -> dict:
     reg = registry.current()
     items = list_templates()
+    for it in items:
+        _with_includes(it, it, reg.by_id)
     services = await _service_items(rt, reg)  # [infra-F0] empty while every area is OFF
     if services:
         full = reg.service_by_id  # list items carry no priority: sort by the template's
@@ -63,6 +75,7 @@ async def device_template(template_id: str, _: Viewer, rt: RT) -> dict:
         if svc is not None and _listed(rt, svc):  # [infra-F0]
             return (await _service_items(rt, reg, only=template_id, detail=True))[0]
         raise not_found("Template")
+    _with_includes(t, t, registry.current().by_id)
     return t
 
 
@@ -124,9 +137,12 @@ async def apply_template_interfaces(
     if template is None:
         raise validation_error(["query", "template_id"], "unknown template")
     await session.close()
+    from netmon.templates.includes import flat  # [1.11 H7] the interfaces of the whole tree
+
     return await interface_choices(
-        rt, device_id, template, refresh_s=REFRESH_WAIT_S if refresh else 0.0
-    )
+        rt, device_id, flat(template, registry.current().by_id),
+        refresh_s=REFRESH_WAIT_S if refresh else 0.0,
+    )  # fmt: skip
 
 
 # ---------------------------------------------------------------- [infra-F0] F0-04b
@@ -254,6 +270,7 @@ async def _service_items(
             item["entries"] = []
             item["match"] = []
         item["support_phases"] = schema2.support_phases_out(t)
+        _with_includes(item, t, reg.service_by_id)  # [1.11 H7] only for a parent
         item["maturity"] = maturity
         item["counts"] = {k: len(t.get(k) or []) for k in COUNTED}
         item["safety"] = safety.summary(
@@ -383,6 +400,16 @@ async def import_template(
     tpl, errors = schema2.check_import(body.file_name, body.content, user_sql_allowed=sql)
     digest = schema2.content_digest(body.content)
     reg = registry.current()
+    if tpl is not None:  # [1.11 H7] its include tree against the loaded templates (the preview)
+        from netmon.templates import includes
+
+        two = tpl.get("schema") == 2
+        mine, other = (reg.service_by_id, reg.by_id) if two else (reg.by_id, reg.service_by_id)
+        problem = includes.check_one(tpl, mine, other, await registry.include_max_depth(rt))
+        if problem is not None:
+            errors = [includes.error(schema2.IMPORT_SOURCE, {**tpl, "file": body.file_name},
+                                     problem)]  # fmt: skip
+            tpl = None
     udir = registry.user_dir(rt)
     raw_id = tpl["id"] if tpl is not None else (errors[0]["template_id"] if errors else None)
     tid = safe_id(raw_id)  # a rejected file's id may be anything: used only when valid

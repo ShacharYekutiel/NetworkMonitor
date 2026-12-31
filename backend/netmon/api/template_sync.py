@@ -18,7 +18,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from netmon.api.deps import DB, RT, Admin, Audit, require_admin
 from netmon.api.errors import ApiError, not_found
@@ -58,10 +58,29 @@ def _name(template_id: str, lang: str = "en") -> str:
 
 
 def _syncable(template_id: str) -> bool:
+    """[1.11 H7] A template that includes others: when any template of its tree has a table."""
     from netmon.templates import registry
 
     t = registry.current().by_id.get(template_id)
-    return bool(t) and any(e["kind"] == "snmp_table" for e in t["entries"])
+    if t is None:
+        return False
+    return any(ts.has_tables(registry.current().by_id.get(i)) for i in ts.tree_syncable(t["id"]))
+
+
+async def _parents(session: Any, device_id: int) -> dict[str, Any]:
+    """[1.11 H7] template id -> its link of the device's schema-1 links (both parents with an
+    include tree and child links), for the list's `includes` / `included_by`."""
+    rows = (
+        await session.execute(
+            text(
+                "SELECT b.id, b.template_id, b.parent_link_id, b.state, p.template_id AS parent "
+                "FROM template_bindings b LEFT JOIN template_bindings p ON p.id = b.parent_link_id "
+                "WHERE b.device_id = :d AND b.schema = 1 AND b.instance_key = ''"
+            ),
+            {"d": device_id},
+        )
+    ).all()
+    return {str(r.template_id): r for r in rows}
 
 
 @router.get("/api/devices/{device_id}/template-sync")
@@ -75,7 +94,15 @@ async def list_sync(device_id: int, _: Admin, session: DB) -> dict[str, Any]:
             )
         ).scalars()
     }
-    ids = sorted(set(await ts.applied_templates(session, device_id)) | set(rows))
+    # [1.11 H7] a parent linked to the device is listed even without sensors of its own
+    from netmon.templates import includes, registry
+
+    by_id = registry.current().by_id
+    links = await _parents(session, device_id)
+    parents = {
+        tid for tid, r in links.items() if r.parent_link_id is None and ts._parent(tid) is not None
+    }
+    ids = sorted(set(await ts.applied_templates(session, device_id)) | set(rows) | parents)
     sensors = (
         (await session.execute(select(Sensor).where(Sensor.device_id == device_id))).scalars().all()
     )
@@ -83,8 +110,16 @@ async def list_sync(device_id: int, _: Admin, session: DB) -> dict[str, Any]:
     for tid in ids:
         mine = [s for s in sensors if s.origin == ts.origin(tid)]
         r = rows.get(tid)
+        extra: dict[str, Any] = {}
+        if tid in by_id and includes.includes(by_id[tid]):
+            extra["includes"] = [i for i in ts.tree_syncable(tid) if i != tid]
+        link = links.get(tid)
+        if link is not None and link.parent_link_id is not None:
+            extra["included_by"] = link.parent
+            extra["included"] = link.state != "paused"
         items.append(
             {
+                **extra,
                 "template_id": tid,
                 "name": _name(tid),
                 "syncable": _syncable(tid),
@@ -125,6 +160,14 @@ async def put_sync(
     was = bool(before and before.enabled)
     await session.rollback()
     await ts.set_enabled(rt, device_id, template_id, body.enabled, body.ignored)
+    # [1.11 H7] a parent's keep-in-sync is its tree's: every included template with a table too
+    tree = [i for i in ts.tree_syncable(template_id) if i != template_id]
+    was_tree: dict[str, bool] = {}
+    for cid in tree:
+        async with rt.sessionmaker() as s0:
+            r0 = await s0.get(DeviceTemplateSync, (device_id, cid))
+            was_tree[cid] = bool(r0 and r0.enabled)
+        await ts.set_enabled(rt, device_id, cid, body.enabled, None)
     async with rt.sessionmaker() as s2:
         await audit.record(
             s2,
@@ -132,12 +175,17 @@ async def put_sync(
             "device.template_sync_set",
             audit.entity("device", dev_id, dev_name, device_id=dev_id),
             {"template_id": [None, template_id], "enabled": [was, body.enabled],
-             **({"ignored": [None, len(body.ignored)]} if body.ignored is not None else {})},
+             **({"ignored": [None, len(body.ignored)]} if body.ignored is not None else {}),
+             **({"includes": [None, tree]} if tree else {})},
         )  # fmt: skip
         await s2.commit()
     result = None
     if body.enabled:
         result = await ts.run(rt, device_id, template_id, first=not was)
+        if tree:
+            result["includes"] = [
+                await ts.run(rt, device_id, cid, first=not was_tree[cid]) for cid in tree
+            ]
     return {"template_id": template_id, "enabled": body.enabled, "result": result}
 
 

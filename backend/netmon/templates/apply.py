@@ -1327,6 +1327,22 @@ async def apply_template(
         replace_ids: list[int] = []
         if remove_sensor_ids:
             replace_ids = await _validate_replace_ids(rt, device_id, template, remove_sensor_ids)
+        from netmon.templates import includes
+
+        if includes.includes(template):  # [1.11 H7] the parent and each included template
+            return await _apply_tree(
+                rt,
+                device_id,
+                template,
+                lang,
+                budget_s=budget_s,
+                broadcast=broadcast,
+                audit_ctx=audit_ctx,
+                interfaces=interfaces,
+                remove_unselected=remove_unselected,
+                refresh_s=refresh_s,
+                replace_ids=replace_ids,
+            )
         return await _apply_template(
             rt,
             device_id,
@@ -1340,6 +1356,89 @@ async def apply_template(
             refresh_s=refresh_s,
             replace_ids=replace_ids,
         )
+
+
+def _empty_result(device_id: int, template_id: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"device_id": device_id, "template_id": template_id}
+    for key in ("created", "skipped", "truncated_tables", "removed", "replaced", "kept_important"):
+        out[key] = []
+    return out
+
+
+async def _apply_tree(
+    rt: Runtime,
+    device_id: int,
+    template: dict[str, Any],
+    lang: str,
+    *,
+    budget_s: float,
+    broadcast: bool,
+    audit_ctx: Any,
+    interfaces: str | list[int],
+    remove_unselected: bool,
+    refresh_s: float,
+    replace_ids: list[int],
+) -> dict[str, Any]:
+    """[1.11 H7] Apply a template that includes others: its own entries on its own link, then
+    each included template (depth-first) on its child link, each exactly as a single template is
+    applied (`_apply_template`: the same row follow, gone = paused, linking). The interface
+    choices go to the one template of the tree with the interfaces (duplicates are refused at
+    load), the replaced sensors to the parent. Child links the tree no longer holds are paused
+    and kept (`links.nested.reconcile`). ApplyTemplateResult with `template_id` on every created
+    and skipped item and `includes` (one row per included template)."""
+    from netmon.links import nested
+    from netmon.templates import includes, registry
+
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    by_id = registry.current().by_id
+    order = [template, *(by_id[n.template_id] for n in includes.tree(template, by_id))]
+    iface_owner = next(
+        (t["id"] for t in order if any(e["kind"] == "snmp_interfaces" for e in t["entries"])),
+        template["id"],
+    )
+    async with rt.sessionmaker() as session:
+        links = await nested.link_tree(session, device_id, template, by_id)
+        await session.commit()
+    out = _empty_result(device_id, str(template["id"]))
+    out["includes"] = []
+    for t in order:
+        tid = str(t["id"])
+        info = links.get(tid) or {}
+        if t["entries"]:
+            res = await _apply_template(
+                rt,
+                device_id,
+                t,
+                lang,
+                budget_s=max(1.0, budget_s - (loop.time() - started)),
+                broadcast=False,
+                audit_ctx=audit_ctx,
+                interfaces=interfaces if tid == iface_owner else "none",
+                remove_unselected=remove_unselected and tid == iface_owner,
+                refresh_s=refresh_s if tid == iface_owner else 0.0,
+                replace_ids=replace_ids if t is template else None,
+            )
+        else:
+            res = _empty_result(device_id, tid)
+        for key in ("created", "skipped", "removed", "replaced", "kept_important"):
+            out[key] += [{**x, "template_id": tid} for x in res.get(key) or []]
+        out["truncated_tables"] += res.get("truncated_tables") or []
+        if t is not template:
+            out["includes"].append(
+                {
+                    "template_id": tid,
+                    "parent_template_id": info.get("parent_template_id"),
+                    "link_id": info.get("link_id"),
+                    "linked": info.get("linked", "none"),
+                    "created": len(res.get("created") or []),
+                    "skipped": len(res.get("skipped") or []),
+                }
+            )
+    out["include_changes"] = await nested.reconcile_now(rt, device_id, template, audit_ctx)
+    if broadcast:
+        rt.config_changed("device", device_id, "updated")
+    return out
 
 
 @contextlib.asynccontextmanager

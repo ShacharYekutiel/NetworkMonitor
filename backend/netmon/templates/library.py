@@ -579,6 +579,15 @@ def validate_template(data: Any, stem: str, ctx: Any = None) -> dict[str, Any]:
         return schema2.validate(data, stem, ctx)
     if data["schema"] != SCHEMA_VERSION or isinstance(data["schema"], bool):
         raise TemplateError("schema", f"unsupported schema version: {data['schema']}")
+    # [1.11 H7] `include:` (netmon.templates.includes): a template that includes others may have
+    # no entries of its own; a file without it is checked exactly as before
+    include = None
+    if "include" in data:
+        from netmon.templates.includes import parse
+
+        include = parse(data["include"])
+        data = {k: v for k, v in data.items() if k != "include"}
+        data.setdefault("entries", [])
     _keys(data, "", TOP_KEYS, ("id", "name", "priority", "match", "entries"))
     tid = data["id"]
     if not isinstance(tid, str) or not ID_RE.match(tid):
@@ -598,7 +607,7 @@ def validate_template(data: Any, stem: str, ctx: Any = None) -> dict[str, Any]:
         ],
         "entries": [
             _entry(e, _join("entries", i))
-            for i, e in enumerate(_list(data["entries"], "entries", 1, 100))
+            for i, e in enumerate(_list(data["entries"], "entries", 0 if include else 1, 100))
         ],
         "version": _int(data.get("version", 1), "version", 1),
         "verified": _bool(data.get("verified", False), "verified"),
@@ -606,6 +615,8 @@ def validate_template(data: Any, stem: str, ctx: Any = None) -> dict[str, Any]:
         "vendor": _opt_str(data.get("vendor"), "vendor", 64),
     }
     out["replaces"] = _replaces(data.get("replaces"), out["entries"])
+    if include is not None:  # [1.11 H7] only when the file has it
+        out["include"] = include
     return copy.deepcopy(out)
 
 

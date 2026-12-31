@@ -10,6 +10,7 @@ import type { ServiceTemplateListItem } from '../../../api/types';
 import { useInfraT } from '../../../i18n/infra';
 import { l10n } from '../../dash/widgetUtil';
 import { VerifiedBadge } from '../../Templates';
+import { IncludedList } from '../../templates/Includes';
 import { buttonClass, Card, cx, ErrorBox, TAG, TAG_TONE } from '../../ui';
 import { SafetySummaryView } from './SafetySummaryView';
 import { SupportPhasesTable } from './SupportPhasesTable';
@@ -169,6 +170,8 @@ export function ServiceTemplateCard({
             {ti('f0.tpl.supported')}: <bdi dir="ltr">{info.supported_versions.join(' · ')}</bdi>
           </p>
         )}
+        {/* [1.11 H7] the service templates it includes (each bound as a child binding) */}
+        {!!tpl.includes?.length && <IncludedList tpl={tpl} all={[]} />}
         {/* [infra-S1] S1 decision 6 / 7: support phases per range and the coverage note */}
         <SupportPhasesTable ranges={info.support_phases} note={info.coverage_note} />
         <details

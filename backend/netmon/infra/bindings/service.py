@@ -789,8 +789,39 @@ async def apply_upgrade(
         .where(InfraInstanceSet.binding_id == b.id)
         .values(last_sync_at=None)
     )
+    # [1.11 H7] a child binding whose template the new version no longer includes (directly or
+    # through a child that is still included): paused and kept, never deleted
+    paused_ids: list[int] = []
+    paused_tpl: list[str] = []
+    if "includes_removed" in pv:
+        from netmon.links import nested
+        from netmon.templates import includes
+
+        reg_by_id = {str(x["id"]): x for x in _registry_services()}
+        keep = {(n.template_id, n.parent_id) for n in includes.tree(template, reg_by_id)}
+        tree = await nested.descendants(session, int(b.id))
+        by_link = {int(b.id): str(b.template_id), **{int(c.id): str(c.template_id) for c in tree}}
+        dropped: set[int] = set()
+        for c in tree:  # parents before children
+            parent = int(c.parent_link_id or 0)
+            ok = parent not in dropped and (str(c.template_id), by_link.get(parent)) in keep
+            if ok or int(c.schema) != 2:
+                continue
+            dropped.add(int(c.id))
+            if str(c.state) != "paused":
+                c.state = "paused"
+                events += await mark_paused(session, rt, c)
+                paused_ids.append(int(c.id))
+                paused_tpl.append(str(c.template_id))
     await session.flush()
-    return {"preview": pv, "events": events}
+    return {"preview": pv, "events": events, "includes_paused": paused_tpl,
+            "includes_paused_ids": paused_ids}  # fmt: skip
+
+
+def _registry_services() -> list[dict[str, Any]]:
+    from netmon.templates import registry
+
+    return list(registry.current().service_templates)
 
 
 def after_upgrade(rt: Any, binding_id: int) -> None:

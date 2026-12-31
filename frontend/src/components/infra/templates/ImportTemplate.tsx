@@ -4,6 +4,7 @@
 // is read in the browser and sent as text; nothing is stored before the confirmation.
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { isApiError } from '../../../api/client';
 import { qk } from '../../../api/endpoints';
@@ -23,6 +24,7 @@ type Picked = { name: string; content: string };
 
 export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
   const ti = useInfraT();
+  const { i18n } = useTranslation();
   const toast = useToast();
   const qc = useQueryClient();
   const [file, setFile] = useState<Picked | null>(null);
@@ -137,7 +139,11 @@ export function ImportTemplateDialog({ onClose }: { onClose: () => void }) {
                       {': '}
                     </>
                   )}
-                  <bdi dir="auto">{e.message}</bdi>
+                  <bdi dir="auto">
+                    {(e.message_l10n &&
+                      (i18n.language === 'he' ? e.message_l10n.he : e.message_l10n.en)) ||
+                      e.message}
+                  </bdi>
                   {/* IT-X4: a refusal for user SQL links to the switch */}
                   {e.message.includes('infra_user_sql_allowed') && (
                     <>

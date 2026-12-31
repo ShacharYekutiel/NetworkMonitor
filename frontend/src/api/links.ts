@@ -100,6 +100,8 @@ export type TemplateLink = {
   state: string;
   feature: string | null;
   parent_link_id: number | null;
+  /** [1.11 H7] a child link: still included by its parent (false: paused and kept); null: none */
+  included?: boolean | null;
   sensors: LinkSensor[];
   counts: { sensors: number; linked: number; overridden: number; not_linked: number };
 };
@@ -129,7 +131,23 @@ export type UnlinkPreview = {
   keep_in_sync_turned_off: boolean;
   /** schema 2 (vCenter, ESXi, cluster templates): the devices the link created stay */
   devices_kept: boolean;
+  /** [1.11 H7] the links of the templates it includes: unlinked with it (same choice) */
+  child_links?: UnlinkChildLink[];
   token: string;
+};
+
+/** [1.11 H7] */
+export type UnlinkChildLink = {
+  link_id: number;
+  schema: 1 | 2;
+  template_id: string;
+  template_name: L10nName;
+  parent_link_id: number | null;
+  sensors: UnlinkPreview['sensors'];
+  status_sensors: UnlinkPreview['status_sensors'];
+  counts: UnlinkPreview['counts'];
+  keep_in_sync_turned_off: boolean;
+  devices_kept: boolean;
 };
 
 export type UnlinkResult = {

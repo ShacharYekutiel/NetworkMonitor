@@ -10973,3 +10973,31 @@ up again with seed data on TimescaleDB and plain PostgreSQL.
 
 `cloud_device.approve`, `cloud_device.reject` (entity `cloud_device`). The 1.10 entity names `aws_connection`,
 `aws_flowlog_source` and `aws_account` are kept.
+
+## [1.11 H7] Nested templates (no migration)
+
+Design: design-1.11.md §1 item 6; API: api.md § [1.11 H7]. **No table or column changes and no migration** (the
+head stays 0055): the tree is stored with what stage A added.
+
+- `template_bindings.parent_link_id` (migration 0050, FK to `template_bindings.id`, `ON DELETE SET NULL`): set on
+  the link of every included template to the link of the template that includes it (schema 1 and schema 2). A
+  link without a parent (every link before H7, and every link of a template linked on its own) keeps `NULL`.
+- `template_bindings.state` `paused` on a child link = its parent no longer includes its template (schema 1 and
+  schema 2); the link and its sensors are kept. Its sensors carry `state.template_include_removed = true` and the
+  status message "No longer included by its parent template: paused" while the pause is the include's; they are
+  resumed (and the flag dropped) only when the parent includes the template again. A sensor the user paused
+  is never resumed by it.
+- Sensors stay linked to the link of the template that created them (`link_id`, `item_key`,
+  `origin = template:<that template's id>`), so the row follow (NET-259), keep-in-sync (`device_template_sync`,
+  one row per tree template) and the "from template" badge work per template as before.
+- Setting `template_include_max_depth` (`settings`, default 3, range 1 – 10000, reason: a deeper tree is almost
+  always a mistake and hard to follow; an installation that needs more raises it).
+- The `template.apply` operation kind gains the result outcome `included` and the detail keys `template_id`,
+  `parent_template_id`, `linked`, `created` (only written by a parent's apply).
+
+### Upgrade notes
+
+Nothing changes on upgrade: no template ships with `include:`, so no link gets a parent and nothing is paused,
+resumed, created or deleted. **Downgrade** to an earlier 1.11 build: nothing to undo in the database; a user
+template file with `include:` is refused there (unknown key `include`), so remove the key first; child links
+already created stay as ordinary links (their `parent_link_id` is ignored).

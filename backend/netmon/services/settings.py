@@ -470,6 +470,9 @@ SYNC_LIMITS: dict[str, tuple[int, int, int]] = {
     # [1.11 NET-259] a template table sensor finds its row by name when polled (0 = off)
     "template_row_follow_s": (120, 0, 86_400),
     "template_row_follow_concurrency": (2, 1, 64),
+    # [1.11 H7] the depth of a template's `include:` tree (netmon.templates.includes); the maximum
+    # only keeps the number sane (a tree is never deeper than the templates loaded)
+    "template_include_max_depth": (3, 1, 10_000),
 }
 SYNC_REASONS: dict[str, str] = {
     "template_row_follow_s": "seconds at least between two reads of a template table whose "
@@ -484,6 +487,8 @@ SYNC_REASONS: dict[str, str] = {
     "one event; never one event per sensor",
     "discovery_keep_days_max": "the most days a discovery rule may keep a gone object before its "
     "sync removes it (keep_days, opt-in per rule; 0 = kept forever, the default)",
+    "template_include_max_depth": "levels of include: below a template (it is level 0); a "
+    "template whose include tree is deeper is refused when the templates are loaded",
 }
 # ... and the tag keys stored besides `Name` (contract `aws_cloud.tag_keys`, default none: only
 # the listed keys are ever stored, never all tags)

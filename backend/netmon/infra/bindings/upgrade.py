@@ -284,7 +284,21 @@ def preview(
     dash_added, dash_other = section("dashboards")
     if sets_other or views_other or dash_other:
         only_adds = False
+    # [1.11 H7] the templates the new version includes / no longer includes (present only when
+    # either version includes something): added ones are bound as child bindings, removed ones
+    # are paused and kept; neither is "only adds"
+    inc_old = list((old.get("source_template") or {}).get("include") or [])
+    inc_new = list(template.get("include") or [])
+    inc: dict[str, Any] = {}
+    if inc_old or inc_new:
+        inc = {
+            "includes_added": [x for x in inc_new if x not in inc_old],
+            "includes_removed": [x for x in inc_old if x not in inc_new],
+        }
+        if inc["includes_added"] or inc["includes_removed"]:
+            only_adds = False
     out = {
+        **inc,
         "binding_id": binding.id,
         "from_version": binding.template_version,
         "to_version": int(template["version"]),

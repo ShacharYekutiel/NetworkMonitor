@@ -3289,6 +3289,12 @@
     "newTag": "New",
     "acknowledge": "Mark as seen",
     "missingTag": "No longer present",
-    "missingHint": "Paused, not deleted: delete them on the sensor page, or they resume when they are back."
+    "missingHint": "Paused, not deleted: delete them on the sensor page, or they resume when they are back.",
+    "includesTitle": "In the templates it includes",
+    "includeNotIncluded": "no longer included: paused and kept, not synced",
+    "includeLine": "adds {{added}}, pauses {{paused}}",
+    "includeRemoved": "No longer included, paused and kept by this sync: {{list}}",
+    "includedBy": "included by {{parent}}",
+    "notIncludedBy": "no longer included by {{parent}}: paused and kept"
   }
 }

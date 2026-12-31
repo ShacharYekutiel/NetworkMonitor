@@ -23,6 +23,7 @@ import type { SnmpWalk } from '../api/types3b';
 import { useLiveMessages } from '../hooks/live';
 import { useAiFeature } from '../components/assistant/common';
 import { ConfidenceChip, useTemplateLibrary, VerifiedBadge } from '../components/Templates';
+import { IncludedList } from '../components/templates/Includes';
 import {
   Button,
   Card,
@@ -79,7 +80,7 @@ function SourceBadge({ tpl }: { tpl: DeviceTemplate }) {
 }
 
 function ErrorsPanel({ errors }: { errors: TemplateLoadError[] }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   if (!errors.length) return null;
   return (
     <div
@@ -103,9 +104,17 @@ function ErrorsPanel({ errors }: { errors: TemplateLoadError[] }) {
                 {e.path && <span> · {e.path}</span>}
               </code>
             </div>
-            <div dir="ltr" className="mt-0.5 break-words text-left text-ink-muted rtl:text-right">
-              {e.message}
-            </div>
+            {/* [1.11 H7] an include problem has its text in both languages (shown in the reader's
+                direction); every other load error stays the English text, left to right */}
+            {e.message_l10n ? (
+              <div dir="auto" className="mt-0.5 break-words text-start text-ink-muted">
+                {l10n(e.message_l10n, i18n.language) || e.message}
+              </div>
+            ) : (
+              <div dir="ltr" className="mt-0.5 break-words text-left text-ink-muted rtl:text-right">
+                {e.message}
+              </div>
+            )}
           </li>
         ))}
       </ul>
@@ -166,7 +175,16 @@ function entryShort(e: TemplateEntry, lang: string, t: TFunction): string {
 /** Sort key: a schema-2 summary has no `priority` (it sorted as NaN before; now 0, then by id). */
 const prio = (x: DeviceTemplateListItem) => (isSchema1Template(x) ? x.priority : 0);
 
-function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) {
+function TemplateCard({
+  tpl,
+  vendor,
+  all,
+}: {
+  tpl: DeviceTemplate;
+  vendor: string;
+  /** [1.11 H7] the device templates, for the entries of the templates it includes */
+  all?: DeviceTemplate[];
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const summary = [...new Set(tpl.entries.map((e) => entryShort(e, lang, t)).filter(Boolean))];
@@ -258,6 +276,11 @@ function TemplateCard({ tpl, vendor }: { tpl: DeviceTemplate; vendor: string }) 
               </ul>
             </dd>
           </div>
+          {!!tpl.includes?.length && (
+            <div>
+              <IncludedList tpl={tpl} all={all} />
+            </div>
+          )}
         </dl>
       </details>
     </Card>
@@ -354,6 +377,7 @@ export function TemplatesPage() {
     ? [...q.data.items].sort((a, b) => prio(b) - prio(a) || a.id.localeCompare(b.id))
     : [];
   const withService = hasServiceTemplates(all);
+  const schema1 = all.filter(isSchema1Template);
   const items = withService ? filterTemplates(all, filter) : all;
   const groups = groupByVendor(items);
   const lib = q.data?.library;
@@ -432,7 +456,7 @@ export function TemplatesPage() {
             const info = serviceInfo(tpl);
             // a schema-2 summary has no entries / match (api.md [infra-F0]): only its own card
             return isSchema1Template(tpl) ? (
-              <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} />
+              <TemplateCard key={tpl.id} tpl={tpl} vendor={vendor} all={schema1} />
             ) : info ? (
               <ServiceTemplateCard
                 key={tpl.id}

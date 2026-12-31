@@ -28,6 +28,14 @@ import {
   TAG_TONE,
 } from '../ui';
 
+/** [1.11 H7] a parent's preview with no table rows of its own (only included templates have them) */
+const ownless = (p: SyncPreview) =>
+  !!p.includes?.length &&
+  p.present === 0 &&
+  p.new.length === 0 &&
+  p.missing.length === 0 &&
+  p.capped.length === 0;
+
 function PreviewDialog({
   deviceId,
   item,
@@ -68,8 +76,9 @@ function PreviewDialog({
         <ErrorBox error={pv.error} />
         {p && (
           <>
-            <p className="m-0">{ti('tsync.present', { count: p.present })}</p>
-            {p.new.length > 0 ? (
+            {/* [1.11 H7] a parent without tables of its own: only its included templates' lines */}
+            {!ownless(p) && <p className="m-0">{ti('tsync.present', { count: p.present })}</p>}
+            {ownless(p) ? null : p.new.length > 0 ? (
               <div>
                 <div className="font-medium">{ti('tsync.willAdd', { count: p.new.length })}</div>
                 <ul className="m-0 mt-1 list-none space-y-1 p-0">
@@ -119,6 +128,38 @@ function PreviewDialog({
             )}
             {(p.failed_entries.length > 0 || p.partial_entries.length > 0) && (
               <p className="m-0 text-xs text-status-warning">{ti('tsync.partial')}</p>
+            )}
+            {/* [1.11 H7] a parent: what its sync does in the templates it includes */}
+            {!!p.includes?.length && (
+              <div data-testid="tsync-includes">
+                <div className="font-medium">{ti('tsync.includesTitle')}</div>
+                <ul className="m-0 mt-1 list-disc ps-5">
+                  {p.includes.map((c) => (
+                    <li key={c.template_id} data-include={c.template_id}>
+                      <code dir="ltr">{c.template_id}</code>{' '}
+                      {c.error
+                        ? ti('tsync.includeNotIncluded')
+                        : ti('tsync.includeLine', {
+                            added: c.new.length,
+                            paused: c.missing.length,
+                          })}
+                      {(c.new ?? []).length > 0 && (
+                        <span className="text-ink-muted">
+                          {' '}
+                          (<bdi dir="auto">{(c.new ?? []).map((r) => r.name).join(', ')}</bdi>)
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {!!p.include_changes?.removed.length && (
+              <p className="m-0 text-xs text-status-warning" data-testid="tsync-include-removed">
+                {ti('tsync.includeRemoved', {
+                  list: p.include_changes.removed.map((x) => x.template_id).join(', '),
+                })}
+              </p>
             )}
           </>
         )}
@@ -171,6 +212,13 @@ function Row({ deviceId, item }: { deviceId: number; item: TemplateSyncItem }) {
         <span className={cx(TAG, item.enabled ? TAG_TONE.up : TAG_TONE.neutral)}>
           {item.enabled ? ti('tsync.on') : ti('tsync.off')}
         </span>
+        {item.included_by && (
+          <span className="text-xs text-ink-muted" data-testid="tsync-included-by">
+            {item.included === false
+              ? ti('tsync.notIncludedBy', { parent: item.included_by })
+              : ti('tsync.includedBy', { parent: item.included_by })}
+          </span>
+        )}
         <span className="ms-auto flex gap-1">
           {item.enabled ? (
             <>

@@ -2783,6 +2783,7 @@ TOP_KEYS = (
     "rollups",
     "views",
     "dashboards",
+    "include",  # [1.11 H7] netmon.templates.includes
 )
 REQUIRED_KEYS = ("id", "name", "priority", "match", "requires", "queries")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -3140,6 +3141,10 @@ def _validate(data: dict[str, Any], stem: str, ctx: LoadContext) -> dict[str, An
         {v["id"] for v in views},
         frozenset(s["id"] for s in sensors if s.get("for_each")),
     )
+    if data.get("include") is not None:  # [1.11 H7] only when the file has it
+        from netmon.templates.includes import parse
+
+        out["include"] = parse(data["include"])
     return copy.deepcopy(out)
 
 

@@ -25,6 +25,19 @@ export type TemplateSyncItem = {
   ignored: number;
   new: SyncSensorRef[];
   missing: SyncSensorRef[];
+  /** [1.11 H7] a parent: the templates of its tree with tables (synced with it) */
+  includes?: string[];
+  /** [1.11 H7] a child: the template that includes it, and whether it still does */
+  included_by?: string;
+  included?: boolean;
+};
+/** [1.11 H7] what a parent's sync does to its child links */
+export type IncludeChange = { template_id: string; link_id: number; sensors?: number[] };
+export type IncludeChanges = {
+  removed: IncludeChange[];
+  back: IncludeChange[];
+  new: { template_id: string }[];
+  moved: IncludeChange[];
 };
 export type SyncPreview = {
   device_id: number;
@@ -37,6 +50,9 @@ export type SyncPreview = {
   failed_entries: string[]; // walked columns (walk OIDs)
   partial_entries: string[]; // walked columns (walk OIDs)
   truncated_tables: string[];
+  /** [1.11 H7] a parent: the preview of each included template with tables */
+  includes?: (SyncPreview & { error?: string })[];
+  include_changes?: IncludeChanges;
 };
 
 export const qkts = { list: (deviceId: number) => ['template-sync', deviceId] as const };

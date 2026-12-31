@@ -101,6 +101,7 @@ def candidates_for(
     new_id = template["id"]
     produced_new = produces(template)
     repl = set(template.get("replaces") or [])
+    own = set(template.get("tree_ids") or [])  # [1.11 H7] the templates it includes are its own
     others: dict[str, Produces] | None = None
     out: list[dict[str, Any]] = []
     for s in sorted(sensors, key=lambda x: (x.sort_order, x.id)):
@@ -108,7 +109,7 @@ def candidates_for(
         if s.type in NEVER_TYPES or s.origin == "manual" or produced_new(s.type, cfg):
             continue
         src = origin_template(s.origin)
-        if src == new_id:
+        if src == new_id or src in own:
             continue  # created by this template (an earlier version): not "another" template
         reason: str | None = None
         if s.type in repl:
@@ -117,7 +118,8 @@ def candidates_for(
             reason = "other_template"
         elif s.origin is None and s.type not in AUTO_SENSOR_TYPES:
             if others is None:
-                others = {t["id"]: produces(t) for t in library if t["id"] != new_id}
+                skip = own | {new_id}
+                others = {t["id"]: produces(t) for t in library if t["id"] not in skip}
             matches = sorted(tid for tid, f in others.items() if f(s.type, cfg))
             if matches:
                 reason = "other_template"
@@ -149,4 +151,7 @@ async def replace_candidates(
     sensors = list(
         (await session.execute(select(Sensor).where(Sensor.device_id == device_id))).scalars().all()
     )
-    return candidates_for(sensors, template, registry.current().templates)
+    from netmon.templates.includes import flat
+
+    reg = registry.current()
+    return candidates_for(sensors, flat(template, reg.by_id), reg.templates)

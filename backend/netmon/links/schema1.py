@@ -46,18 +46,22 @@ def _meta(template: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def ensure_link(session: Any, device_id: int, template: dict[str, Any]) -> int | None:
+async def ensure_link(
+    session: Any, device_id: int, template: dict[str, Any], parent_link_id: int | None = None
+) -> int | None:
     """The schema-1 link of (device, template), created when missing. None when the id is
-    taken by a schema-2 binding on the device (never taken over)."""
+    taken by a schema-2 binding on the device (never taken over). [1.11 H7] `parent_link_id`:
+    a link created here is a child link of that link (the template is included by its
+    template); an existing link keeps its parent (a link of its own stays one)."""
     meta = _meta(template)
     new_id = (
         await session.execute(
             text(
                 "INSERT INTO template_bindings (device_id, template_id, template_version, "
                 "template_source, instance_key, params, resolved, resolved_digest, schema, "
-                "state) VALUES (:d, :t, :v, :src, '', '{}'::jsonb, CAST(:r AS jsonb), :dg, 1, "
-                "'active') ON CONFLICT (device_id, template_id, instance_key) DO NOTHING "
-                "RETURNING id"
+                "state, parent_link_id) VALUES (:d, :t, :v, :src, '', '{}'::jsonb, "
+                "CAST(:r AS jsonb), :dg, 1, 'active', :p) "
+                "ON CONFLICT (device_id, template_id, instance_key) DO NOTHING RETURNING id"
             ),
             {
                 "d": device_id,
@@ -66,6 +70,7 @@ async def ensure_link(session: Any, device_id: int, template: dict[str, Any]) ->
                 "src": meta["source"],
                 "r": json.dumps({"schema": 1, "template": meta}),
                 "dg": template_digest(template),
+                "p": parent_link_id,
             },
         )
     ).scalar()
