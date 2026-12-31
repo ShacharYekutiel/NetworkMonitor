@@ -9584,8 +9584,9 @@ being deleted in cloud account …)" or "… was not found in cloud account …"
 (`enabled = false`) only when it has no enabled sensor (a paused device discards its checks and counts as
 `paused`, which would hide the alert); a device with a sensor stays active. When the resource comes back the link
 is restored and its watching sensors are checked at once; a paused device stays paused for an admin to resume.
-Nothing is deleted. The events' `message_l10n` (`{en, he}`) is present for these cloud events, read back from the
-stored English (`netmon/cloud/texts.py`); the flow-log sources' state-change events keep no `message_l10n` (OFF-is-today).
+Nothing is deleted. These cloud events carry a `message_code` (`cloud_gone_paused`, `cloud_gone_kept`, `cloud_gone`,
+`cloud_back_paused`, `cloud_back`; § [1.11 F] Message codes), read back from the stored English with the templates of
+`netmon/cloud/texts.py`.
 
 **[1.11 cloud fixes] C**: turning the setting ON (`PUT /api/settings`, OFF → ON, while `cloud_inventory` is ON)
 queues a refresh of every enabled account at once — the "refresh now" queue of `POST /api/cloud/refresh`,
@@ -9872,6 +9873,16 @@ as it is). Codes (en text = the stored text; `{x}` = a parameter):
 - `upgrade_links` (kind `system`): Upgrade to {version}: {total} template links ({device_templates} device templates, {service_templates} service templates), {standalone} template sensors stay standalone, {paused} links paused. Nothing was started or stopped. Admins: see the upgrade report.
 - `upgrade_kinds` (kind `system`): Upgrade to {version}: {count} devices have a device kind that could not be decided (their discovered class and their server kind disagree); they show as unknown until a kind is chosen. Nothing was started or stopped. Admins: see the upgrade report.
 - `upgrade_protections` (kind `system`): Upgrade to {version}: the protections were merged (13 -> 8). {count} areas keep the setting they had because it was turned off: {areas}. Nothing was started or stopped. Admins: see Settings > Protections.
+- **[1.11 F] the cloud layer's events** (kind `system`; the templates, en and he, are written once in
+  `netmon/cloud/texts.py`, and the frontend's catalogue is checked against them in both languages):
+  `cloud_gone_paused`, `cloud_gone_kept`, `cloud_gone`, `cloud_back_paused`, `cloud_back` ("Cloud {cloud_type} {id}
+  is no longer in the inventory…"; `cloud_type` is a name the UI translates, `statusMessages.cloudType.*`);
+  `flow_source_ok`, `flow_source_error`, `flow_source_warning`, `flow_raw_budget`, `flow_raw_error` and
+  `flow_limit` ("Flow-log source '{name}' {parts}. Raise {key} ({value}).", whose one part is a `flow_limit_*`
+  code: `vpcs`, `enis`, `keys`, `partitions`, `list_pages`, `object_mb`, `lookback`, `decompressed_mb`,
+  `cwl_pages`, `cwl_tail`). The `flow_*` codes are present **only while `cloud_traffic` is ON**: with it OFF those
+  events read exactly as before (they can exist from an earlier run). The flow-log source Test's successful steps
+  carry `detail_l10n` (`{en, he}`) as the cloud Tests do.
 - `upgrade_holds_both` / `upgrade_holds_links` / `upgrade_holds_sensors` (kind `system`): Upgrade to {version}: the area switches were removed. {links} template links and {sensors} detached sensors / {links} template links / {sensors} detached sensors on {device} collected nothing in 1.10 (their area was off) and stay paused. Resume them to collect.
 
 `sync_summary`, `interfaces_summary` (kind `infra_sync`) and `include_summary` (kind `system`) carry

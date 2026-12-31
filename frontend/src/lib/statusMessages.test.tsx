@@ -111,4 +111,29 @@ describe('[1.11 F] status message codes', () => {
       }),
     ).toBeNull();
   });
+
+  it('cloud events: the type named in Hebrew, the flow-log limit with its own part', () => {
+    const gone = 'Cloud nat_gateway nat-0abc is no longer in the inventory; its device is paused';
+    const c = { code: 'cloud_gone_paused', params: { cloud_type: 'nat_gateway', id: 'nat-0abc' } };
+    expect(codeText(tEn, tEn, gone, c)).toBe(gone);
+    expect(codeText(tHe, tEn, gone, c)).toBe('שער NAT nat-0abc בענן כבר לא במלאי; ההתקן שלו מושהה');
+    expect(codeText(tHe, tEn, gone, c, true)).toContain('\u2068nat-0abc\u2069');
+    const limit =
+      "Flow-log source 'logs' listed only the newest 4 of 9 partitions. Raise " +
+      'cloud_traffic_max_partitions (4).';
+    const lc = {
+      code: 'flow_limit',
+      params: {
+        name: 'logs',
+        key: 'cloud_traffic_max_partitions',
+        value: '4',
+        parts: [{ code: 'flow_limit_partitions', params: { cap: '4', total: '9' } }],
+      },
+    };
+    expect(codeText(tEn, tEn, limit, lc)).toBe(limit);
+    expect(codeText(tHe, tEn, limit, lc)).toBe(
+      "מקור יומני הזרימה 'logs' רשם רק את 4 המחיצות החדשות מתוך 9. כדאי להגדיל את " +
+        'cloud_traffic_max_partitions (4).',
+    );
+  });
 });

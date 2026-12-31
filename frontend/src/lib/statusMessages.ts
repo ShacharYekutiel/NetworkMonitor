@@ -13,7 +13,11 @@ export type MessageCode = { code: string; params?: Record<string, unknown> | nul
 /** The separator of a summary's parts (as the server joins them). */
 const SEP: Record<string, string> = { include_summary: '; ' };
 /** Parameters that are themselves names to translate: `statusMessages.<map>.<value>`. */
-const NAMED: Record<string, string> = { resource_type: 'cloudNoun', collector: 'collectorName' };
+const NAMED: Record<string, string> = {
+  resource_type: 'cloudNoun',
+  collector: 'collectorName',
+  cloud_type: 'cloudType',
+};
 
 export function isMessageCode(v: unknown): v is MessageCode {
   return !!v && typeof v === 'object' && typeof (v as MessageCode).code === 'string';
@@ -33,6 +37,12 @@ const ISOLATE = [
   'state',
   'provider',
   'type',
+  // [1.11 F] the cloud layer's events: resource ids, setting keys, object keys, AWS codes
+  'id',
+  'key',
+  'object',
+  'code',
+  'reasons',
 ];
 
 function render(t: TFunction, c: MessageCode, rtl = false): string | null {

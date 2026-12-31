@@ -387,3 +387,59 @@ def test_upgrade_events_have_codes() -> None:
     assert got[3]["params"] == {"version": "1.11", "links": 1, "sensors": 1, "device": "sql-01"}  # type: ignore[index]
     # only as a `system` event
     assert sc.event_code("info", bind.messages[0]) is None
+
+
+def test_cloud_event_texts_come_from_one_place() -> None:
+    """[1.11 F] The cloud layer's event templates are written once (netmon/cloud/texts.py, en +
+    he); the frontend's catalogue says exactly them in both languages, and the cloud type names
+    are its table."""
+    from netmon.cloud import texts
+
+    conv = lambda s: re.sub(r"\{(\w+)\}", lambda m: "{{" + m.group(1) + "}}", s)  # noqa: E731
+    for lang in ("en", "he"):
+        cat = json.loads((ROOT / f"frontend/src/i18n/locales/{lang}.json").read_text())
+        sm = cat["statusMessages"]
+        for code, txt in sc.cloud_codes(lang).items():
+            assert sm[code] == conv(txt), (lang, code)
+        want = {k: (k if lang == "en" else v) for k, v in texts.TYPE_HE.items()}
+        assert sm["cloudType"] == want, lang
+
+
+def test_flow_log_events_have_codes_only_with_their_feature_on() -> None:
+    """[1.11 F] Flow-log limit / record-store events: the writers render the templates; read back
+    as codes (the limit's own part a code of its own) only while `cloud_traffic` is ON."""
+    from netmon.cloud import texts
+
+    limit = texts.flow_limit_render(
+        "prod logs", "cloud_traffic_max_partitions", 4, "partitions", cap=4, total=9
+    )["en"]
+    assert limit == (
+        "Flow-log source 'prod logs' listed only the newest 4 of 9 partitions. Raise "
+        "cloud_traffic_max_partitions (4)."
+    )
+    raw = texts.render("flow_raw_error", name="logs", n=3, code="23505")["en"]
+    budget = texts.render("flow_raw_budget", name="logs", budget=1000, n=7)["en"]
+    try:
+        sc.set_features(lambda name: False)
+        assert all(sc.event_code("system", m) is None for m in (limit, raw, budget))
+        sc.set_features(lambda name: name == "cloud_traffic")
+        assert sc.event_code("system", limit) == {
+            "code": "flow_limit",
+            "params": {
+                "name": "prod logs", "key": "cloud_traffic_max_partitions", "value": "4",
+                "parts": [{"code": "flow_limit_partitions", "params": {"cap": "4", "total": "9"}}],
+            },
+        }  # fmt: skip
+        assert sc.event_code("system", raw) == {
+            "code": "flow_raw_error", "params": {"name": "logs", "n": "3", "code": "23505"},
+        }  # fmt: skip
+        assert sc.event_code("system", budget)["code"] == "flow_raw_budget"  # type: ignore[index]
+        for what, t in texts.FLOW_LIMIT_WHAT.items():
+            values = {k: "5" for k in re.findall(r"\{(\w+)\}", t["en"])}
+            if "object" in values:
+                values["object"] = "AWSLogs/1/x.gz"
+            msg = texts.flow_limit_render("s", "cloud_traffic_max_vpcs", 2, what, **values)["en"]
+            got = sc.event_code("system", msg)
+            assert got is not None and got["params"]["parts"][0]["code"] == f"flow_limit_{what}"
+    finally:
+        sc.set_features(None)

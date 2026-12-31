@@ -164,11 +164,16 @@ class FlowLogCollector:
         await asyncio.sleep(s)
 
     # ------------------------------------------------------------ visible limits
-    async def limit_hit(self, src: dict[str, Any], key: str, value: Any, what: str) -> None:
-        """WARNING log every time; one `system` event per process per (setting, value, source)."""
+    async def limit_hit(
+        self, src: dict[str, Any], key: str, value: Any, what: str, **values: Any
+    ) -> None:
+        """WARNING log every time; one `system` event per process per (setting, value, source).
+        [1.11 F] `what` = a `netmon.cloud.texts.FLOW_LIMIT_WHAT` key with its `values` (the
+        stored English is that template, read back as a message code)."""
+        from netmon.cloud import texts
         from netmon.services import events as events_svc
 
-        msg = f"Flow-log source '{src['name']}' {what}. Raise {key} ({value})."
+        msg = texts.flow_limit_render(src["name"], key, value, what, **values)["en"]
         log.warning("%s", msg)
         self.limits_hit.setdefault(src["id"], set()).add(key)
         mark = (key, value, src["id"])
@@ -180,16 +185,13 @@ class FlowLogCollector:
     async def report_prep(self, src: dict[str, Any], counters: Any) -> None:
         """Limits reached while normalising a batch (VPCs, ENIs per VPC, aggregation keys)."""
         for counter, key, what in (
-            ("vpc_limit", "cloud_traffic_max_vpcs", "sent {n} records to its unresolved exporter "
-             "(too many VPCs)"),
-            ("eni_limit", "cloud_traffic_max_enis_per_vpc", "stored {n} ENIs without an interface "
-             "(too many ENIs in a VPC)"),
-            ("aggregation_overflow", "cloud_traffic_max_keys_per_batch", "merged {n} records into "
-             "\"other\" rows (too many aggregation keys)"),
-        ):  # fmt: skip
+            ("vpc_limit", "cloud_traffic_max_vpcs", "vpcs"),
+            ("eni_limit", "cloud_traffic_max_enis_per_vpc", "enis"),
+            ("aggregation_overflow", "cloud_traffic_max_keys_per_batch", "keys"),
+        ):
             n = int(counters.get(counter, 0))
             if n:
-                await self.limit_hit(src, key, fls.num(self.cfg, key), what.format(n=n))
+                await self.limit_hit(src, key, fls.num(self.cfg, key), what, n=n)
 
     async def report_raw(self, src: dict[str, Any], outcome: Any) -> None:
         """[1.10.0 search] A committed batch's record-store outcome: records over the daily
@@ -200,27 +202,25 @@ class FlowLogCollector:
         if outcome is None:
             return
         from netmon.aws.flowlogs import rawstore
+        from netmon.cloud import texts
 
         # the first stored records show their size / oldest record at once (internal pacing)
         await rawstore.refresh_usage_after_write(self.rt, outcome.stored)
         if outcome.dropped:
             budget = fls.num(self.cfg, "cloud_traffic_raw_max_records_day")
             dropped_today = int((outcome.raw or {}).get("dropped_today") or outcome.dropped)
-            msg = (
-                f"Flow-log source '{src['name']}' reached its daily record budget ({budget}): "
-                f"{dropped_today} records were not stored for search today; the summaries are "
-                "complete. Raise cloud_traffic_raw_max_records_day or set 0 for no limit."
-            )
+            msg = texts.render("flow_raw_budget", name=src["name"], budget=budget, n=dropped_today)[
+                "en"
+            ]
             log.warning("%s", msg)
             mark = ("cloud_traffic_raw_max_records_day", budget, src["id"])
             if mark not in self.reported:
                 self.reported.add(mark)
                 await events_svc.write_system_event(self.rt, msg)
         if outcome.errors:
-            msg = (
-                f"Flow-log source '{src['name']}': {outcome.errors} records could not be stored "
-                f"for search (database error {outcome.error_code}); the summaries are complete."
-            )
+            msg = texts.render(
+                "flow_raw_error", name=src["name"], n=outcome.errors, code=outcome.error_code
+            )["en"]
             log.warning("%s", msg)
             mark = ("raw_store_error", src["id"])
             if mark not in self.reported:

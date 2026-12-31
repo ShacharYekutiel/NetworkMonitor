@@ -90,6 +90,10 @@ class Runtime:
         from netmon.services.features import FeatureManager
 
         self.features = FeatureManager(self)
+        # [1.11 F] the flow-log source events read as codes only while their feature is ON
+        from netmon.services import status_codes
+
+        status_codes.set_features(self.features.enabled)
         self.ingest: Any = None  # netmon.ingest.pipeline.Ingest
         self.flows: Any = None  # [3] netmon.flows.service.FlowCollector
         self.flows_rollup: str | None = None  # [3] "cagg" | "table" | None

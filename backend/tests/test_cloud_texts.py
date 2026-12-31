@@ -45,16 +45,32 @@ def _event(kind: str, message: str) -> SimpleNamespace:
     )  # fmt: skip
 
 
-def test_event_out_adds_message_l10n_only_to_cloud_system_events() -> None:
+def test_cloud_system_events_carry_a_message_code() -> None:
+    """[1.11 F] The cloud events read in the viewer's language from their message code (one
+    mechanism for every system text); no `message_l10n` beside it. The flow-log source events
+    have a code only while `cloud_traffic` is ON (OFF is today: as they were)."""
+    from netmon.services import status_codes as sc
+
     msg = texts.render("gone_paused", type="instance", id="i-1")["en"]
     assert msg == "Cloud instance i-1 is no longer in the inventory; its device is paused"
     out = event_out(_event("system", msg))
-    assert out["message_l10n"]["he"] == "מופע i-1 בענן כבר לא במלאי; ההתקן שלו מושהה"
-    assert "message_l10n" not in event_out(_event("system", "Backup finished"))
-    # the older flows feature's source events stay as they were (OFF-is-today)
+    assert "message_l10n" not in out
+    assert out["message_code"] == {
+        "code": "cloud_gone_paused", "params": {"cloud_type": "instance", "id": "i-1"},
+    }  # fmt: skip
+    assert "message_code" not in event_out(_event("system", "Backup finished"))
+    assert "message_code" not in event_out(_event("status_change", msg))
     flow = texts.render("flow_source_warning", name="logs", reasons="stale")["en"]
-    assert "message_l10n" not in event_out(_event("system", flow))
-    assert "message_l10n" not in event_out(_event("status_change", msg))
+    try:
+        sc.set_features(lambda name: False)
+        out = event_out(_event("system", flow))
+        assert "message_code" not in out and "message_l10n" not in out
+        sc.set_features(lambda name: name == "cloud_traffic")
+        assert event_out(_event("system", flow))["message_code"] == {
+            "code": "flow_source_warning", "params": {"name": "logs", "reasons": "stale"},
+        }  # fmt: skip
+    finally:
+        sc.set_features(None)
 
 
 def test_step_detail_l10n() -> None:

@@ -27,6 +27,7 @@ from netmon.aws.flowlogs.logsapi import LogsApi
 from netmon.aws.flowlogs.parse import NODATA, PARSE_ERRORS, SKIPDATA, Parser, parse_header
 from netmon.aws.flowlogs.s3api import S3Api
 from netmon.aws.sts import role_arn_of_session
+from netmon.cloud import texts
 from netmon.services.serialize import iso
 
 
@@ -128,8 +129,15 @@ class Run:
         self.sample_lines = 0  # data lines of the sample (records, NODATA / SKIPDATA, errors)
         self.ipv6_share = 0.0
 
-    def ok(self, name: str, hop: int | None, detail: str, t0: float, **kw: Any) -> dict[str, Any]:
-        st = awstest.step(name, hop, True, detail, t0, None, kw.get("hints"))
+    def ok(
+        self, name: str, hop: int | None, detail: str | dict[str, str], t0: float, **kw: Any
+    ) -> dict[str, Any]:
+        """[1.11 F] `detail` may be a `netmon.cloud.texts` DETAILS line (`{en, he}`): the step
+        then carries `detail_l10n` (its `detail` stays the English)."""
+        if isinstance(detail, dict):
+            st = awstest.step(name, hop, True, detail["en"], t0, None, kw.get("hints"), l10n=detail)
+        else:
+            st = awstest.step(name, hop, True, detail, t0, None, kw.get("hints"))
         self.steps.append(st)
         return st
 
@@ -187,7 +195,12 @@ async def run_test(
         )
         return _result(run, None, None), view or {}
     access = conns.normalize_access(src.get("access"))
-    run.ok("config", None, f"{src['destination']} source in {src['region']}", t0)
+    run.ok(
+        "config",
+        None,
+        texts.detail("fl_config", destination=src["destination"], region=src["region"]),
+        t0,
+    )
     chain = await awstest.run_chain(
         view, [access], secret_key=rt.secret_key, test_mode=test_mode, consumer="flowlog_test"
     )
@@ -262,7 +275,7 @@ async def _describe(
             run.ok(
                 "describe_flow_logs",
                 hop,
-                "warning: DescribeFlowLogs was refused",
+                texts.detail("fl_describe_refused"),
                 t0,
                 hints=[hint("describe_flow_logs_optional")],
             )
@@ -272,7 +285,7 @@ async def _describe(
             run.ok(
                 "describe_flow_logs",
                 hop,
-                f"warning: DescribeFlowLogs failed ({err.message or err.code})",
+                texts.detail("fl_describe_failed", error=err.message or err.code),
                 t0,
                 hints=_net_hints(err, "ec2", src["region"]),
             )
@@ -293,7 +306,7 @@ async def _describe(
     formats = {f.log_format for f in fl if f.log_format}
     if src["destination"] == "cwl" and len(formats) == 1:
         run.detected["describe_fields"] = flf.parse_log_format(next(iter(formats)))
-    run.ok("describe_flow_logs", hop, f"{len(fl)} flow logs", t0)
+    run.ok("describe_flow_logs", hop, texts.detail("fl_describe", n=len(fl)), t0)
 
 
 def _s3_hints(
@@ -417,7 +430,7 @@ async def _s3(
         return
     obj, info = newest
     run.detected["newest_object_key_time"] = iso(info.key_time)
-    run.ok("list", hop, f"layout {layout}, {len(accounts)} accounts, newest {obj.key}", t0)
+    run.ok("list", hop, texts.detail("fl_list", layout=layout, n=len(accounts), newest=obj.key), t0)
     t0 = time.monotonic()
     if info.parquet:
         run.fail(
@@ -461,7 +474,7 @@ async def _s3(
             [hint("s3_not_gzip", key=obj.key)],
         )
         return
-    run.ok("read", hop, f"{len(raw)} bytes read", t0)
+    run.ok("read", hop, texts.detail("fl_read_bytes", n=len(raw)), t0)
     lines = text.decode("utf-8", "replace").split("\n")
     if len(raw) > READ_RANGE:
         lines = lines[:-1]  # the last line may be cut by the range
@@ -563,8 +576,8 @@ async def _cwl(
             [hint("logs_empty_window", **v)],
         )
         return
-    run.ok("filter", hop, f"{len(events)} events", t0)
-    run.ok("read", hop, f"{len(events)} events read", time.monotonic())
+    run.ok("filter", hop, texts.detail("fl_filter", n=len(events)), t0)
+    run.ok("read", hop, texts.detail("fl_read_events", n=len(events)), time.monotonic())
     from netmon.aws.flowlogs.cwlreader import field_list
 
     fields, how = field_list(src, run.detected)
@@ -715,7 +728,7 @@ def _parse_step(
     run.ok(
         "parse",
         hop,
-        f"{sample['records']} records, {sample['parse_errors']} errors ({how} fields)",
+        texts.detail("fl_parse", n=sample["records"], errors=sample["parse_errors"], how=how),
         t0,
         hints=hints,
     )

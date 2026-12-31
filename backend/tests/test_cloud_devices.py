@@ -407,10 +407,12 @@ async def test_a_deleted_resource_raises_an_alert(
         "Cloud nat_gateway nat-1 is no longer in the inventory (deleted or not found in the "
         "cloud account); its device stays active so that its sensors show it"
     ]
-    # the event in Hebrew for the Hebrew UI
+    # the event in Hebrew for the Hebrew UI: [1.11 F] its message code (netmon/cloud/texts.py)
     ev = [e for e in (await on.get("/api/events", params={"device_id": did})).json()["items"]
           if e["kind"] == "system"]  # fmt: skip
-    assert ev and ev[0]["message_l10n"]["he"].startswith("שער NAT nat-1 בענן כבר לא במלאי")
+    assert ev and ev[0]["message_code"] == {
+        "code": "cloud_gone_kept", "params": {"cloud_type": "nat_gateway", "id": "nat-1"},
+    }  # fmt: skip
     # it comes back: the sensor recovers at once, one event
     async with rt.sessionmaker() as ss:
         await ss.execute(text("UPDATE cloud_resources SET deleted_at = NULL, state = 'available'"))

@@ -346,6 +346,63 @@ EVENT_TEXTS: tuple[Text, ...] = (
 )
 
 
+# ---- [1.11 F] the cloud layer's own system events. Their templates (en + he) live in
+# netmon/cloud/texts.py and are read back with its own parser, so they are written once. The
+# cloud devices' events exist only while cloud inventory is ON. The flow-log source events also
+# show on installations whose flows feature is OFF (rows of an older run): they get a code only
+# while `cloud_traffic` is ON, so with it OFF they read exactly as before (OFF is today).
+CLOUD_DEVICE_EVENTS = ("gone_paused", "gone_kept", "gone", "back_paused", "back")
+_features: Callable[[str], bool] | None = None
+
+
+def set_features(enabled: Callable[[str], bool] | None) -> None:
+    """The running server's `FeatureManager.enabled` (set by the runtime)."""
+    global _features
+    _features = enabled
+
+
+def _flows_on() -> bool:
+    return _features is not None and bool(_features("cloud_traffic"))
+
+
+def _cloud_event_code(message: str) -> Code | None:
+    from netmon.cloud import texts
+
+    got = texts.parse(message)
+    if got is not None:
+        key, values = got
+        params: dict[str, Any] = dict(values)
+        if key in CLOUD_DEVICE_EVENTS:
+            params["cloud_type"] = params.pop("type")
+            return {"code": f"cloud_{key}", "params": params}
+        if key.startswith("flow_") and _flows_on():
+            return {"code": key, "params": params}
+        return None
+    if not _flows_on():
+        return None
+    lim = texts.flow_limit_parse(message)
+    if lim is None:
+        return None
+    outer, (what, values) = lim
+    part: Code = {"code": f"flow_limit_{what}", "params": dict(values)}
+    return {"code": "flow_limit", "params": {**outer, "parts": [part]}}
+
+
+def cloud_codes(lang: str = "en") -> dict[str, str]:
+    """The cloud events' codes with their text in `lang` (`{name}` parameters), from
+    netmon/cloud/texts.py: the frontend's catalogue must say exactly this (tests)."""
+    from netmon.cloud import texts
+
+    out = {
+        f"cloud_{k}": texts.EVENTS[k][lang].replace("{type}", "{cloud_type}")
+        for k in CLOUD_DEVICE_EVENTS
+    }
+    out.update({k: v[lang] for k, v in texts.EVENTS.items() if k.startswith("flow_")})
+    out["flow_limit"] = texts.FLOW_LIMIT[lang].replace("{what}", "{parts}")
+    out.update({f"flow_limit_{k}": v[lang] for k, v in texts.FLOW_LIMIT_WHAT.items()})
+    return out
+
+
 @cache
 def _event_patterns() -> tuple[tuple[Text, re.Pattern[str]], ...]:
     return tuple((t, _compile(t)) for t in EVENT_TEXTS)
@@ -361,6 +418,8 @@ def event_code(kind: str | None, message: str | None) -> Code | None:
             if not t.types and (m := rx.match(message)) is not None:
                 return {"code": t.code, "params": _params(t, m)}
         return None
+    if kind == "system" and message.startswith(("Cloud ", "Flow-log source ")):
+        return _cloud_event_code(message)
     for t, rx in _event_patterns():
         if kind in t.types and (m := rx.match(message)) is not None:
             return {"code": t.code, "params": _params(t, m)}
@@ -378,6 +437,7 @@ def all_codes() -> dict[str, str]:
     """Every code with its English text (`{name}` parameters): the frontend's catalogue must say
     exactly this in English (tests)."""
     out = {t.code: t.en for t in (*TEXTS, *EVENT_TEXTS)}
+    out.update(cloud_codes())
     for s in SUMMARIES:
         out[s.code] = s.head + "{parts}"
         out.update({p.code: p.en for p in s.parts})

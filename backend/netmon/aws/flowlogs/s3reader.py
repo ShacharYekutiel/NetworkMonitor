@@ -429,7 +429,9 @@ class S3Poll:
                 src,
                 "cloud_traffic_max_partitions",
                 cap,
-                f"listed only the newest {cap} of {len(parts)} partitions",
+                "partitions",
+                cap=cap,
+                total=len(parts),
             )
             parts = parts[-cap:]
         threshold = fls.num(self.cfg, "cloud_traffic_full_list_pages")
@@ -464,7 +466,7 @@ class S3Poll:
                 src,
                 "cloud_traffic_max_list_pages",
                 self.max_pages,
-                "reached the list pages per poll; the rest is listed next poll",
+                "list_pages",
             )
         await self.process(listed)
         return st
@@ -528,7 +530,8 @@ class S3Poll:
                     src,
                     "cloud_traffic_max_object_mb",
                     fls.num(cfg, "cloud_traffic_max_object_mb"),
-                    f"object {o.key} is larger than the limit",
+                    "object_mb",
+                    object=o.key,
                 )
                 continue
             todo.append((o, info, prev))
@@ -537,8 +540,9 @@ class S3Poll:
                 src,
                 "lookback_h",
                 int(src["lookback_h"]),
-                f"skipped {st.counters['skipped_old']} objects older than its lookback "
-                f"({src['lookback_h']} h); raise the lookback or cloud_traffic_max_records_s",
+                "lookback",
+                n=st.counters["skipped_old"],
+                hours=src["lookback_h"],
             )
         if marks:
             await self._commit([], marks)
@@ -614,7 +618,8 @@ class S3Poll:
                         src,
                         "cloud_traffic_max_decompressed_mb",
                         fls.num(cfg, "cloud_traffic_max_decompressed_mb"),
-                        f"object {r.obj.key} decompresses beyond the limit",
+                        "decompressed_mb",
+                        object=r.obj.key,
                     )
                 if r.error != "too_large":  # too_large: its limit:<setting> reason says why
                     # why the object was not read: the AWS error code (aws_kms_denied, …) or
