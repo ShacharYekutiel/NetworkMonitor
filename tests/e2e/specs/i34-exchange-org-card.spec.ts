@@ -309,6 +309,13 @@ for (const [lang, width] of [['en', 1280], ['he', 390]] as const) {
 
     // an account with more commands: "Check now" → collection waits
     await psrpProfile(lab!.psrp, 'excess');
+    // each "Check now" also asks the collector for its own rights check (a forced psrp job). The one of the check
+    // above may still be running with the account's earlier rights (read before the stub changed): its report,
+    // stored after the check below, would replace the excess one (the accepted digest then reads "accepted for older
+    // rights", and a withdraw is not blocked). The collector runs one psrp job of the organisation at a time, so one
+    // collection that finishes after the stub changed means no job that read the earlier rights is left; the jobs
+    // after it, and the ones the check and the accept below ask for, read the excess rights.
+    await collectNow(admin, lab!.org, 'psrp');
     await cm.getByTestId('ex-check').click();
     await expect(cm.getByTestId('ex-cmdlets-blocked')).toHaveText(tr('infra.s6.card.blocked', {}, lang), { timeout: 60_000 });
     await expect.poll(async () => (await org()).cmdlets.privileges.state, { timeout: 30_000 }).toBe('excess');
