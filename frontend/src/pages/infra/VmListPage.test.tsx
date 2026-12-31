@@ -515,6 +515,23 @@ describe('[infra-S1] VM list: query, paging, preferences', () => {
     await waitFor(() => expect(lastVmQuery(calls).get('host')).toBeNull());
   });
 
+  it('[1.11 F] a field left and entered again within the blur delay keeps its menu open', async () => {
+    mock({ pages: { '': mkPage(sample()) } });
+    renderPage();
+    await screen.findByTestId('vm-table');
+    fireEvent.click(screen.getByTestId('vm-filter-more'));
+    const host = await screen.findByTestId('vm-filter-host');
+    fireEvent.focus(host);
+    expect(await screen.findByTestId('vm-filter-host-list')).toBeInTheDocument();
+    fireEvent.blur(host);
+    fireEvent.focus(host); // back before the 150 ms close
+    await new Promise((r) => setTimeout(r, 250));
+    expect(screen.getByTestId('vm-filter-host-list')).toBeInTheDocument();
+    // a blur alone still closes it
+    fireEvent.blur(host);
+    await waitFor(() => expect(screen.queryByTestId('vm-filter-host-list')).toBeNull());
+  });
+
   it('reads filters, sort and hidden columns from the account and writes the sort back', async () => {
     const { calls, prefs } = mock({
       pages: { '': mkPage(sample()) },
