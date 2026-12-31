@@ -12,7 +12,6 @@ import {
   CountPill,
   Empty,
   ErrorBox,
-  KeyValue,
   Loading,
   Ltr,
   Notice,
@@ -72,6 +71,27 @@ function Section({
   );
 }
 
+/** The summary rows: the key and its value on one line where they fit, the value under its key on a
+ * phone (a two-column grid squeezed the values to one letter per line at 390 px). */
+function SummaryList({ items }: { items: { k: string; v: ReactNode; testId?: string }[] }) {
+  return (
+    <dl className="m-0 grid gap-y-2.5 text-[14.5px]">
+      {items.map((it) => (
+        <div
+          key={it.k}
+          className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-0.5"
+          data-testid={it.testId}
+        >
+          <dt className="text-ink-muted">{it.k}</dt>
+          <dd className="m-0 min-w-0 break-words">
+            <bdi>{it.v}</bdi>
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export function UpgradeReportView({ r }: { r: UpgradeReport }) {
   const { t } = useTranslation();
   const reason = (code: string) =>
@@ -83,7 +103,7 @@ export function UpgradeReportView({ r }: { r: UpgradeReport }) {
     <div className="space-y-4">
       <Notice>{t('upgradeReport.intro')}</Notice>
       <Card title={t('upgradeReport.summary')}>
-        <KeyValue
+        <SummaryList
           items={[
             {
               k: t('upgradeReport.linksCreated'),
