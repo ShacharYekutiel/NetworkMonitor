@@ -170,13 +170,22 @@ test('E: Hebrew — the cloud event and the account Test\'s step details', async
     await expect(heEvent).toBeVisible({ timeout: 20_000 });
     await heEvent.scrollIntoViewIfNeeded();
     // the resource-state sensor's down (its status change) carries a message code, so it reads in
-    // Hebrew as well (statusMessages.cloud_deleting)
-    await expect
-      .poll(async () => {
-        const evs = (await api.get(`/api/events?sensor_id=${sensorId}`)) as { items: { kind: string; message_code?: { code: string } }[] };
-        return evs.items.filter((e) => e.kind === 'status_change').map((e) => e.message_code?.code);
-      }, { timeout: 20_000 })
-      .toContain('cloud_deleting');
+    // Hebrew as well (statusMessages.cloud_deleting). The event-noise debounce (ON by default) writes
+    // the up -> down row as `pending` and shows it in the log once the next check confirms the down.
+    // With an hourly interval that next check is whichever comes first: the scheduler's first run
+    // of the new sensor (0.5-2 s after it was created, so it may land before or after the refresh
+    // took the sensor down) or the next hour. So the row is read with noise=include (it is there
+    // either way), then one more check confirms it and the default list shows it.
+    type Ev = { kind: string; old_status: string; new_status: string; noise: string | null; message_code?: { code: string } };
+    const downs = async (q: string): Promise<Ev[]> =>
+      ((await api.get(`/api/events?sensor_id=${sensorId}${q}`)) as { items: Ev[] }).items.filter(
+        (e) => e.kind === 'status_change' && e.old_status === 'up' && e.new_status === 'down',
+      );
+    const held = await downs('&noise=include');
+    expect(held.map((e) => [e.message_code?.code, e.noise === null || e.noise === 'pending'])).toEqual([['cloud_deleting', true]]);
+    const again = await api.post(`/api/sensors/${sensorId}/run`);
+    expect(again.status, again.message).toBe('down');
+    expect((await downs('')).map((e) => [e.message_code?.code, e.noise])).toEqual([['cloud_deleting', null]]);
     await shot3b(page, 'after-E-he-event');
     await page.goto('/settings?tab=cloud');
     const row = page.getByTestId('inv-card').locator(`tr[data-account="${INV_ACCOUNT}"]`);
