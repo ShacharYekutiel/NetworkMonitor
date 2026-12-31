@@ -81,7 +81,11 @@ export function AwsTestSteps({
             )}
             <span className="text-ink-subtle">{s.ms} ms</span>
           </div>
-          <p dir="auto" className="ps-5 text-ink-muted">
+          {/* the server's Hebrew wording reads right to left even when it starts with a call name */}
+          <p
+            dir={!s.error_code && he && s.detail_l10n ? 'rtl' : 'auto'}
+            className="ps-5 text-ink-muted"
+          >
             {s.error_code
               ? (errorText?.(s.error_code) ?? errText({ code: s.error_code, message: s.detail }))
               : (s.detail_l10n?.[he ? 'he' : 'en'] ?? s.detail)}

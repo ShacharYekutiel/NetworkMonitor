@@ -145,11 +145,20 @@ export function CloudDevicesCard({ settings }: { settings: Settings }) {
   });
   const busy = on && inventoryBusy(status.data);
   // a refresh that just ended linked new machines / matches: reread the lists
+  // the list is re-read when a refresh ends: busy → idle, or a newer last refresh (a fast refresh
+  // can begin and end between two status polls)
+  const lastRefresh = (status.data?.accounts ?? [])
+    .map((a) => a.last_refresh ?? '')
+    .reduce((m, v) => (v > m ? v : m), '');
   const wasBusy = useRef(false);
+  const seen = useRef<string | null>(null);
   useEffect(() => {
-    if (wasBusy.current && !busy) void qc.invalidateQueries({ queryKey: ['cloud-devices'] });
+    const ended = wasBusy.current && !busy;
+    const newer = seen.current !== null && lastRefresh !== seen.current;
+    if (ended || newer) void qc.invalidateQueries({ queryKey: ['cloud-devices'] });
     wasBusy.current = busy;
-  }, [busy, qc]);
+    if (status.data) seen.current = lastRefresh;
+  }, [busy, lastRefresh, status.data, qc]);
   const next = on ? nextRefresh(status.data) : null;
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();

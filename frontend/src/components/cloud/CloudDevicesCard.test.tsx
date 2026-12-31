@@ -313,6 +313,49 @@ describe('[1.11 cloud fixes] Cloud devices card', () => {
     );
   }, 20_000);
 
+  it('C: a refresh that began and ended between two status reads still rereads the lists', async () => {
+    let last = '2026-12-31T10:00:00Z';
+    const acct = () => ({
+      id: 1,
+      account_id: '111122223333',
+      name: 'Prod',
+      enabled: true,
+      running: false,
+      queued: false,
+      last_refresh: last,
+      next_refresh: '2026-12-31T10:15:00Z',
+      status: {},
+    });
+    const calls = mockAwsFetch(
+      routes((m, url) =>
+        m === 'GET' && url === '/api/cloud/status'
+          ? { status: 200, body: { running: false, counts: {}, accounts: [acct()] } }
+          : m === 'PUT' && url === '/api/settings'
+            ? { status: 200, body: settings({ cloud_inventory_devices_enabled: true }) }
+            : undefined,
+      ),
+    );
+    render(
+      <Wrap auth>
+        <CloudTab settings={settings({ cloud_inventory_devices_enabled: true })} />
+      </Wrap>,
+    );
+    const line = await screen.findByTestId('cloud-devices-refresh');
+    expect(line.getAttribute('data-state')).toBe('idle');
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length).toBeGreaterThan(0),
+    );
+    const n = calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length;
+    // the refresh ran and ended unseen; Save rereads the status (never busy in between)
+    last = '2026-12-31T10:00:07Z';
+    fireEvent.click(
+      within(screen.getByTestId('cloud-devices-card')).getByRole('button', { name: 'Save' }),
+    );
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.startsWith('/api/cloud/devices')).length).toBeGreaterThan(n),
+    );
+  });
+
   it('C: the setting OFF → no refresh line', async () => {
     mockAwsFetch(routes());
     render(
