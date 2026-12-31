@@ -443,3 +443,27 @@ def test_flow_log_events_have_codes_only_with_their_feature_on() -> None:
             assert got is not None and got["params"]["parts"][0]["code"] == f"flow_limit_{what}"
     finally:
         sc.set_features(None)
+
+
+def test_deleted_cloud_resource_messages_have_codes_on_any_row() -> None:
+    """[1.11 cloud fixes] A + [1.11 F]: the resource-state sensor's deleted / missing texts
+    (rendered from the codes' own text) read back on the sensor and on its status-change event."""
+    from netmon.cloud import sensor as cloud_sensor
+
+    src = Path(cloud_sensor.__file__).read_text()
+    for code in ("cloud_not_found", "cloud_deleted_gone", "cloud_deleting"):
+        assert f'status_codes.text("{code}"' in src, code
+    gone = sc.text("cloud_deleting", label="egress (nat-1)", state="deleted", account="1111")
+    assert gone == "egress (nat-1): deleted (deleted or being deleted in cloud account 1111)"
+    for kind_code in (
+        sc.code_of(gone, "cloud_resource_state"),
+        sc.event_code("status_change", gone),
+    ):
+        assert kind_code == {
+            "code": "cloud_deleting",
+            "params": {"label": "egress (nat-1)", "state": "deleted", "account": "1111"},
+        }
+    assert sc.event_code("status_change", "nat-1 was not found in cloud account 1")["code"] == (  # type: ignore[index]
+        "cloud_not_found"
+    )
+    assert sc.code_of("egress (nat-1): available", "cloud_resource_state")["code"] == "cloud_state"  # type: ignore[index]

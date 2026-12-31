@@ -9846,6 +9846,9 @@ as it is). Codes (en text = the stored text; `{x}` = a parameter):
 - `cloud_unknown_type`: {provider} {type}: not a resource with a known state
 - `cloud_not_in_inventory`: {resource} is not in the cloud inventory of account {account}
 - `cloud_deleted`: {resource} was deleted
+- `cloud_not_found`: {resource} was not found in cloud account {account} (any row: no type)
+- `cloud_deleted_gone`: {label} was deleted: no longer in cloud account {account} (any row: no type)
+- `cloud_deleting`: {label}: {state} (deleted or being deleted in cloud account {account}) (any row: no type)
 - `cloud_state_tunnels_stale`: {label}: {state} (tunnels up: {up} of {total}) (may be out of date: the last inventory refresh could not read {noun}s)
 - `cloud_state_stale`: {label}: {state} (may be out of date: the last inventory refresh could not read {noun}s)
 - `cloud_state_tunnels`: {label}: {state} (tunnels up: {up} of {total})

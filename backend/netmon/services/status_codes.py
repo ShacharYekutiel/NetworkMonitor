@@ -101,6 +101,27 @@ TEXTS: tuple[Text, ...] = (
         {"resource": r"\S+"},
     ),
     Text("cloud_deleted", "{resource} was deleted", _CLOUD, {"resource": r"\S+"}),
+    # [1.11 cloud fixes] A: a deleted / missing resource takes its sensors down (an alert). The
+    # wording names the cloud account and is this sensor's alone, so these are read on any row
+    # (no type): the status-change event of the down shows them in the viewer's language too
+    Text(
+        "cloud_not_found",
+        "{resource} was not found in cloud account {account}",
+        (),
+        {"resource": r"\S+", "account": r"\S+"},
+    ),
+    Text(
+        "cloud_deleted_gone",
+        "{label} was deleted: no longer in cloud account {account}",
+        (),
+        {"account": r"\S+"},
+    ),
+    Text(
+        "cloud_deleting",
+        "{label}: {state} (deleted or being deleted in cloud account {account})",
+        (),
+        {"state": r"\S+", "account": r"\S+"},
+    ),
     # most specific first: a shorter pattern would read the suffix as part of {state}
     Text(
         "cloud_state_tunnels_stale",
