@@ -97,9 +97,12 @@ permissions); nothing of 1.10 is copied, the tables are renamed in place.
 
 Four read-only collectors, each behind its own switch under **Server and hardware collectors** (all OFF):
 **Hyper-V** over WinRM, **Linux over SSH** (key, or an encrypted password; H4), **Redfish** (HTTPS GET only) and
-**IPMI** (read commands, via `ipmitool`; H5). The host key of a Linux server is pinned on first use; a changed key is
+**IPMI** (read commands, via `ipmitool` or a built-in client; H5). The host key of a Linux server is pinned on first use; a changed key is
 refused until it is accepted on the device page or on Config backups. Details:
 [upgrade-notes-1.11-servers.md](upgrade-notes-1.11-servers.md).
+
+IPMI on Windows: without ipmitool, the IPMI collector now uses a built-in client (pyghmi) with the same read-only
+commands; ipmitool is still used where it is installed (setting `infra_ipmi_backend`).
 
 ## Nested templates (H7)
 
@@ -178,6 +181,7 @@ Six migrations, in this order; each works on TimescaleDB and plain PostgreSQL, a
 | `discovery_keep_days_max` | 365 |
 | `template_include_max_depth` | 3 |
 | `flow_top_limit_max` | 100 |
+| `infra_ipmi_backend` (API only: `auto` / `ipmitool` / `pyghmi`) | auto |
 | `infra_block_excess_privileges`, `infra_encrypted_transport_only` (protections) | ON |
 
 ### What to do
@@ -188,7 +192,7 @@ Six migrations, in this order; each works on TimescaleDB and plain PostgreSQL, a
   never stores, logs or shows them; leave the action out if your policy forbids the reading identity to see them.
 - **API clients of `/api/aws/*`** move to the new paths.
 - **Linux over SSH / IPMI:** see [upgrade-notes-1.11-servers.md](upgrade-notes-1.11-servers.md) (the IPMI collector
-  needs `ipmitool`).
+  uses `ipmitool` where it is installed, otherwise its built-in client; `infra_ipmi_backend`).
 - **Links paused by the upgrade** (an area that was OFF in 1.10) are listed in the upgrade report; resume them when
   wanted.
 
@@ -266,6 +270,8 @@ downgrade refusals and the forced downgrade included).
 
 ארבעה אוספים לקריאה בלבד, כל אחד במתג משלו (כבוי): ‏Hyper-V ‏(WinRM), ‏Linux דרך SSH ‏(מפתח או סיסמה מוצפנת, H4),
 ‏Redfish ‏(GET בלבד) ו-IPMI ‏(H5). פרטים: [upgrade-notes-1.11-servers.md](upgrade-notes-1.11-servers.md).
+
+‏IPMI ב-Windows: בלי ipmitool, אוסף ה-IPMI משתמש עכשיו בלקוח מובנה (pyghmi) עם אותן פקודות קריאה בלבד; ipmitool עדיין משמש היכן שהוא מותקן (ההגדרה `infra_ipmi_backend`).
 
 ## תבניות מקוננות (H7)
 

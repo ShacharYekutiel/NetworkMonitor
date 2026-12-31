@@ -550,7 +550,7 @@
       "hyperv": "Hyper-V hosts over WinRM with the host's Windows credential: the management service, hypervisor CPU and each virtual machine's state and health. Read-only (WMI queries only). Off: the Hyper-V template is not offered and its links collect nothing.",
       "linux_ssh": "Linux servers over SSH with the device's SSH credential (a key by default, or a password): CPU, load, memory, file systems, interfaces, failed units. Only a fixed list of read commands is ever run; the host key is pinned like config backup's. Off: nothing is run.",
       "redfish": "Server hardware through the BMC's Redfish API (DMTF standard), HTTP GET only, with the HTTPS API credential: health, power, temperatures, fans, power supplies. Off: no Redfish request is made.",
-      "ipmi": "Server hardware over IPMI 2.0 (RMCP+), read commands only (sensors, chassis status, BMC info), with an IPMI credential at privilege level User. IPMI's own security is weaker than Redfish's: prefer Redfish where the BMC has it. Needs ipmitool on the server. Off: nothing is sent."
+      "ipmi": "Server hardware over IPMI 2.0 (RMCP+), read commands only (sensors, chassis status, BMC info), with an IPMI credential at privilege level User. IPMI's own security is weaker than Redfish's: prefer Redfish where the BMC has it. Uses ipmitool where it is installed on the server, otherwise a built-in client with the same read commands. Off: nothing is sent."
     },
     "needs": "Needs {{name}} monitoring to be on.",
     "inactive": "Inactive — requires {{name}} monitoring. It is stored on and resumes when {{name}} is turned back on.",
@@ -1309,9 +1309,9 @@
       "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more.",
       "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so.",
       "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently.",
-      "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry.",
-      "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry.",
-      "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU."
+      "infra_ipmi_timeout_s": "Seconds the IPMI client waits for each BMC answer before a retry.",
+      "infra_ipmi_retries": "Times the IPMI client tries again after a lost answer (IPMI runs over UDP); 0 = no retry.",
+      "infra_ipmi_max_processes": "IPMI reads at the same time on this server (ipmitool processes or built-in client threads); more read more BMCs at once and use more CPU."
     },
     "useAutomatic": "Use automatic",
     "automaticIs": "automatic: {{n}}"

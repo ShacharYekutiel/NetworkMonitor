@@ -522,9 +522,9 @@
     "infra_ssh_command_timeout_s": "The longest one read command may run on a Linux server; a slow file system list on a busy server needs more. Default {{default}}, range {{min}}–{{max}}.",
     "infra_redfish_timeout_s": "How long one Redfish GET may take; BMCs answer slowly, a busy one more so. Default {{default}}, range {{min}}–{{max}}.",
     "infra_redfish_max_members": "Members of one Redfish collection that are read (systems, sensors, fans); the rest is counted as skipped, never dropped silently. Default {{default}}, range {{min}}–{{max}}.",
-    "infra_ipmi_timeout_s": "Seconds ipmitool waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
-    "infra_ipmi_retries": "Tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
-    "infra_ipmi_max_processes": "ipmitool processes running at the same time on this server; more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
+    "infra_ipmi_timeout_s": "Seconds the IPMI client waits for each BMC answer before a retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_retries": "Times the IPMI client tries again after a lost answer (IPMI runs over UDP); 0 = no retry. Default {{default}}, range {{min}}–{{max}}.",
+    "infra_ipmi_max_processes": "IPMI reads at the same time on this server (ipmitool processes or built-in client threads); more read more BMCs at once and use more CPU. Default {{default}}, range {{min}}–{{max}}."
   },
   "links": {
     "instanceSet": "The template's list of instances to choose from (for example databases or virtual machines). Each list has its own candidates read from the device; pick one to see and add its instances."
